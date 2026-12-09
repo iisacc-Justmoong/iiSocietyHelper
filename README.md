@@ -254,13 +254,11 @@ accounts.loginWithPassword(email, password);
 // Call accounts.verifyEmailCode(code) after accounts.verificationRequired().
 ```
 
-|API / Qt property|Contract|
-| --- | --- |
-| `setAccountManager(AccountManager*)` |Connects the manager in the same thread. `nullptr` is disconnect. It can also be called from QML.|
-| `accountManager()` / `accountManager` |Is the manager object itself that was connected. After being disconnected or destroyed, it is `nullptr`.|
-| `account()` / `account` |Is the manager's fixed `Account` object itself. If not connected, it is `nullptr`; if connected but before login, it is `present == false`.|
-| `accountManagerChanged()` |Notifies of connect, replace, disconnect, and manager destruction.|
-| `accountChanged()` |Notifies of reference replacement and account and nested author data changes. It sends after the entire changed value is reflected.|
+- API / Qt property: `setAccountManager(AccountManager*)`; Contract: Connects the manager in the same thread. `nullptr` is disconnect. It can also be called from QML.
+- API / Qt property: `accountManager()` / `accountManager`; Contract: Is the manager object itself that was connected. After being disconnected or destroyed, it is `nullptr`.
+- API / Qt property: `account()` / `account`; Contract: Is the manager's fixed `Account` object itself. If not connected, it is `nullptr`; if connected but before login, it is `present == false`.
+- API / Qt property: `accountManagerChanged()`; Contract: Notifies of connect, replace, disconnect, and manager destruction.
+- API / Qt property: `accountChanged()`; Contract: Notifies of reference replacement and account and nested author data changes. It sends after the entire changed value is reflected.
 
 Reads 11 fields of `Account`'s identity, profile, membership, consent, and container drive information, and 20 fields of `AuthorDetails`, and the type-specified links and identifier collection as is. In QML, `societyHelper.account.userId`, `societyHelper.account.authorDetails.organization`, and `societyHelper.accountManager.state` can be used. When there is no connection, it checks `societyHelper.account` first. The account change notification is distinguished from the login request status change, and the login status uses the manager's `state` and `stateChanged`.
 
@@ -318,7 +316,7 @@ Apps share the same original bytes. Finder, iOS, and File apps expose only `File
 
 iOS consuming apps require the same App Group signature as the existing `iiSocietyContainer_configure_ios_client()` configuration. macOS sandbox apps must also use the original allowed by the OS. The private app directories for Android and WebAssembly are not public storage, and the host must explicitly specify the shared original. Android apps do not provide default shared storage or IPC between apps. [Apple App Group](https://developer.apple.com/documentation/xcode/configuring-app-groups)follows the shared container contract.
 
-Dependency flows from Helper to Container to Qt Core. Discovery, UUID, area, and path checks are managed within the same Workspace, reusing Apache-2.0-licensed iiSocietyContainer, and no additional servers, drivers, or external libraries are introduced. General I/O uses existing [QFile](https://doc.qt.io/qt-6.8/qfile.html), [, QSaveFile, and](https://doc.qt.io/qt-6.8/qsavefile.html), while Qt license follows the installed version. Implementation is at the root `src/Files/FileSystem.cpp`, and the public API is at `src/Core/iiSocietyHelper.h`.
+Dependency flows from Helper to Container to Qt Core. Discovery, UUID, area, and path checks are managed within the same Workspace, reusing Apache-2.0 iiSocietyContainer, and no additional servers, drivers, or external libraries are introduced. General I/O uses existing [QFile](https://doc.qt.io/qt-6.8/qfile.html), [, QSaveFile, and](https://doc.qt.io/qt-6.8/qsavefile.html), while Qt license follows the installed version. Implementation is at the root `src/Files/FileSystem.cpp`, and the public API is at `src/Core/iiSocietyHelper.h`.
 
 `iiSocietyHelper.filesystem` and install consumers check standard C++ write to Qt read/modify to standard C++ re-read, 8 areas, rename/delete, URL, invalid paths, late storage preparation, selective pin/unpin, and UUID replacement. All files are confined to `build/`'s temporary container.
 
@@ -366,12 +364,10 @@ This is confirmation of the existence of cooperating apps. It does not include s
 
 `Helper::sendObject(topic, object)` synchronously serializes the current value of the object and puts it into the existing persistent delivery queue. On success, it returns message UUID, and on failure, it returns an empty string and `errorString()`. `dataQueued(id)` occurs after the actual queue insertion succeeds and one time. Modifying the original value, QObject deletion, or terminating the sending app after successful transmission does not change the value stored in the queue. First, configure the sending app and observer directory with `start()`. During the call, if the getter or serialization operator stops or restarts the Helper, the object is not put into another sending instance name but fails, and even if the Helper is destroyed, it does not perform the remaining object transmission.
 
-|Transfer target|Transmit API|Restoration result|
-| --- | --- | --- |
-| `QObject*` / `const QObject*` / `const QObject&` | `sendObject(topic, object)` | `ObjectSnapshot { QString className; QVariantMap properties; }` |
-|Qt value·registered C++ struct/class| `sendObject(topic, value)` |Original Qt metatype preserved `QVariant`, `value<T>()` to C++ value restoration|
-|Already held `QVariant`| `sendObject(topic, variant)` |Type and content of the held value|
-|Existing JSON value bundle| `sendData(topic, map)` |Existing `QVariantMap` contract|
+- Transfer target: `QObject*` / `const QObject*` / `const QObject&`; Transmit API: `sendObject(topic, object)`; Restoration result: `ObjectSnapshot { QString className; QVariantMap properties; }`
+- Transfer target: Qt value·registered C++ struct/class; Transmit API: `sendObject(topic, value)`; Restoration result: Original Qt metatype preserved `QVariant`, `value<T>()` to C++ value restoration
+- Transfer target: Already held `QVariant`; Transmit API: `sendObject(topic, variant)`; Restoration result: Type and content of the held value
+- Transfer target: Existing JSON value bundle; Transmit API: `sendData(topic, map)`; Restoration result: Existing `QVariantMap` contract
 
 QObject uses the explicit storage contract if `Q_INVOKABLE QVariantMap toVariantMap() const` is present. Otherwise, it reads readable `STORED` Q_PROPERTY including inherited user properties. QObject default `objectName`, dynamic properties, and `STORED false` properties are not automatically collected. Nested QObject properties become nested `ObjectSnapshot` and null references become null values. Circular references are rejected. Objects must be read from their own thread, and getters must return valid value·references. The original QObject and execution method·ownership·memory address are not transmitted. If an instance of the original QObject class is needed, the receiving app uses the snapshot and that class's create·update API.
 
@@ -553,7 +549,16 @@ imports of the retired SDK targets. The `delivery` check inspects for container 
 
 SPDX-License-Identifier: Apache-2.0
 
-The self-written code and documentation of iiSocietyHelper are under the Apache License 2.0. The full terms follow [LICENSE](LICENSE). The licenses for external components such as Qt and Apple SDK remain unchanged.
+iiSocietyHelper is an iiSDK module and is licensed under the
+[Apache License, Version 2.0](LICENSE) (SPDX `Apache-2.0`).
+The copyright notice is `Copyright (c) 2026 iisacc`. Attribution for this
+distribution is in [NOTICE](NOTICE). The Korean statement of the same policy
+is [docs/License.md](docs/License.md).
+
+Each product is governed by its own license documentation.
+
+Third-party and vendored code, libraries, fonts, tools, and model weights
+keep their original licenses. Qt and the Apple SDK keep theirs.
 
 <a id="android-공통-파일-시스템-05"></a>
 
@@ -640,3 +645,10 @@ Related implementation contracts: [Sync journal startup and WAL snapshots](docs/
 - Human documentation: [documentation index](docs/README.md).
 - Structured agent documentation: [agent index](docs/agent-index.json).
 <!-- workspace-docs:readme:end -->
+
+---
+수정: Codex (GPT) · 2026-12-10 01:06 KST · 라이선스 충돌과 문서 색인 정리
+
+## 작성·변경 기록
+
+- 변경: Codex | 2026-12-10T01:06:00+09:00 | 제품 라이선스 서술 및 문서 쌍 정합성 정리.
