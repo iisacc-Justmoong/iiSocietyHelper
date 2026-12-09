@@ -10,9 +10,9 @@
   },
   "source": {
     "path": "AGENT.md",
-    "sha256": "102b686741229c589ef35ec30dc4c44e2c38dc6281a6338238b8f7f44c5309aa",
-    "bytes": 3190,
-    "line_count": 35,
+    "sha256": "b1d85c6548fc3f9f3c2765326b2943c722abe4133f3891c63433d8b363cbb247",
+    "bytes": 3308,
+    "line_count": 42,
     "encoding": "utf-8",
     "language": "ko"
   },
@@ -120,11 +120,11 @@
       "raw": "\n"
     },
     {
-      "id": "b000009",
       "kind": "paragraph",
       "start_line": 15,
       "end_line": 15,
-      "raw": "`SDK` 아래의 모든 iiSDK 모듈은 Apache-2.0이다. `Product` 아래의 iisacc 제품은 GNU Affero General Public License 버전 3 또는 그 이후 버전(AGPL-3.0-or-later)이다.\n"
+      "raw": "제품의 라이선스는 해당 제품의 라이선스 문서에 따른다.\n",
+      "id": "b000009"
     },
     {
       "id": "b000010",
@@ -251,6 +251,64 @@
       "start_line": 35,
       "end_line": 35,
       "raw": "<!-- workspace-docs:agent:end -->\n"
+    },
+    {
+      "id": "b000022",
+      "kind": "blank",
+      "start_line": 36,
+      "end_line": 36,
+      "raw": "\n"
+    },
+    {
+      "kind": "thematic_break",
+      "start_line": 37,
+      "end_line": 37,
+      "raw": "---\n",
+      "id": "b000023"
+    },
+    {
+      "kind": "paragraph",
+      "start_line": 38,
+      "end_line": 38,
+      "raw": "수정: Codex (GPT) · 2026-12-10 01:06 KST · 라이선스 충돌과 문서 색인 정리\n",
+      "id": "b000024"
+    },
+    {
+      "id": "b000025",
+      "kind": "blank",
+      "start_line": 39,
+      "end_line": 39,
+      "raw": "\n"
+    },
+    {
+      "kind": "heading",
+      "start_line": 40,
+      "end_line": 40,
+      "raw": "## 작성·변경 기록\n",
+      "level": 2,
+      "title": "작성·변경 기록",
+      "id": "b000026"
+    },
+    {
+      "id": "b000027",
+      "kind": "blank",
+      "start_line": 41,
+      "end_line": 41,
+      "raw": "\n"
+    },
+    {
+      "kind": "list",
+      "start_line": 42,
+      "end_line": 42,
+      "raw": "- 변경: Codex | 2026-12-10T01:06:00+09:00 | 제품 라이선스 서술 및 문서 쌍 정합성 정리.\n",
+      "items": [
+        {
+          "marker": "-",
+          "text": "변경: Codex | 2026-12-10T01:06:00+09:00 | 제품 라이선스 서술 및 문서 쌍 정합성 정리.",
+          "checked": null
+        }
+      ],
+      "id": "b000028"
     }
   ],
   "outline": [
@@ -277,6 +335,14 @@
       "title": "문서 구조와 에이전트 탐색",
       "anchor": "문서-구조와-에이전트-탐색",
       "start_line": 20
+    },
+    {
+      "block_id": "b000026",
+      "parent_id": "b000001",
+      "level": 2,
+      "title": "작성·변경 기록",
+      "anchor": "작성변경-기록",
+      "start_line": 40
     }
   ],
   "indexes": {
@@ -285,6 +351,13 @@
         "block_id": "b000003",
         "line": 3,
         "text": "- 구현과 같은 이름의 헤더를 `src/` 아래에 함께 둔다. 하위 계층은 제품 코드를 참조하지 않는다.",
+        "basis": "lexical_match",
+        "context": "list"
+      },
+      {
+        "block_id": "b000003",
+        "line": 4,
+        "text": "- 동기화의 인증·계정 범위·컨테이너 ID·호스트 확정 리비전 경계를 보존한다.",
         "basis": "lexical_match",
         "context": "list"
       },
@@ -310,9 +383,30 @@
         "context": "list"
       },
       {
+        "block_id": "b000011",
+        "line": 17,
+        "text": "제3자와 벤더 코드는 원래 라이선스를 유지한다. 문서 재편 중에도 그 라이선스와 외부 원본은 보존한다.",
+        "basis": "lexical_match",
+        "context": "paragraph"
+      },
+      {
         "block_id": "b000016",
         "line": 25,
         "text": "- JSON의 규칙 후보는 검색용 어휘 일치 결과이다. 과거 기록·예제·실패 상태를 현재 지시나 검증 완료로 자동 해석하지 않는다.",
+        "basis": "lexical_match",
+        "context": "list"
+      },
+      {
+        "block_id": "b000016",
+        "line": 26,
+        "text": "- 기존 프로젝트별 규칙, 동결된 증거, 라이선스, 외부 원본, 사용자 데이터와 다른 작업의 변경을 보존한다.",
+        "basis": "lexical_match",
+        "context": "list"
+      },
+      {
+        "block_id": "b000016",
+        "line": 28,
+        "text": "- 문서를 수정하면 JSON 쌍·색인을 함께 갱신하고 검증한다. 기존 소스 변경에 대한 빌드·테스트 규칙은 계속 따른다.",
         "basis": "lexical_match",
         "context": "list"
       }
@@ -343,7 +437,7 @@
     "tables": []
   },
   "provenance": {
-    "generator": "workspace-docs",
+    "generator": "codex-document-projection",
     "version": "1.0.0",
     "profile": "lossless-blocks-v1",
     "derived": true
