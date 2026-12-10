@@ -14,6 +14,7 @@ target_sources(iiSocietyHelper PRIVATE
     ${_helper_sync_dir}/Synchronizer.cpp ${_helper_sync_dir}/Synchronizer.h
     ${_helper_sync_dir}/Controller.cpp ${_helper_sync_dir}/Controller.h
     ${_helper_sync_dir}/RemoteFiles.cpp ${_helper_sync_dir}/RemoteFiles.h
+    ${_helper_sync_dir}/RemoteUpload.cpp ${_helper_sync_dir}/RemoteUpload.h
     ${_helper_sync_dir}/NearbyBootstrap.cpp ${_helper_sync_dir}/NearbyBootstrap.h
     ${_helper_sync_dir}/BleDiscovery.cpp ${_helper_sync_dir}/BleDiscovery.h
     ${_helper_sync_dir}/ObjectProvider.cpp ${_helper_sync_dir}/ObjectProvider.h)

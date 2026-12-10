@@ -13,6 +13,7 @@ namespace iiSocietyHelper::Sync {
 #include "Synchronizer.h"
 #include "Controller.h"
 #include "RemoteFiles.h"
+#include "RemoteUpload.h"
 #include "NearbyBootstrap.h"
 #include "BleDiscovery.h"
 #include "ObjectProvider.h"

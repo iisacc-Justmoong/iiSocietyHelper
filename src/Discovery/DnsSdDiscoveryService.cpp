@@ -39,9 +39,15 @@ class DnsSdService final : public DiscoveryService {
         operations.removeAll(op); op->deleteLater();
     }
     void error(DNSServiceErrorType code) {
+#ifdef Q_OS_DARWIN
+        // The local-network policy error is an Apple DNS-SD extension;
+        // Avahi's compatible API does not declare this value.
         const auto message = code == kDNSServiceErr_PolicyDenied
             ? tr("Allow Society to access the local network in system settings.")
             : tr("Local device discovery is unavailable (%1). Retrying…").arg(code);
+#else
+        const auto message = tr("Local device discovery is unavailable (%1). Retrying…").arg(code);
+#endif
         QTimer::singleShot(0, this, [this, message] { emit failed(message); });
     }
     bool watch(Operation *op, DNSServiceErrorType code) {

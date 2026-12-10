@@ -149,6 +149,7 @@ Reuses the existing Qt 6.8.3 Core/Gui/Network/Sql, SQLite, and TLS from iiWebSer
 - `ObjectProvider` : host's content hash-based byte placement/recovery. Executes `DirectoryObjectProvider` and `RemoteObjectProvider` to `Controller::placeObject` / `restoreObject`.
 - `Synchronizer` : bidirectional transfer of one remote Society and one session. Separates transfer implementation with `requestReady` and `receive`.
 - `RemoteFiles`, `filesHandler`: Remote Files browsing, atomic download, and Files-only services. Full container replication is a separate authenticated `society.sync` protocol.
+- `RemoteUpload`, `uploadingFilesHandler` (added 2026-12-09): device-targeted upload into another device's Files. See "Device-targeted upload".
 
 Windows `filesHandler` provides Files listing, metadata, read, and new file/directory creation using Sync's native file access. Uploads publish as public hard links after completing private temporary files without overwriting. If the same name already exists, it preserves the existing file and rejects. Universal iiWebServer POSIX FileShare is called from Windows or ServerHost does not back-reference Sync. This Files projection does not open other areas such as Models, and full container changes are handled via the Replica protocol.
 
@@ -205,6 +206,19 @@ The vector clock is used for tracking causal relationships of submissions, and t
 Before replacing or deleting a regular file, the existing file's hard link and path/visual JSON are saved to `.society-sync/recovery/<UUID>`. Recovery data is not transferred to other devices and is not automatically deleted. Since it is not a separate snapshot/backup product, if another process continues to modify existing open inodes, the recovery hard link may also be reflected.
 
 <a id="경계와-운용-제약"></a>
+
+## Device-targeted upload
+
+`RemoteUpload` sends one regular local file to an authorized device's Files through the same authenticated request transport as `RemoteFiles` (`RequestSender`; Society uses the paired TLS peer). Hashing and chunk reads run on a worker thread; requests and signals stay on the owner's thread. The remote path is relative to Files and must not exist. `upload()` returns false without a request when busy or for an invalid path. Signals are `stateChanged`, `uploadFinished` and `uploadFailed`.
+
+The host wraps its Files handler with `uploadingFilesHandler(container, filesHandler(container))`. It handles `uploadBegin {path, size, sha256}`, sequential `uploadChunk {upload, offset, data}` (Base64, at most `FileShare::ChunkBytes` = 256 KiB decoded), `uploadCommit` and `uploadAbort`, and forwards every other operation unchanged. Safety checks on POSIX hosts:
+
+- The Files root is pinned by device and inode. Each folder component is opened with `O_NOFOLLOW|O_DIRECTORY`, so symbolic links are rejected.
+- Paths reject empty, `.`, `..`, absolute, `\`, `:`, NUL, control files, `.iiwebserver-` and `.society-` names, components over 255 bytes and paths over 4096 characters.
+- The target must not exist. Size is at most 8 GiB and must fit the free space. There are at most four concurrent sessions per handler. A session belongs to the peer that began it and expires after 120 seconds idle.
+- Data goes to a hidden `.iiwebserver-upload-<uuid>` file in the target folder, created with `O_EXCL`. Commit verifies size and SHA-256, calls `fsync`, publishes with a no-replace `linkat`, removes the temporary name, queues presentation and records the file in the container index. Any failure removes the temporary file.
+
+Windows hosts answer `upload_unsupported_platform` for these operations. The API is additive: `RemoteFiles`, `filesHandler` and the 0.12 library layout are unchanged. `tests/sync/remote_upload.cpp` (`iiSocietyHelper.Sync.RemoteUpload`) covers chunked upload, atomic publication, existing names, symbolic links, peer binding, offsets, checksums, oversized chunks, session limits and empty files.
 
 ## Boundary and operational constraints
 

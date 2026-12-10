@@ -488,6 +488,14 @@ public:
         auto *discovery = DiscoveryService::createNetwork(&owner);
         CTEST_CHECK(discovery);
         CTEST_COMPARE(discovery->parent(), &owner);
+#if !defined(Q_OS_ANDROID)
+        // Oversized TXT values fail before registration, so the error path is
+        // exercised without publishing or browsing on the local network.
+        helper_ctest::SignalRecorder failures(discovery, &DiscoveryService::failed);
+        discovery->start(QJsonObject{{"name", QString(256, QLatin1Char('x'))}}, 1234);
+        CTEST_WAIT_COMPARE(failures.size(), 1);
+        CTEST_CHECK(failures[0][0].toString().contains("Local device discovery is unavailable"));
+#endif
         discovery->stop();
         discovery->stop();
     }
