@@ -10,8 +10,8 @@
   },
   "source": {
     "path": "README.md",
-    "sha256": "40cfb44deb0b4fb4e3bace1daf5b7fc1d7e83ebcc02bd2bf40edcec147498a2a",
-    "bytes": 60158,
+    "sha256": "44912f2ceb24103288d746daeffb7b6e9bc58246e3cdc31d9c9115863e21e7d8",
+    "bytes": 60188,
     "line_count": 638,
     "encoding": "utf-8",
     "language": "ko"
@@ -133,95 +133,109 @@
       "id": "b000016",
       "kind": "blank",
       "start_line": 40,
-      "end_line": 41,
-      "raw": "\n\n"
+      "end_line": 40,
+      "raw": "\n"
     },
     {
       "id": "b000017",
+      "kind": "blank",
+      "start_line": 41,
+      "end_line": 41,
+      "raw": "\n"
+    },
+    {
+      "id": "b000018",
       "kind": "paragraph",
       "start_line": 42,
       "end_line": 42,
       "raw": "[Windows build and execution](docs/WindowsBuildAndRun.md)\n"
     },
     {
-      "id": "b000018",
+      "id": "b000019",
       "kind": "blank",
       "start_line": 43,
       "end_line": 43,
       "raw": "\n"
     },
     {
-      "id": "b000019",
+      "id": "b000020",
       "kind": "paragraph",
       "start_line": 44,
       "end_line": 50,
       "raw": "Package version **0.12.0** builds with iiSharedCanvas Core **0.35.39** or a later\n0.35 patch. The installed Helper records the actual build version as its minimum\nfor consumers. Prepared storage, detached image reads and stateless export retain\ntheir existing interfaces.\n Earlier versioned feature and verification notes\nbelow describe their original releases. Current package ownership and build\ncomponents are defined in [Consolidation.md](docs/Consolidation.md).\n"
     },
     {
-      "id": "b000020",
+      "id": "b000021",
       "kind": "blank",
       "start_line": 51,
-      "end_line": 52,
-      "raw": "\n\n"
+      "end_line": 51,
+      "raw": "\n"
     },
     {
-      "id": "b000021",
+      "id": "b000022",
+      "kind": "blank",
+      "start_line": 52,
+      "end_line": 52,
+      "raw": "\n"
+    },
+    {
+      "id": "b000023",
       "kind": "paragraph",
       "start_line": 53,
       "end_line": 68,
       "raw": "Version 0.9.3 adds `FileDownload` for explicit native `.societycontainer`\nhydration within the consuming application. It reads the selected drive through\n`FileSystem`, uses a dedicated `Client::connectHost()` session for missing bytes,\nand runs the replica's bounded chunk writes, SHA-256 verification and atomic\npublication on its own worker. It never creates a shared download-request file,\nwaits for `client-session.lock`, starts Society, or sends a local IPC request.\nDirect host sessions have an independent authenticated session identity so a\nconsumer does not replace another app's device-level LAN or relay connection.\n`state` reports preparing/connecting/downloading/verifying/ready/failed/cancelled\nwith file identity and byte progress. `cancel()` retires the pending open intent;\n`ready` contains a fresh, locally available Alias. Drive changes and stale\nrevisions cannot publish an old selection. Resident files work without a login\nor a Client. Network retrieval still requires access to the authenticated host.\nThe session integration tests exercise LAN TLS and account relay downloads while\nanother replica-session lease is held, cancellation/retry, integrity failure,\ndrive changes and native offline reads without a Society application process.\n"
     },
     {
-      "id": "b000022",
+      "id": "b000024",
       "kind": "blank",
       "start_line": 69,
       "end_line": 69,
       "raw": "\n"
     },
     {
-      "id": "b000023",
+      "id": "b000025",
       "kind": "paragraph",
       "start_line": 70,
       "end_line": 77,
       "raw": "The current package requires iiFileProvider 0.7.1 or newer; synchronization is\nincluded in Helper Core. Media export validates the source\nformat here, then delegates opening and final native URL publication to\n`iiFileProvider::File`. Android document-picker destinations use the provider's\ngranted `content:` stream adapter. Existing destinations remain intact when\nvalidation or a native stream transfer fails. Classified file libraries use the\nseparate native `iiFileProvider::Catalog` metadata/collection/search API; generic\nsingle-stream export does not implicitly scan or register the user's directories.\n"
     },
     {
-      "id": "b000024",
+      "id": "b000026",
       "kind": "blank",
       "start_line": 78,
       "end_line": 78,
       "raw": "\n"
     },
     {
-      "id": "b000025",
+      "id": "b000027",
       "kind": "paragraph",
       "start_line": 79,
       "end_line": 81,
       "raw": "Version 0.9.0 consolidates the former iiSocietyClient module into this SDK and builds and exports an exact iiSharedCanvas 0.31.0 dependency,\nwhich uses iiPaintEngine 0.4.1. Canvas documents cross the Helper API by value;\napplications and Helper must use the same canvas headers and library version.\n"
     },
     {
-      "id": "b000026",
+      "id": "b000028",
       "kind": "blank",
       "start_line": 82,
       "end_line": 82,
       "raw": "\n"
     },
     {
-      "id": "b000027",
+      "id": "b000029",
       "kind": "paragraph",
       "start_line": 83,
       "end_line": 88,
       "raw": "Use the single `iiSocietyHelper::iiSocietyHelper` CMake target for local app\ncollaboration, native file/canvas access, account sessions, discovery, pairing,\nreplica synchronization and authenticated host-drive access. The consolidated\nhost API is `iiSocietyHelper::Client` in `<iiSocietyHelper/Client.h>`.\nSee [migration and dependency direction](docs/Migration.md),\n[host access](docs/HostDrive.md) and [account and connection lifecycle](docs/Client.md).\n"
     },
     {
-      "id": "b000028",
+      "id": "b000030",
       "kind": "blank",
       "start_line": 89,
       "end_line": 89,
       "raw": "\n"
     },
     {
-      "id": "b000029",
+      "id": "b000031",
       "kind": "heading",
       "start_line": 90,
       "end_line": 90,
@@ -230,224 +244,224 @@
       "title": "Container state and file ownership"
     },
     {
-      "id": "b000030",
+      "id": "b000032",
       "kind": "blank",
       "start_line": 91,
       "end_line": 91,
       "raw": "\n"
     },
     {
-      "id": "b000031",
+      "id": "b000033",
       "kind": "paragraph",
       "start_line": 92,
       "end_line": 109,
       "raw": "`Helper::fileSystem()->container()` exposes an `iiSocietyContainer::Container`\nowned by the bridge. It contains read-only Alias snapshots instead of application\ncopies of stored payloads. The bridge synchronizes the selected drive every two\nseconds, on `synchronize()`/`Container::refresh()`, and after publication or save.\nThe selection remains pinned to the drive identity until explicitly reopened.\nSince 0.9.5 the periodic desktop/native scan, monitor-triggered refresh and\n`Container::refresh()` run on a bounded C++ I/O worker. Applications can request\nthe same nonblocking scan with `requestSynchronization()` and observe\n`synchronizationFinished(bool)`. Repeated requests coalesce to one active scan\nand one pending scan. Completed Alias values are published only on the owning\nQObject thread; reopening the drive or calling synchronous `synchronize()`\ninvalidates earlier replies. Destruction joins the worker before releasing its\nreceiver. `open()`, explicit `synchronize()` and save/publication APIs keep their\nsynchronous success and durability contracts. Android's existing ContentProvider\nadapter keeps its synchronous request context.\n`containerStateChanged` reports daemon status independently of mirror completion;\nobserve `Container::stateChanged` or `synchronizationFinished` for completed Alias\nsnapshots instead of assuming that a daemon revision means a scan has finished.\n"
     },
     {
-      "id": "b000032",
+      "id": "b000034",
       "kind": "blank",
       "start_line": 110,
       "end_line": 110,
       "raw": "\n"
     },
     {
-      "id": "b000033",
+      "id": "b000035",
       "kind": "paragraph",
       "start_line": 111,
       "end_line": 116,
       "raw": "For a view/document owner that does not need storage yet, construct\n`FileSystem(FileSystem::Initialization::Deferred)`. This creates the adapter\nwithout discovering a default drive, scanning a mirror, starting its timer or\nstarting a storage monitor. The existing default constructor retains discovery;\nexplicit `open()`/`openForSource()` and storage commands retain their contracts.\nReading one detached canvas with `readCanvas()` does not require discovery.\n"
     },
     {
-      "id": "b000034",
+      "id": "b000036",
       "kind": "blank",
       "start_line": 117,
       "end_line": 117,
       "raw": "\n"
     },
     {
-      "id": "b000035",
+      "id": "b000037",
       "kind": "paragraph",
       "start_line": 118,
       "end_line": 128,
       "raw": "An I/O owner can capture `preparedStorage()` after selecting/scanning a drive and\npass the immutable value to another thread. `adoptStorage()` pins that captured\nselection and publishes its already discovered Alias values without repeating\ndirectory scans, selection discovery or payload reads. It checks the captured\ndrive identity before replacing a selection, rejects a default/invalid value,\ninvalidates older mirror replies and starts the existing monitor on the receiver.\nThe source FileSystem may be destroyed first. Timers, workers, QObject owners,\ncredentials and writable document bindings are not transferred. Mirror values\nremain snapshots: later filesystem changes arrive through explicit or ordinary\nasynchronous synchronization. Adoption still performs the bounded drive identity\ncheck and mirror value publication on its owning thread.\n"
     },
     {
-      "id": "b000036",
+      "id": "b000038",
       "kind": "blank",
       "start_line": 129,
       "end_line": 129,
       "raw": "\n"
     },
     {
-      "id": "b000037",
+      "id": "b000039",
       "kind": "paragraph",
       "start_line": 130,
       "end_line": 132,
       "raw": "The bootstrap lifecycle tests cover both explicit BLE disablement and an invalid\nendpoint. Both paths stop before radio creation or permission requests; `disabled`\nand `unavailable` remain distinct status values.\n"
     },
     {
-      "id": "b000038",
+      "id": "b000040",
       "kind": "blank",
       "start_line": 133,
       "end_line": 133,
       "raw": "\n"
     },
     {
-      "id": "b000039",
+      "id": "b000041",
       "kind": "paragraph",
       "start_line": 134,
       "end_line": 142,
       "raw": "Native mirror scans validate the pinned drive at both boundaries, resolve each\npublic section once, reject redirected resident leaves and read replica catalog\nobjects once per batch. They do not reopen and revalidate the drive for every\nAlias or perform a linear duplicate search for every remote entry. The mirror is\nstill metadata only; original payloads and download-on-demand semantics remain\nowned by the selected container.\nAndroid clients synchronize this mirror through Society's existing ContentProvider\nlisting and retain its readable `content:` source/preview addresses. They do not\ninterpret provider addresses as native filesystem paths.\n"
     },
     {
-      "id": "b000040",
+      "id": "b000042",
       "kind": "blank",
       "start_line": 143,
       "end_line": 143,
       "raw": "\n"
     },
     {
-      "id": "b000041",
+      "id": "b000043",
       "kind": "paragraph",
       "start_line": 144,
       "end_line": 149,
       "raw": "Use `alias(section, relativePath)` to distinguish logical existence from locally\navailable contents. A catalog-only replica entry does not create a zero-byte file\nor directory. Resident payloads establish existence without reopening the catalog\nfor each file during synchronization. Raster Alias previews are supplied by the bridge; call `preview()`\nfor a native `.iisc` preview. Helper renders and caches it beneath the selected\ncontainer's private `.society-runtime/canvas-previews`, preserving the document.\n"
     },
     {
-      "id": "b000042",
+      "id": "b000044",
       "kind": "blank",
       "start_line": 150,
       "end_line": 150,
       "raw": "\n"
     },
     {
-      "id": "b000043",
+      "id": "b000045",
       "kind": "paragraph",
       "start_line": 151,
       "end_line": 160,
       "raw": "`importCanvas()` and `createImageCanvas()` persist native image documents in Files.\n`readCanvas()` supplies detached iiSharedCanvas data for application editing.\n`saveCanvas()` owns native file creation and updates, accepts encoded document\nsnapshots, and rejects stale versions before changing stored contents. New native\ndocuments use the SDK's SQLite authoring format; imported serialized canvases are\nupdated by compare-and-replace. The returned Alias carries the saved version.\nApplications never receive a writable DocumentFile binding.\nHelper's native write locks are hidden implementation files and are never\npublished as document Aliases or recent files. The saved version is captured\nwhile holding the write lock, before releasing it and refreshing the mirror.\n"
     },
     {
-      "id": "b000044",
+      "id": "b000046",
       "kind": "blank",
       "start_line": 161,
       "end_line": 161,
       "raw": "\n"
     },
     {
-      "id": "b000045",
+      "id": "b000047",
       "kind": "paragraph",
       "start_line": 162,
       "end_line": 166,
       "raw": "PNG generation uses `publishGeneratedImage()` in Generation History.\n`publishFile()`, `saveFile()` and `exportMedia()` own other publication/export I/O.\nModel resolution, file download requests, generation-input cleanup and legacy\ncache/queue migration also pass through this bridge. Native canvas writes inside\nSociety belong to Files. Explicit external export remains supported.\n"
     },
     {
-      "id": "b000046",
+      "id": "b000048",
       "kind": "blank",
       "start_line": 167,
       "end_line": 167,
       "raw": "\n"
     },
     {
-      "id": "b000047",
+      "id": "b000049",
       "kind": "paragraph",
       "start_line": 168,
       "end_line": 175,
       "raw": "`<iiSocietyHelper/MediaExport.h>` also exposes the stateless\n`iiSocietyHelper::exportMedia(source, destination, video)` GUI file-picker adapter.\nIt validates image/MP4 input and copies the original bytes through iiFileProvider,\nincluding Android document URLs. Its `MediaExportResult` contains success/error;\nthe caller owns scheduling. It never creates a FileSystem, opens a selected drive,\nstarts observation or refreshes a mirror. Use it for external Save to File work\nthat has no drive-state owner. The existing FileSystem member remains compatible\nand refreshes its explicitly owned drive after a successful export.\n"
     },
     {
-      "id": "b000048",
+      "id": "b000050",
       "kind": "blank",
       "start_line": 176,
       "end_line": 176,
       "raw": "\n"
     },
     {
-      "id": "b000049",
+      "id": "b000051",
       "kind": "paragraph",
       "start_line": 177,
       "end_line": 185,
       "raw": "The same GUI adapter header exposes `mediaExportDestination(destination,\nnativeCanvas)` for checked file-picker paths and `exportCanvasCopy(document,\ndestination)` for detached native data. The former retains Society section and\nredirect checks without constructing a FileSystem; native copies remain limited\nto Files inside Society. The latter creates a new SDK authoring file directly,\nrejects occupied names, and requests only that file's provider preview. It does\nnot round-trip through encoded canvas bytes, activate the selected FileSystem, start a\ndirectory observer, or refresh a mirror. Callers own worker scheduling and must\nreport its terminal success/error separately from accepting the request.\n"
     },
     {
-      "id": "b000050",
+      "id": "b000052",
       "kind": "blank",
       "start_line": 186,
       "end_line": 186,
       "raw": "\n"
     },
     {
-      "id": "b000051",
+      "id": "b000053",
       "kind": "paragraph",
       "start_line": 187,
       "end_line": 191,
       "raw": "Canvas operations use the selected iiSharedCanvas Core profile and iiSocietyContainer 0.16.1 or later.\nSupply the installed iiSharedCanvas codec dependencies, including libzip, in the\nCMake prefix when configuring a standalone Helper consumer. Filesystem tests\nexercise two independent bridges, Alias deletion, remote-only objects, real native\nsave/reopen/preview and conflicting document versions.\n"
     },
     {
-      "id": "b000052",
+      "id": "b000054",
       "kind": "blank",
       "start_line": 192,
       "end_line": 192,
       "raw": "\n"
     },
     {
-      "id": "b000053",
+      "id": "b000055",
       "kind": "paragraph",
       "start_line": 193,
       "end_line": 193,
       "raw": "A C++23/Qt 6.8.3 library for **native app collaboration with local or remote Society storage**. Version 0.8.0 adds container Alias synchronization and Helper-owned canvas persistence and previews to C++ object delivery, account-object references, local Society file-system access, app observation, and persistent IPC. Society communication and container replication across devices are the responsibility of iiSocietyHelper::Sync. The Client API in this library performs account-scoped discovery, pairing and host requests; iiSocietyHelper::Sync owns the underlying replication and transport protocol.\n"
     },
     {
-      "id": "b000054",
+      "id": "b000056",
       "kind": "blank",
       "start_line": 194,
       "end_line": 194,
       "raw": "\n"
     },
     {
-      "id": "b000055",
+      "id": "b000057",
       "kind": "paragraph",
       "start_line": 195,
       "end_line": 196,
       "raw": "The local app can queue messages and use files even while Society is stopped. Society or the device's daemon receives the message. Account references and object snapshots are not network authenticated and are not automatically propagated via Sync. Host sessions use the Sync implementation inside Helper Core. Native Monitoring\nis a separate component of this same package and never imports the Core facade. Local observation and delivery do not start a network session.\n"
     },
     {
-      "id": "b000056",
+      "id": "b000058",
       "kind": "blank",
       "start_line": 197,
       "end_line": 197,
       "raw": "\n"
     },
     {
-      "id": "b000057",
+      "id": "b000059",
       "kind": "paragraph",
       "start_line": 198,
       "end_line": 198,
       "raw": "Survival signals, delivery SQLite ·ACK are not replication targets. Specifying observation and message directory inside a Society container or a known network file system causes rejection before file creation. `delivery` regression inspection checks this boundary and existing same-device delivery and re-execution behavior.\n"
     },
     {
-      "id": "b000058",
+      "id": "b000060",
       "kind": "blank",
       "start_line": 199,
       "end_line": 199,
       "raw": "\n"
     },
     {
-      "id": "b000059",
+      "id": "b000061",
       "kind": "html",
       "start_line": 200,
       "end_line": 200,
       "raw": "<a id=\"앱에서-사용하기\"></a>\n"
     },
     {
-      "id": "b000060",
+      "id": "b000062",
       "kind": "blank",
       "start_line": 201,
       "end_line": 201,
       "raw": "\n"
     },
     {
-      "id": "b000061",
+      "id": "b000063",
       "kind": "heading",
       "start_line": 202,
       "end_line": 202,
@@ -456,14 +470,14 @@
       "title": "Use from app"
     },
     {
-      "id": "b000062",
+      "id": "b000064",
       "kind": "blank",
       "start_line": 203,
       "end_line": 203,
       "raw": "\n"
     },
     {
-      "id": "b000063",
+      "id": "b000065",
       "kind": "fenced_code",
       "start_line": 204,
       "end_line": 207,
@@ -473,14 +487,14 @@
       "closed": true
     },
     {
-      "id": "b000064",
+      "id": "b000066",
       "kind": "blank",
       "start_line": 208,
       "end_line": 208,
       "raw": "\n"
     },
     {
-      "id": "b000065",
+      "id": "b000067",
       "kind": "fenced_code",
       "start_line": 209,
       "end_line": 228,
@@ -490,56 +504,56 @@
       "closed": true
     },
     {
-      "id": "b000066",
+      "id": "b000068",
       "kind": "blank",
       "start_line": 229,
       "end_line": 229,
       "raw": "\n"
     },
     {
-      "id": "b000067",
+      "id": "b000069",
       "kind": "paragraph",
       "start_line": 230,
       "end_line": 230,
       "raw": "The Helper is created after `QCoreApplication` and created and called from the app's event loop thread, and must remain alive during observation. Merely linking a DLL does not start observation. Call `start()` at the actual app entry point. At termination, `aboutToQuit`, destructor, or explicit `stop()` removes its own record. Upon restart after `stop()`, a new instance ID is issued. Duplicate start calls return an error while maintaining the existing observation. To remove an object in signal handling, use Qt's `deleteLater()`.\n"
     },
     {
-      "id": "b000068",
+      "id": "b000070",
       "kind": "blank",
       "start_line": 231,
       "end_line": 231,
       "raw": "\n"
     },
     {
-      "id": "b000069",
+      "id": "b000071",
       "kind": "paragraph",
       "start_line": 232,
       "end_line": 232,
       "raw": "Society and Dreamscapes' LVRS `configureEngine` link this lifetime. Qt Quick app can link to `QGuiApplication::applicationStateChanged` at `setActivity()`. `Activity` is Unknown/Foreground/Background and is not treated as a dead app solely because it lost focus.\n"
     },
     {
-      "id": "b000070",
+      "id": "b000072",
       "kind": "blank",
       "start_line": 233,
       "end_line": 233,
       "raw": "\n"
     },
     {
-      "id": "b000071",
+      "id": "b000073",
       "kind": "html",
       "start_line": 234,
       "end_line": 234,
       "raw": "<a id=\"계정-객체-참조-060\"></a>\n"
     },
     {
-      "id": "b000072",
+      "id": "b000074",
       "kind": "blank",
       "start_line": 235,
       "end_line": 235,
       "raw": "\n"
     },
     {
-      "id": "b000073",
+      "id": "b000075",
       "kind": "heading",
       "start_line": 236,
       "end_line": 236,
@@ -548,28 +562,28 @@
       "title": "Account object reference ( 0.6.0 )"
     },
     {
-      "id": "b000074",
+      "id": "b000076",
       "kind": "blank",
       "start_line": 237,
       "end_line": 237,
       "raw": "\n"
     },
     {
-      "id": "b000075",
+      "id": "b000077",
       "kind": "paragraph",
       "start_line": 238,
       "end_line": 238,
       "raw": "Connects the `iisacc::accounts::AccountManager` used in the app to the `helper.setAccountManager(&accounts)`. The actual package and header names are the same `iiAccountManager` as the existing repository. The Helper does not copy or own the manager and does not log in; the login is performed by the connected manager. The reference is used from before the observation `start()` and is maintained even after `stop()`.\n"
     },
     {
-      "id": "b000076",
+      "id": "b000078",
       "kind": "blank",
       "start_line": 239,
       "end_line": 239,
       "raw": "\n"
     },
     {
-      "id": "b000077",
+      "id": "b000079",
       "kind": "fenced_code",
       "start_line": 240,
       "end_line": 255,
@@ -579,14 +593,14 @@
       "closed": true
     },
     {
-      "id": "b000078",
+      "id": "b000080",
       "kind": "blank",
       "start_line": 256,
       "end_line": 256,
       "raw": "\n"
     },
     {
-      "id": "b000079",
+      "id": "b000081",
       "start_line": 257,
       "end_line": 261,
       "raw": "- API / Qt property: `setAccountManager(AccountManager*)`; Contract: Connects the manager in the same thread. `nullptr` is disconnect. It can also be called from QML.\n- API / Qt property: `accountManager()` / `accountManager`; Contract: Is the manager object itself that was connected. After being disconnected or destroyed, it is `nullptr`.\n- API / Qt property: `account()` / `account`; Contract: Is the manager's fixed `Account` object itself. If not connected, it is `nullptr`; if connected but before login, it is `present == false`.\n- API / Qt property: `accountManagerChanged()`; Contract: Notifies of connect, replace, disconnect, and manager destruction.\n- API / Qt property: `accountChanged()`; Contract: Notifies of reference replacement and account and nested author data changes. It sends after the entire changed value is reflected.\n",
@@ -620,84 +634,84 @@
       ]
     },
     {
-      "id": "b000080",
+      "id": "b000082",
       "kind": "blank",
       "start_line": 262,
       "end_line": 262,
       "raw": "\n"
     },
     {
-      "id": "b000081",
+      "id": "b000083",
       "kind": "paragraph",
       "start_line": 263,
       "end_line": 263,
       "raw": "Reads 11 fields of `Account`'s identity, profile, membership, consent, and container drive information, and 20 fields of `AuthorDetails`, and the type-specified links and identifier collection as is. In QML, `societyHelper.account.userId`, `societyHelper.account.authorDetails.organization`, and `societyHelper.accountManager.state` can be used. When there is no connection, it checks `societyHelper.account` first. The account change notification is distinguished from the login request status change, and the login status uses the manager's `state` and `stateChanged`.\n"
     },
     {
-      "id": "b000082",
+      "id": "b000084",
       "kind": "blank",
       "start_line": 264,
       "end_line": 264,
       "raw": "\n"
     },
     {
-      "id": "b000083",
+      "id": "b000085",
       "kind": "paragraph",
       "start_line": 265,
       "end_line": 265,
       "raw": "If the same manager is set again, there is no duplicate notification. If replaced, the notification connection of the previous manager is broken, and when the manager is destroyed, both references are automatically cleared. Multiple Helpers can reference the same manager. Helper release and destruction do not perform the manager's logout or account initialization. `setAccountManager()` is called from the Helper's event loop thread and the manager is also maintained in the same thread. Other threads return `false` without changes. Even if replaced with another reference or the Helper is destroyed during change notification processing, it returns `false` without sending subsequent notifications of the previous reference.\n"
     },
     {
-      "id": "b000084",
+      "id": "b000086",
       "kind": "blank",
       "start_line": 266,
       "end_line": 266,
       "raw": "\n"
     },
     {
-      "id": "b000085",
+      "id": "b000087",
       "kind": "paragraph",
       "start_line": 267,
       "end_line": 267,
       "raw": "This connection is a QObject reference within the same process. It does not automatically save or broadcast account data and authentication cookies to the observation record or delivery queue, and does not change file system access permissions, storage location, or remote synchronization policy.\n"
     },
     {
-      "id": "b000086",
+      "id": "b000088",
       "kind": "blank",
       "start_line": 268,
       "end_line": 268,
       "raw": "\n"
     },
     {
-      "id": "b000087",
+      "id": "b000089",
       "kind": "paragraph",
       "start_line": 269,
       "end_line": 269,
       "raw": "The dependency direction is `iiSocietyHelper → iiAccountManager → Qt Core/Network`. It reuses the public API of the account SDK 0.2.x managed by the existing Workspace. There is no duplication of the account model or login implementation, nor the introduction of a new external package. The CMake target of the Helper exposes the account SDK and also finds the installation settings at `find_dependency`, so the consumer only needs to link the Helper. The account SDK does not reference the Helper or the Container.\n"
     },
     {
-      "id": "b000088",
+      "id": "b000090",
       "kind": "blank",
       "start_line": 270,
       "end_line": 270,
       "raw": "\n"
     },
     {
-      "id": "b000089",
+      "id": "b000091",
       "kind": "html",
       "start_line": 271,
       "end_line": 271,
       "raw": "<a id=\"society-파일-시스템-접근-040\"></a>\n"
     },
     {
-      "id": "b000090",
+      "id": "b000092",
       "kind": "blank",
       "start_line": 272,
       "end_line": 272,
       "raw": "\n"
     },
     {
-      "id": "b000091",
+      "id": "b000093",
       "kind": "heading",
       "start_line": 273,
       "end_line": 273,
@@ -706,56 +720,56 @@
       "title": "Society file system access ( 0.4.0 )"
     },
     {
-      "id": "b000092",
+      "id": "b000094",
       "kind": "blank",
       "start_line": 274,
       "end_line": 274,
       "raw": "\n"
     },
     {
-      "id": "b000093",
+      "id": "b000095",
       "kind": "paragraph",
       "start_line": 275,
       "end_line": 283,
       "raw": "Generated image originals use\n`fileSystem()->publishGeneratedImage(sourcePng, \"<job UUID>-0001.png\")`.\nThis delegates to iiSocietyContainer's atomic, no-replacement PNG publication in\nthe selected drive's flat `Generation History/`. It preserves PNG bytes, reports\nfailure through `errorString()`, and works without `start()` or a Society daemon.\nThe caller validates image decoding and dimensions. Storage selection stays\npinned until `open()`/`refresh()`. Generation does not create `.iisc`; the editor\ncreates its native document when the user opens an image for editing. This\nnative-path operation is unavailable to an Android content-URI-only peer.\n"
     },
     {
-      "id": "b000094",
+      "id": "b000096",
       "kind": "blank",
       "start_line": 284,
       "end_line": 284,
       "raw": "\n"
     },
     {
-      "id": "b000095",
+      "id": "b000097",
       "kind": "paragraph",
       "start_line": 285,
       "end_line": 285,
       "raw": "The default `Helper` constructor opens the Society original for `fileSystem()` at creation and keeps it available independently of `start()` and `stop()`. A presence-only consumer can instead construct `Helper(FileSystem::Initialization::Deferred)` to avoid discovering a second storage mirror; its FileSystem remains unopened until an explicit storage operation. Presence observation and the default constructor's behavior are unchanged. In QML, the adapter is exposed as `societyHelper.fileSystem`.\n"
     },
     {
-      "id": "b000096",
+      "id": "b000098",
       "kind": "blank",
       "start_line": 286,
       "end_line": 286,
       "raw": "\n"
     },
     {
-      "id": "b000097",
+      "id": "b000099",
       "kind": "paragraph",
       "start_line": 287,
       "end_line": 293,
       "raw": "GUI hosts can use `Helper::startAsync()` and `stopAsync()` to perform presence\nand delivery I/O off the owner thread. Observe `startFinished` and `stopFinished`;\nthe latter is the durable cleanup barrier. Existing synchronous operations remain\navailable. During process shutdown, call each `FileSystem::prepareForShutdown()`\non its owner thread and then `FileSystem::quiesceBackgroundWork()` on a worker\nbefore allowing static teardown. The process-wide barrier is irreversible and\nmust not be used when merely closing a view.\n"
     },
     {
-      "id": "b000098",
+      "id": "b000100",
       "kind": "blank",
       "start_line": 294,
       "end_line": 294,
       "raw": "\n"
     },
     {
-      "id": "b000099",
+      "id": "b000101",
       "kind": "fenced_code",
       "start_line": 295,
       "end_line": 305,
@@ -765,28 +779,28 @@
       "closed": true
     },
     {
-      "id": "b000100",
+      "id": "b000102",
       "kind": "blank",
       "start_line": 306,
       "end_line": 306,
       "raw": "\n"
     },
     {
-      "id": "b000101",
+      "id": "b000103",
       "kind": "paragraph",
       "start_line": 307,
       "end_line": 307,
       "raw": "`path()` is an actual absolute path that `QFile`, `QDir`, `std::filesystem`, and external engines can read and write. `url()` is a local file URL preserving spaces, Korean characters, `#`, and `%`. A QML example is `societyHelper.fileSystem.url(\"models\", \"weights.safetensors\")`. `sections` is a list of `{key, name, path}`; the keys are `asset-library`, `deleted`, `files`, `forked`, `generation-history`, `models`, `photos`, `published`, and `thinking-space`. `photos` in iiSocietyContainer 0.13.0 uses the top-level `Photos/` path. `filesystem` regression checks verify this path and reads/writes in 9 sections between independent apps.\n"
     },
     {
-      "id": "b000102",
+      "id": "b000104",
       "kind": "blank",
       "start_line": 308,
       "end_line": 308,
       "raw": "\n"
     },
     {
-      "id": "b000103",
+      "id": "b000105",
       "kind": "list",
       "start_line": 309,
       "end_line": 313,
@@ -820,98 +834,98 @@
       ]
     },
     {
-      "id": "b000104",
+      "id": "b000106",
       "kind": "blank",
       "start_line": 314,
       "end_line": 314,
       "raw": "\n"
     },
     {
-      "id": "b000105",
+      "id": "b000107",
       "kind": "paragraph",
       "start_line": 315,
       "end_line": 315,
       "raw": "Apps share the same original bytes. Finder, iOS, and File apps expose only `Files/` as before, while the Helper app uses 9 area. Path return does not guarantee file locking or I/O success. Actual errors are handled by the file API, and concurrent editing applies the app's lock and conflict policy. Since the file system may change after return, the path is retrieved again right before the operation. Remote synchronization and OS sandbox permission granting are separate.\n"
     },
     {
-      "id": "b000106",
+      "id": "b000108",
       "kind": "blank",
       "start_line": 316,
       "end_line": 316,
       "raw": "\n"
     },
     {
-      "id": "b000107",
+      "id": "b000109",
       "kind": "paragraph",
       "start_line": 317,
       "end_line": 317,
       "raw": "iOS consuming apps require the same App Group signature as the existing `iiSocietyContainer_configure_ios_client()` configuration. macOS sandbox apps must also use the original allowed by the OS. The private app directories for Android and WebAssembly are not public storage, and the host must explicitly specify the shared original. Android apps do not provide default shared storage or IPC between apps. [Apple App Group](https://developer.apple.com/documentation/xcode/configuring-app-groups)follows the shared container contract.\n"
     },
     {
-      "id": "b000108",
+      "id": "b000110",
       "kind": "blank",
       "start_line": 318,
       "end_line": 318,
       "raw": "\n"
     },
     {
-      "id": "b000109",
       "kind": "paragraph",
       "start_line": 319,
       "end_line": 319,
-      "raw": "Dependency flows from Helper to Container to Qt Core. Discovery, UUID, area, and path checks are managed within the same Workspace, reusing MIT iiSocietyContainer, and no additional servers, drivers, or external libraries are introduced. General I/O uses existing [QFile](https://doc.qt.io/qt-6.8/qfile.html), [, QSaveFile, and](https://doc.qt.io/qt-6.8/qsavefile.html), while Qt license follows the installed version. Implementation is at the root `src/Files/FileSystem.cpp`, and the public API is at `src/Core/iiSocietyHelper.h`.\n"
+      "raw": "Dependency flows from Helper to Container to Qt Core. Discovery, UUID, area, and path checks are managed within the same Workspace, reusing Apache-2.0-licensed iiSocietyContainer, and no additional servers, drivers, or external libraries are introduced. General I/O uses existing [QFile](https://doc.qt.io/qt-6.8/qfile.html), [, QSaveFile, and](https://doc.qt.io/qt-6.8/qsavefile.html), while Qt license follows the installed version. Implementation is at the root `src/Files/FileSystem.cpp`, and the public API is at `src/Core/iiSocietyHelper.h`.\n",
+      "id": "b000111"
     },
     {
-      "id": "b000110",
+      "id": "b000112",
       "kind": "blank",
       "start_line": 320,
       "end_line": 320,
       "raw": "\n"
     },
     {
-      "id": "b000111",
+      "id": "b000113",
       "kind": "paragraph",
       "start_line": 321,
       "end_line": 321,
       "raw": "`iiSocietyHelper.filesystem` and install consumers check standard C++ write to Qt read/modify to standard C++ re-read, 8 areas, rename/delete, URL, invalid paths, late storage preparation, selective pin/unpin, and UUID replacement. All files are confined to `build/`'s temporary container.\n"
     },
     {
-      "id": "b000112",
+      "id": "b000114",
       "kind": "blank",
       "start_line": 322,
       "end_line": 322,
       "raw": "\n"
     },
     {
-      "id": "b000113",
+      "id": "b000115",
       "kind": "paragraph",
       "start_line": 323,
       "end_line": 323,
       "raw": "`build/install/bin/ii-society-helper --filesystem` outputs the current original's path, UUID, and 8 areas as JSON without starting observation or database. If no default storage exists or it is invalid, it returns an error and exit code 1. The explicit original is specified as `SOCIETY_CONTAINER_PATH`. QML expressions and the read-only behavior of this diagnostic command are also verified by the install consumer.\n"
     },
     {
-      "id": "b000114",
+      "id": "b000116",
       "kind": "blank",
       "start_line": 324,
       "end_line": 324,
       "raw": "\n"
     },
     {
-      "id": "b000115",
+      "id": "b000117",
       "kind": "html",
       "start_line": 325,
       "end_line": 325,
       "raw": "<a id=\"관측-계약\"></a>\n"
     },
     {
-      "id": "b000116",
+      "id": "b000118",
       "kind": "blank",
       "start_line": 326,
       "end_line": 326,
       "raw": "\n"
     },
     {
-      "id": "b000117",
+      "id": "b000119",
       "kind": "heading",
       "start_line": 327,
       "end_line": 327,
@@ -920,14 +934,14 @@
       "title": "Observation contract"
     },
     {
-      "id": "b000118",
+      "id": "b000120",
       "kind": "blank",
       "start_line": 328,
       "end_line": 328,
       "raw": "\n"
     },
     {
-      "id": "b000119",
+      "id": "b000121",
       "kind": "list",
       "start_line": 329,
       "end_line": 357,
@@ -986,42 +1000,42 @@
       ]
     },
     {
-      "id": "b000120",
+      "id": "b000122",
       "kind": "blank",
       "start_line": 358,
       "end_line": 358,
       "raw": "\n"
     },
     {
-      "id": "b000121",
+      "id": "b000123",
       "kind": "paragraph",
       "start_line": 359,
       "end_line": 359,
       "raw": "This is confirmation of the existence of cooperating apps. It does not include searching all installed apps, collecting screen and document content, controlling processes, passing commands between apps, or discovery and synchronization between devices. App IDs are declared by participants, so they are not used for signature verification or authentication means.\n"
     },
     {
-      "id": "b000122",
+      "id": "b000124",
       "kind": "blank",
       "start_line": 360,
       "end_line": 360,
       "raw": "\n"
     },
     {
-      "id": "b000123",
+      "id": "b000125",
       "kind": "html",
       "start_line": 361,
       "end_line": 361,
       "raw": "<a id=\"c-객체-전송-070\"></a>\n"
     },
     {
-      "id": "b000124",
+      "id": "b000126",
       "kind": "blank",
       "start_line": 362,
       "end_line": 362,
       "raw": "\n"
     },
     {
-      "id": "b000125",
+      "id": "b000127",
       "kind": "heading",
       "start_line": 363,
       "end_line": 363,
@@ -1030,28 +1044,28 @@
       "title": "C++ object transfer (0.7.0)"
     },
     {
-      "id": "b000126",
+      "id": "b000128",
       "kind": "blank",
       "start_line": 364,
       "end_line": 364,
       "raw": "\n"
     },
     {
-      "id": "b000127",
+      "id": "b000129",
       "kind": "paragraph",
       "start_line": 365,
       "end_line": 365,
       "raw": "`Helper::sendObject(topic, object)` synchronously serializes the current value of the object and puts it into the existing persistent delivery queue. On success, it returns message UUID, and on failure, it returns an empty string and `errorString()`. `dataQueued(id)` occurs after the actual queue insertion succeeds and one time. Modifying the original value, QObject deletion, or terminating the sending app after successful transmission does not change the value stored in the queue. First, configure the sending app and observer directory with `start()`. During the call, if the getter or serialization operator stops or restarts the Helper, the object is not put into another sending instance name but fails, and even if the Helper is destroyed, it does not perform the remaining object transmission.\n"
     },
     {
-      "id": "b000128",
+      "id": "b000130",
       "kind": "blank",
       "start_line": 366,
       "end_line": 366,
       "raw": "\n"
     },
     {
-      "id": "b000129",
+      "id": "b000131",
       "start_line": 367,
       "end_line": 370,
       "raw": "- Transfer target: `QObject*` / `const QObject*` / `const QObject&`; Transmit API: `sendObject(topic, object)`; Restoration result: `ObjectSnapshot { QString className; QVariantMap properties; }`\n- Transfer target: Qt value·registered C++ struct/class; Transmit API: `sendObject(topic, value)`; Restoration result: Original Qt metatype preserved `QVariant`, `value<T>()` to C++ value restoration\n- Transfer target: Already held `QVariant`; Transmit API: `sendObject(topic, variant)`; Restoration result: Type and content of the held value\n- Transfer target: Existing JSON value bundle; Transmit API: `sendData(topic, map)`; Restoration result: Existing `QVariantMap` contract\n",
@@ -1080,42 +1094,42 @@
       ]
     },
     {
-      "id": "b000130",
+      "id": "b000132",
       "kind": "blank",
       "start_line": 371,
       "end_line": 371,
       "raw": "\n"
     },
     {
-      "id": "b000131",
+      "id": "b000133",
       "kind": "paragraph",
       "start_line": 372,
       "end_line": 372,
       "raw": "QObject uses the explicit storage contract if `Q_INVOKABLE QVariantMap toVariantMap() const` is present. Otherwise, it reads readable `STORED` Q_PROPERTY including inherited user properties. QObject default `objectName`, dynamic properties, and `STORED false` properties are not automatically collected. Nested QObject properties become nested `ObjectSnapshot` and null references become null values. Circular references are rejected. Objects must be read from their own thread, and getters must return valid value·references. The original QObject and execution method·ownership·memory address are not transmitted. If an instance of the original QObject class is needed, the receiving app uses the snapshot and that class's create·update API.\n"
     },
     {
-      "id": "b000132",
+      "id": "b000134",
       "kind": "blank",
       "start_line": 373,
       "end_line": 373,
       "raw": "\n"
     },
     {
-      "id": "b000133",
+      "id": "b000135",
       "kind": "paragraph",
       "start_line": 374,
       "end_line": 374,
       "raw": "The account model uses the existing full storage contract as is. After login, it holds 10 account fields and 20 author information, and does not automatically transmit via account reference connection alone, but transmits explicitly in the next call.\n"
     },
     {
-      "id": "b000134",
+      "id": "b000136",
       "kind": "blank",
       "start_line": 375,
       "end_line": 375,
       "raw": "\n"
     },
     {
-      "id": "b000135",
+      "id": "b000137",
       "kind": "fenced_code",
       "start_line": 376,
       "end_line": 390,
@@ -1125,42 +1139,42 @@
       "closed": true
     },
     {
-      "id": "b000136",
+      "id": "b000138",
       "kind": "blank",
       "start_line": 391,
       "end_line": 391,
       "raw": "\n"
     },
     {
-      "id": "b000137",
+      "id": "b000139",
       "kind": "paragraph",
       "start_line": 392,
       "end_line": 392,
       "raw": "The account restored in this way is the received profile value. It does not issue login session and server authority. QObject can also be directly transmitted as `societyHelper.sendObject(\"account.profile\", societyHelper.account)` in QML.\n"
     },
     {
-      "id": "b000138",
+      "id": "b000140",
       "kind": "blank",
       "start_line": 393,
       "end_line": 393,
       "raw": "\n"
     },
     {
-      "id": "b000139",
+      "id": "b000141",
       "kind": "paragraph",
       "start_line": 394,
       "end_line": 394,
       "raw": "General C++ value objects must be copyable·default-constructible, and transmit·receive apps must share the same metatype and QDataStream operator. The next declaration·operator is placed in a common header, and the receive app also calls `qRegisterMetaType`.\n"
     },
     {
-      "id": "b000140",
+      "id": "b000142",
       "kind": "blank",
       "start_line": 395,
       "end_line": 395,
       "raw": "\n"
     },
     {
-      "id": "b000141",
+      "id": "b000143",
       "kind": "fenced_code",
       "start_line": 396,
       "end_line": 424,
@@ -1170,70 +1184,70 @@
       "closed": true
     },
     {
-      "id": "b000142",
+      "id": "b000144",
       "kind": "blank",
       "start_line": 425,
       "end_line": 425,
       "raw": "\n"
     },
     {
-      "id": "b000143",
+      "id": "b000145",
       "kind": "paragraph",
       "start_line": 426,
       "end_line": 426,
       "raw": "User value types including Q_GADGET also follow the same stream operator contract. User value types contained in QObject must also be registered on the receiver side. Arbitrary C++ members are not automatically serialized by meta-type registration alone. User operators define field, schema version, and internal collection limits. `ObjectCodec::encode()` / `decode()` can be used separately from transmission. Unregistered receiver types, unsupported stream operators, primitive and QObject smart pointers within QVariant, truncated data, trailing bytes, incorrect Base64, and unsupported protocol versions are explicitly rejected. Failed objects are not left in the queue as partial messages.\n"
     },
     {
-      "id": "b000144",
+      "id": "b000146",
       "kind": "blank",
       "start_line": 427,
       "end_line": 427,
       "raw": "\n"
     },
     {
-      "id": "b000145",
+      "id": "b000147",
       "kind": "paragraph",
       "start_line": 428,
       "end_line": 428,
       "raw": "The payload consists of five fields: `format: \"iisacc.qt-object\"`, `version: 1`, `streamVersion: 22`, `typeName`, and `data`. `data` is the Base64 of Qt 6.8 QDataStream(BigEndian, DoublePrecision) bytes. This format preserves QByteArray, 64 signed and unsigned integers, QDateTime, QUrl, and user value types. Primitive stream writing is limited to 48 KiB, and the final payload including **metadata and Base64 follows the existing 64 KiB limit**. The QObject snapshot being checked and QVariantMap/List/Hash apply a nesting depth 16 and node 4096 limit. Large objects use repository files and references.\n"
     },
     {
-      "id": "b000146",
+      "id": "b000148",
       "kind": "blank",
       "start_line": 429,
       "end_line": 429,
       "raw": "\n"
     },
     {
-      "id": "b000147",
+      "id": "b000149",
       "kind": "paragraph",
       "start_line": 430,
       "end_line": 430,
       "raw": "The existing outbox/inbox, daemon receive, retry, and acknowledgment locations are used as is, without changing the DB schema. The daemon carries the object payload, and the receiving app restores it at `ObjectCodec::decode()`. No new external library or serialization engine is added by reusing the currently installed Qt Core's QMetaObject, QMetaType, and QDataStream. A separate process check and installation consumer verify restoration after send completion using the same API and public headers.\n"
     },
     {
-      "id": "b000148",
+      "id": "b000150",
       "kind": "blank",
       "start_line": 431,
       "end_line": 431,
       "raw": "\n"
     },
     {
-      "id": "b000149",
+      "id": "b000151",
       "kind": "html",
       "start_line": 432,
       "end_line": 432,
       "raw": "<a id=\"society-데몬으로-데이터-전달\"></a>\n"
     },
     {
-      "id": "b000150",
+      "id": "b000152",
       "kind": "blank",
       "start_line": 433,
       "end_line": 433,
       "raw": "\n"
     },
     {
-      "id": "b000151",
+      "id": "b000153",
       "kind": "heading",
       "start_line": 434,
       "end_line": 434,
@@ -1242,28 +1256,28 @@
       "title": "Data transfer via Society daemon"
     },
     {
-      "id": "b000152",
+      "id": "b000154",
       "kind": "blank",
       "start_line": 435,
       "end_line": 435,
       "raw": "\n"
     },
     {
-      "id": "b000153",
+      "id": "b000155",
       "kind": "paragraph",
       "start_line": 436,
       "end_line": 436,
       "raw": "`Helper::sendData(topic, payload)` places a JSON object of up to 64 KiB in the persistent outgoing queue and returns a message UUID. An empty string indicates a write failure; check `errorString()`. A successful return means **pending data has been stored on disk**, which is distinct from completed receipt by the daemon. Pass references to assets stored in Society rather than the large models or images themselves.\n"
     },
     {
-      "id": "b000154",
+      "id": "b000156",
       "kind": "blank",
       "start_line": 437,
       "end_line": 437,
       "raw": "\n"
     },
     {
-      "id": "b000155",
+      "id": "b000157",
       "kind": "fenced_code",
       "start_line": 438,
       "end_line": 442,
@@ -1273,140 +1287,140 @@
       "closed": true
     },
     {
-      "id": "b000156",
+      "id": "b000158",
       "kind": "blank",
       "start_line": 443,
       "end_line": 443,
       "raw": "\n"
     },
     {
-      "id": "b000157",
+      "id": "b000159",
       "kind": "paragraph",
       "start_line": 444,
       "end_line": 444,
       "raw": "The Helper also automatically records events `helper.started`, `helper.activity`, `helper.peerAppeared`, `helper.peerUpdated`, `helper.peerDisappeared`, and `helper.stopped`. History is not added for each survival signal. Even if the daemon is off, it remains in the send queue, and even if the Helper terminates, it does not disappear.\n"
     },
     {
-      "id": "b000158",
+      "id": "b000160",
       "kind": "blank",
       "start_line": 445,
       "end_line": 445,
       "raw": "\n"
     },
     {
-      "id": "b000159",
+      "id": "b000161",
       "kind": "paragraph",
       "start_line": 446,
       "end_line": 446,
       "raw": "Even if the first execution of multiple apps overlaps, process-level locking is used only for initialization to avoid conflicts with the initial schema and WAL settings. Normal send and receive use SQLite transactions.\n"
     },
     {
-      "id": "b000160",
+      "id": "b000162",
       "kind": "blank",
       "start_line": 447,
       "end_line": 447,
       "raw": "\n"
     },
     {
-      "id": "b000161",
+      "id": "b000163",
       "kind": "paragraph",
       "start_line": 448,
       "end_line": 455,
       "raw": "Opening a committed schema-1 WAL store does not acquire the initialization lease.\nIt applies connection-local FULL synchronization and owner-only permissions, while\nretaining path and DB/WAL/SHM symlink validation. First creation and journal/schema\nsetup still use the bounded initialization lease and re-read database state after\nacquisition. Driver loading occurs before that lease. Delivery regressions hold\nan initialization lease over an already ready store and require successful open\nwith retained data; they also verify that a new schema cannot be created under\nanother initializer's lease and that unsupported schemas remain rejected.\n"
     },
     {
-      "id": "b000162",
+      "id": "b000164",
       "kind": "blank",
       "start_line": 456,
       "end_line": 456,
       "raw": "\n"
     },
     {
-      "id": "b000163",
+      "id": "b000165",
       "kind": "paragraph",
       "start_line": 457,
       "end_line": 457,
       "raw": "The `delivery/delivery.sqlite` of the shared location contains the outbox, inbox, consumer acknowledgment location, and the last daemon snapshot. `DeliveryStore::receivePending()` moves the send data to receive by means of a single SQLite transaction. WAL and FULL synchronization and message ID uniqueness constraints are used, and if the transaction fails, the send data is held. Even if the process is terminated and processed again, the same ID is not stored redundantly. Errors returned by the Qt SQL driver and file system are passed to the caller.\n"
     },
     {
-      "id": "b000164",
+      "id": "b000166",
       "kind": "blank",
       "start_line": 458,
       "end_line": 458,
       "raw": "\n"
     },
     {
-      "id": "b000165",
+      "id": "b000167",
       "kind": "paragraph",
       "start_line": 459,
       "end_line": 459,
       "raw": "Society product's standalone executable `SocietyDaemon` performs this task. The app body receives data in sequence through `SocietyInbox`, and provides `dataReceived(QVariantMap)` ·recent 100 messages and page read API. `DeliveryStore::readAfter(sequence, limit)` allows reading past data received by the daemon as well. The daemon's last snapshot is the state at the recorded time and is not proof of current survival.\n"
     },
     {
-      "id": "b000166",
+      "id": "b000168",
       "kind": "blank",
       "start_line": 460,
       "end_line": 460,
       "raw": "\n"
     },
     {
-      "id": "b000167",
+      "id": "b000169",
       "kind": "paragraph",
       "start_line": 461,
       "end_line": 461,
       "raw": "Reading does not delete messages. The consumer must call `acknowledge(consumerId, sequence)` after finishing processing to start from after that upon re-execution. The checkpoint position does not go back and cannot check sequence numbers not yet received. Re-execution before confirmation can re-deliver the same message, so the consumer avoids duplicate processing using the message ID. Since the retention period is not yet defined, received records are not automatically deleted.\n"
     },
     {
-      "id": "b000168",
+      "id": "b000170",
       "kind": "blank",
       "start_line": 462,
       "end_line": 462,
       "raw": "\n"
     },
     {
-      "id": "b000169",
+      "id": "b000171",
       "kind": "paragraph",
       "start_line": 463,
       "end_line": 463,
       "raw": "Container-owned delivery state replaces the previous App Group Application Support default. The App Group remains an OS entitlement for participating apps; no new observation data is placed there by default. The Caches location in 0.2.0 contained no persistent delivery data, so observation records are rediscovered rather than migrated. iOS cannot run a permanent separate daemon, so the same receiving service runs while Society is running, and the shared outbound queue retains data while the app is suspended. Physical iOS device verification is separate.\n"
     },
     {
-      "id": "b000170",
+      "id": "b000172",
       "kind": "blank",
       "start_line": 464,
       "end_line": 464,
       "raw": "\n"
     },
     {
-      "id": "b000171",
+      "id": "b000173",
       "kind": "paragraph",
       "start_line": 465,
       "end_line": 465,
       "raw": "References for additional dependencies: the [Qt SQL driver](https://doc.qt.io/qt-6.8/sql-driver.html), [SQLite WAL](https://sqlite.org/wal.html), and [SQLite synchronization settings](https://sqlite.org/pragma.html#pragma_synchronous). Qt and SQLite components follow the licenses of the existing distributions.\n"
     },
     {
-      "id": "b000172",
+      "id": "b000174",
       "kind": "blank",
       "start_line": 466,
       "end_line": 466,
       "raw": "\n"
     },
     {
-      "id": "b000173",
+      "id": "b000175",
       "kind": "html",
       "start_line": 467,
       "end_line": 467,
       "raw": "<a id=\"저장-위치와-플랫폼\"></a>\n"
     },
     {
-      "id": "b000174",
+      "id": "b000176",
       "kind": "blank",
       "start_line": 468,
       "end_line": 468,
       "raw": "\n"
     },
     {
-      "id": "b000175",
+      "id": "b000177",
       "kind": "heading",
       "start_line": 469,
       "end_line": 469,
@@ -1415,112 +1429,112 @@
       "title": "Storage Location and Platform"
     },
     {
-      "id": "b000176",
+      "id": "b000178",
       "kind": "blank",
       "start_line": 470,
       "end_line": 470,
       "raw": "\n"
     },
     {
-      "id": "b000177",
+      "id": "b000179",
       "kind": "paragraph",
       "start_line": 471,
       "end_line": 471,
       "raw": "The default observation location is the selected valid `.societycontainer/.society-runtime/helpers/v1`. Participants selecting the same package share observations and delivery state there. Resolving the default path creates no directory; without a selected valid package, startup waits without using an OS AppData fallback. Observation state and the delivery database are private container state and are excluded from the public Files projection.\n"
     },
     {
-      "id": "b000178",
+      "id": "b000180",
       "kind": "blank",
       "start_line": 472,
       "end_line": 472,
       "raw": "\n"
     },
     {
-      "id": "b000179",
+      "id": "b000181",
       "kind": "paragraph",
       "start_line": 473,
       "end_line": 473,
       "raw": "iOS and Apple apps bundled with an App Group use `SocietyAppGroup` in Info.plist and the corresponding App Group entitlement. The path is `Library/Application Support/iiSocietyHelper/v1` in the group container and is not replaced with a separate private container for each app. It reuses the same `group.com.iisacc.society` contract set by the iOS app packaging function of existing iiSocietyContainer. An iOS app that is not configured returns a startup error. macOS sandbox apps also require the same App Group configuration.\n"
     },
     {
-      "id": "b000180",
+      "id": "b000182",
       "kind": "blank",
       "start_line": 474,
       "end_line": 474,
       "raw": "\n"
     },
     {
-      "id": "b000181",
+      "id": "b000183",
       "kind": "paragraph",
       "start_line": 475,
       "end_line": 475,
       "raw": "Background apps of iOS can be suspended by the OS. Suspended apps cannot refresh signals and expire in the observer, and when execution resumes, they are discovered again. It does not guarantee continuous background execution or waking up other apps. Both apps must be scheduled simultaneously for both observers to proceed. The Apple implementation uses Foundation API. On the current host, it validates the compilation of App Group path code, and running two signed iOS apps on two devices requires separate validation.\n"
     },
     {
-      "id": "b000182",
+      "id": "b000184",
       "kind": "blank",
       "start_line": 476,
       "end_line": 476,
       "raw": "\n"
     },
     {
-      "id": "b000183",
+      "id": "b000185",
       "kind": "paragraph",
       "start_line": 477,
       "end_line": 477,
       "raw": "Since 0.3.1, iOS builds as a static library. Static Qt apps include the SQLite driver through `qt_import_plugins(AppTarget INCLUDE Qt6::QSQLiteDriverPlugin)`. The shared delivery directory and existing DB/WAL/SHM use `NSFileProtectionCompleteUntilFirstUserAuthentication`, and new files inherit the directory's protection. Startup failures before the first unlock after reboot must be handled, with startup retried later. The host's `ios_directory_syntax` checks Foundation API types in this iOS branch. The app can disconnect with `stop()` when suspended and reconnect with `start()` on return. The Society app itself uses `SocietyRuntime` to manage this flow and failure retries.\n"
     },
     {
-      "id": "b000184",
+      "id": "b000186",
       "kind": "blank",
       "start_line": 478,
       "end_line": 478,
       "raw": "\n"
     },
     {
-      "id": "b000185",
+      "id": "b000187",
       "kind": "paragraph",
       "start_line": 479,
       "end_line": 479,
       "raw": "Android and WebAssembly require a native selected package or an explicitly integrated shared observation transport. Provider-only Android paths do not become host filesystem directories. Default Android inter-app IPC is not included in this version. Current runtime validation is macOS.\n"
     },
     {
-      "id": "b000186",
+      "id": "b000188",
       "kind": "blank",
       "start_line": 480,
       "end_line": 480,
       "raw": "\n"
     },
     {
-      "id": "b000187",
+      "id": "b000189",
       "kind": "paragraph",
       "start_line": 481,
       "end_line": 481,
       "raw": "`SOCIETY_HELPER_DIRECTORY` may select another private runtime directory only inside the currently selected package; outside overrides fail before creation. Low-level `ObservationOptions.directory` remains available for explicitly integrated device-local transports and isolated SDK tests. Society itself validates explicit paths against its selected package too. Public drive sections remain invalid observation locations because their content can be replicated. Do not use cloud-synchronized folders or network volumes for Helper transport. New final directories and records use owner-only access; existing permissions are preserved. Invalid, oversized, unsupported-version records and symbolic links are ignored.\n"
     },
     {
-      "id": "b000188",
+      "id": "b000190",
       "kind": "blank",
       "start_line": 482,
       "end_line": 482,
       "raw": "\n"
     },
     {
-      "id": "b000189",
+      "id": "b000191",
       "kind": "html",
       "start_line": 483,
       "end_line": 483,
       "raw": "<a id=\"구현과-의존성\"></a>\n"
     },
     {
-      "id": "b000190",
+      "id": "b000192",
       "kind": "blank",
       "start_line": 484,
       "end_line": 484,
       "raw": "\n"
     },
     {
-      "id": "b000191",
+      "id": "b000193",
       "kind": "heading",
       "start_line": 485,
       "end_line": 485,
@@ -1529,70 +1543,70 @@
       "title": "Implementation and Dependencies"
     },
     {
-      "id": "b000192",
+      "id": "b000194",
       "kind": "blank",
       "start_line": 486,
       "end_line": 486,
       "raw": "\n"
     },
     {
-      "id": "b000193",
+      "id": "b000195",
       "kind": "paragraph",
       "start_line": 487,
       "end_line": 487,
       "raw": "`QSaveFile` from the existing Qt Core atomically records `<UUID>.json` for each run, while `QFileSystemWatcher` and timer polling are used together. Records are reread periodically even if watcher notifications are coalesced or missed. Data delivery additionally links Qt Sql and the QSQLITE driver from the existing Qt distribution. No separate message broker or external server package is installed. Maintained SQL APIs in Qt 6.8.3 and SQLite transactions reduce the recovery burden of a custom file journal. Qt usage and redistribution follow the installed distribution's license.\n"
     },
     {
-      "id": "b000194",
+      "id": "b000196",
       "kind": "blank",
       "start_line": 488,
       "end_line": 488,
       "raw": "\n"
     },
     {
-      "id": "b000195",
+      "id": "b000197",
       "kind": "paragraph",
       "start_line": 489,
       "end_line": 489,
       "raw": "The public header is at `src/Core/iiSocietyHelper.h` of the root, and the implementation is placed at `src/Core/Helper.cpp`, `src/Objects/ObjectCodec.cpp`, `src/Files/FileSystem.cpp`, and `src/Core/iiSocietyHelper.cpp` of the same root. Only Apple path resolution is at `src/platform/apple/ObservationDirectory.mm`. The previous `helloWorld()` symbol is maintained for existing consumer compatibility.\n"
     },
     {
-      "id": "b000196",
+      "id": "b000198",
       "kind": "blank",
       "start_line": 490,
       "end_line": 490,
       "raw": "\n"
     },
     {
-      "id": "b000197",
+      "id": "b000199",
       "kind": "paragraph",
       "start_line": 491,
       "end_line": 491,
       "raw": "References: [Qt shared storage locations](https://doc.qt.io/qt-6.8/qstandardpaths.html), [QSaveFile](https://doc.qt.io/qt-6.8/qsavefile.html), [QFileSystemWatcher](https://doc.qt.io/qt-6.8/qfilesystemwatcher.html), [monotonic clock](https://doc.qt.io/qt-6.8/qelapsedtimer.html), [Apple App Groups](https://developer.apple.com/documentation/xcode/configuring-app-groups), and [iOS background execution](https://developer.apple.com/documentation/xcode/configuring-background-execution-modes).\n"
     },
     {
-      "id": "b000198",
+      "id": "b000200",
       "kind": "blank",
       "start_line": 492,
       "end_line": 492,
       "raw": "\n"
     },
     {
-      "id": "b000199",
+      "id": "b000201",
       "kind": "html",
       "start_line": 493,
       "end_line": 493,
       "raw": "<a id=\"빌드검증설치\"></a>\n"
     },
     {
-      "id": "b000200",
+      "id": "b000202",
       "kind": "blank",
       "start_line": 494,
       "end_line": 494,
       "raw": "\n"
     },
     {
-      "id": "b000201",
+      "id": "b000203",
       "kind": "heading",
       "start_line": 495,
       "end_line": 495,
@@ -1601,28 +1615,28 @@
       "title": "Build·Verify·Install"
     },
     {
-      "id": "b000202",
+      "id": "b000204",
       "kind": "blank",
       "start_line": 496,
       "end_line": 496,
       "raw": "\n"
     },
     {
-      "id": "b000203",
+      "id": "b000205",
       "kind": "paragraph",
       "start_line": 497,
       "end_line": 501,
       "raw": "Requires CMake 3.24 or later, C++23, iiSocietyContainer **0.16.1** or later,\niiAccountManager **0.2.8** or later, iiSharedCanvas Core **0.35.39** or a later 0.35 patch for the default profile,\niiWebServer **0.6.0** or later, iiFileProvider and its Temporary/CoreIO packages,\nQt **6.8.3** Core/Gui/Sql/Network, and the QSQLITE driver.\nBLE uses Qt Bluetooth. Desktop GenerationHost additionally requires iiLocalDiffusion. Building the account SDK itself requires CMake 3.31 or later. Tests require Qt Test/Qml of the same version; Apple builds require Foundation and an Objective-C++ compiler. All artifacts are placed in `build/`.\n"
     },
     {
-      "id": "b000204",
+      "id": "b000206",
       "kind": "blank",
       "start_line": 502,
       "end_line": 502,
       "raw": "\n"
     },
     {
-      "id": "b000205",
+      "id": "b000207",
       "kind": "fenced_code",
       "start_line": 503,
       "end_line": 506,
@@ -1632,28 +1646,28 @@
       "closed": true
     },
     {
-      "id": "b000206",
+      "id": "b000208",
       "kind": "blank",
       "start_line": 507,
       "end_line": 507,
       "raw": "\n"
     },
     {
-      "id": "b000207",
+      "id": "b000209",
       "kind": "paragraph",
       "start_line": 508,
       "end_line": 508,
       "raw": "This script verifies the actual observation of an independent consumer that uses only public headers and libraries installed at `build/consumer/build/` after build·CTest·install. If `INSTALL_PREFIX` is omitted, it uses the default installation location `$HOME/.local/SDK/iiSocietyHelper` of the existing SDK. This task verifies the `build/install` installation of the Workspace.\n"
     },
     {
-      "id": "b000208",
+      "id": "b000210",
       "kind": "blank",
       "start_line": 509,
       "end_line": 509,
       "raw": "\n"
     },
     {
-      "id": "b000209",
+      "id": "b000211",
       "kind": "fenced_code",
       "start_line": 510,
       "end_line": 519,
@@ -1663,70 +1677,70 @@
       "closed": true
     },
     {
-      "id": "b000210",
+      "id": "b000212",
       "kind": "blank",
       "start_line": 520,
       "end_line": 520,
       "raw": "\n"
     },
     {
-      "id": "b000211",
+      "id": "b000213",
       "kind": "paragraph",
       "start_line": 521,
       "end_line": 521,
       "raw": "The test checks mutual discovery of three Helpers, multiple instances of the same app, state changes, normal termination, remaining records after forced termination, restart, process suspension and resumption, observer event loop suspension and resumption, incorrect settings, and directory boundary and isolation. Separate process tests actually run three executables. `iiSocietyHelper.account` and `iiSocietyHelper.installed_account` check object identity, full model access, update, initialization, replacement, destruction, thread boundary, QML reference, and observed data separation by connecting to the actual account SDK.\n"
     },
     {
-      "id": "b000212",
+      "id": "b000214",
       "kind": "blank",
       "start_line": 522,
       "end_line": 522,
       "raw": "\n"
     },
     {
-      "id": "b000213",
+      "id": "b000215",
       "kind": "paragraph",
       "start_line": 523,
       "end_line": 523,
       "raw": "In the 2026-09-09 0.6.0 account-reference verification, the Helper Release build and CTest **7/7**passed, as did CTest **5/5**in `build/account-reference/consumer`, which linked only against the `build/install` installation. Account-reference checks verified 9 cases on each run (11 passes including initialization and cleanup). The consumer's CMake finds and links only Helper, resolving iiAccountManager 0.2.0 as a dependency from `SDK/iiAccountManager/build/install`. `DYLD_LIBRARY_PATH`, `DYLD_FRAMEWORK_PATH`, and `DYLD_FALLBACK_LIBRARY_PATH` were removed at runtime. The result XML files are `build/account-reference-tests.xml` and `build/account-reference/consumer/account-reference-installed-tests.xml`. This reference verification does not include actual login requests, production deployment, or execution on Android/iOS devices.\n"
     },
     {
-      "id": "b000214",
+      "id": "b000216",
       "kind": "blank",
       "start_line": 524,
       "end_line": 524,
       "raw": "\n"
     },
     {
-      "id": "b000215",
+      "id": "b000217",
       "kind": "paragraph",
       "start_line": 525,
       "end_line": 525,
       "raw": "In the 2026-09-09 0.7.0 object-transfer verification, the Helper build and CTest **8/8**passed, as did CTest **6/6**in `build/object-transfer/consumer`, freshly built with the public headers and libraries from `build/install`. Object-transfer checks verified 12 cases on each run (14 passes including initialization and cleanup). They checked round trips for C++ value types, 64-bit integers, binary data, dates, and URLs; snapshots of QObject properties and the full account model; rejection of invalid formats, sizes, cycles, and threads; object destruction during getter execution and Helper restarts; and QML calls. Separate processes confirmed that the receiver restores objects from the persistent queue after the sender exits and reads the same message values on relaunch. The consumer resolved iiAccountManager 0.2.0 from the Workspace installation, with the three `DYLD_*` variables above removed at runtime. The result XML files are `build/object-transfer-tests.xml` and `build/object-transfer/consumer/object-transfer-installed-tests.xml`. This verification covers local inter-process delivery on macOS; it does not include production deployment, actual login, or execution on Android/iOS devices.\n"
     },
     {
-      "id": "b000216",
+      "id": "b000218",
       "kind": "blank",
       "start_line": 526,
       "end_line": 526,
       "raw": "\n"
     },
     {
-      "id": "b000217",
+      "id": "b000219",
       "kind": "paragraph",
       "start_line": 527,
       "end_line": 527,
       "raw": "Install the diagnostic executable as well. If executed from the same location in two terminals, you can check discovery, modification, and exit events in the form of JSON Lines from both sides. The diagnostic executable is also a participant.\n"
     },
     {
-      "id": "b000218",
+      "id": "b000220",
       "kind": "blank",
       "start_line": 528,
       "end_line": 528,
       "raw": "\n"
     },
     {
-      "id": "b000219",
+      "id": "b000221",
       "kind": "fenced_code",
       "start_line": 529,
       "end_line": 534,
@@ -1736,42 +1750,42 @@
       "closed": true
     },
     {
-      "id": "b000220",
+      "id": "b000222",
       "kind": "blank",
       "start_line": 535,
       "end_line": 535,
       "raw": "\n"
     },
     {
-      "id": "b000221",
+      "id": "b000223",
       "kind": "paragraph",
       "start_line": 536,
       "end_line": 536,
       "raw": "The `iisacc.society.helper` Qt logs in the SDK record the start of observation and peer discovery, departure, and errors. UI, you can check whether actual bidirectional observation is enabled in the real app.\n"
     },
     {
-      "id": "b000222",
+      "id": "b000224",
       "kind": "blank",
       "start_line": 537,
       "end_line": 537,
       "raw": "\n"
     },
     {
-      "id": "b000223",
+      "id": "b000225",
       "kind": "html",
       "start_line": 538,
       "end_line": 538,
       "raw": "<a id=\"071-기기-내-협업-경계\"></a>\n"
     },
     {
-      "id": "b000224",
+      "id": "b000226",
       "kind": "blank",
       "start_line": 539,
       "end_line": 539,
       "raw": "\n"
     },
     {
-      "id": "b000225",
+      "id": "b000227",
       "kind": "heading",
       "start_line": 540,
       "end_line": 540,
@@ -1780,42 +1794,42 @@
       "title": "0.7.1 collaboration boundary within the device"
     },
     {
-      "id": "b000226",
+      "id": "b000228",
       "kind": "blank",
       "start_line": 541,
       "end_line": 541,
       "raw": "\n"
     },
     {
-      "id": "b000227",
+      "id": "b000229",
       "kind": "paragraph",
       "start_line": 542,
       "end_line": 542,
       "raw": "The runtime path of the Helper and DeliveryStore must be on the device's local location. Before starting, inspect all parent paths containing a Society manifest and known network file systems such as SMB / NFS, and do not create observation or message directories within those paths. Since the boundary is rechecked during execution, if the location of an already opened queue becomes a synchronization container, the next operation is rejected. The Helper runtime for an App Group maintains a separate location from the Society data area.\n"
     },
     {
-      "id": "b000228",
+      "id": "b000230",
       "kind": "blank",
       "start_line": 543,
       "end_line": 543,
       "raw": "\n"
     },
     {
-      "id": "b000229",
+      "id": "b000231",
       "kind": "paragraph",
       "start_line": 544,
       "end_line": 546,
       "raw": "File transfer, change logs, conflict resolution, and receiving from other devices are the responsibility of [the Sync component](docs/Sync/README.md). The Helper's SQLite outbox/inbox/ ACK, running instances, object snapshots, and account references are not part of the network synchronization protocol. Sync now resides in Helper Core and uses ServerHost. Local IPC retains its\nseparate persistence and network authorization boundaries; package tests reject\nimports of the retired SDK targets. The `delivery` check inspects for container boundary violations before starting and during execution, in addition to existing persistence transfer and duplicate prevention.\n"
     },
     {
-      "id": "b000230",
+      "id": "b000232",
       "kind": "blank",
       "start_line": 547,
       "end_line": 547,
       "raw": "\n"
     },
     {
-      "id": "b000231",
+      "id": "b000233",
       "kind": "heading",
       "start_line": 548,
       "end_line": 548,
@@ -1824,56 +1838,56 @@
       "title": "License"
     },
     {
-      "id": "b000232",
+      "id": "b000234",
       "kind": "blank",
       "start_line": 549,
       "end_line": 549,
       "raw": "\n"
     },
     {
-      "id": "b000233",
       "kind": "paragraph",
       "start_line": 550,
       "end_line": 550,
-      "raw": "SPDX-License-Identifier: MIT\n"
+      "raw": "SPDX-License-Identifier: Apache-2.0\n",
+      "id": "b000235"
     },
     {
-      "id": "b000234",
+      "id": "b000236",
       "kind": "blank",
       "start_line": 551,
       "end_line": 551,
       "raw": "\n"
     },
     {
-      "id": "b000235",
       "kind": "paragraph",
       "start_line": 552,
       "end_line": 552,
-      "raw": "The self-written code and documentation of iiSocietyHelper are under the MIT License. The full terms follow [LICENSE](LICENSE). The licenses for external components such as Qt and Apple SDK remain unchanged.\n"
+      "raw": "The self-written code and documentation of iiSocietyHelper are under the Apache License 2.0. The full terms follow [LICENSE](LICENSE). The licenses for external components such as Qt and Apple SDK remain unchanged.\n",
+      "id": "b000237"
     },
     {
-      "id": "b000236",
+      "id": "b000238",
       "kind": "blank",
       "start_line": 553,
       "end_line": 553,
       "raw": "\n"
     },
     {
-      "id": "b000237",
+      "id": "b000239",
       "kind": "html",
       "start_line": 554,
       "end_line": 554,
       "raw": "<a id=\"android-공통-파일-시스템-05\"></a>\n"
     },
     {
-      "id": "b000238",
+      "id": "b000240",
       "kind": "blank",
       "start_line": 555,
       "end_line": 555,
       "raw": "\n"
     },
     {
-      "id": "b000239",
+      "id": "b000241",
       "kind": "heading",
       "start_line": 556,
       "end_line": 556,
@@ -1882,42 +1896,42 @@
       "title": "Android common file system ( 0.5 )"
     },
     {
-      "id": "b000240",
+      "id": "b000242",
       "kind": "blank",
       "start_line": 557,
       "end_line": 557,
       "raw": "\n"
     },
     {
-      "id": "b000241",
+      "id": "b000243",
       "kind": "paragraph",
       "start_line": 558,
       "end_line": 558,
       "raw": "Android consumer apps call `iiSocietyContainer_configure_android_client(target)` and sign with the same certificate as Society. The internal Society of the ContentProvider app responds to requests even when the app is closed. `fileSystem.open()` selects an existing Society UUID and does not create a separate container. `path()` and `url()` return content URIs from the Android consumer app. Reading and writing are performed via `QFile`, and folders are prepared and enumerated via `ensureDirectory()` and `entries(sectionKey, relativePath)`. Items `entries` are `name`, `path`, `isDirectory`, and `size`. Engines requiring native paths copy the URI to their own cache for use. The absolute path behavior for desktop and Society owned apps is maintained.\n"
     },
     {
-      "id": "b000242",
+      "id": "b000244",
       "kind": "blank",
       "start_line": 559,
       "end_line": 559,
       "raw": "\n"
     },
     {
-      "id": "b000243",
+      "id": "b000245",
       "kind": "paragraph",
       "start_line": 560,
       "end_line": 560,
       "raw": "The internal provider verifies the signature authority and the signature of the calling UID, and validates the UUID ·area·relative path of all requests. For public Android file apps, only the Files content continues to appear. This file system IPC does not remove the background execution limit for Android app observation. A separate `tests/android/` Qt app checks the creation, reading, writing, enumeration, and rejection of parent paths for 8 areas from the actual app UID via the Helper, and logs the results as `SOCIETY_ANDROID_PEER` JSON in logcat.\n"
     },
     {
-      "id": "b000244",
+      "id": "b000246",
       "kind": "blank",
       "start_line": 561,
       "end_line": 561,
       "raw": "\n"
     },
     {
-      "id": "b000245",
+      "id": "b000247",
       "kind": "heading",
       "start_line": 562,
       "end_line": 562,
@@ -1926,42 +1940,42 @@
       "title": "Source layout"
     },
     {
-      "id": "b000246",
+      "id": "b000248",
       "kind": "blank",
       "start_line": 563,
       "end_line": 563,
       "raw": "\n"
     },
     {
-      "id": "b000247",
+      "id": "b000249",
       "kind": "paragraph",
       "start_line": 564,
       "end_line": 564,
       "raw": "Implementation files and their headers live together under `src/`. Existing feature and platform subdirectories retain their responsibilities. Build configuration, tests, documentation, resources, and maintenance scripts remain at the project root. Configure and build using the repository-local `build/` directory.\n"
     },
     {
-      "id": "b000248",
+      "id": "b000250",
       "kind": "blank",
       "start_line": 565,
       "end_line": 565,
       "raw": "\n"
     },
     {
-      "id": "b000249",
+      "id": "b000251",
       "kind": "paragraph",
       "start_line": 566,
       "end_line": 566,
       "raw": "Account snapshots also include `societyContainerDrive`. Accounts without a drive preserve this field as null and do not omit it, and this is verified in object transfer and restoration tests.\n"
     },
     {
-      "id": "b000250",
+      "id": "b000252",
       "kind": "blank",
       "start_line": 567,
       "end_line": 567,
       "raw": "\n"
     },
     {
-      "id": "b000251",
+      "id": "b000253",
       "kind": "heading",
       "start_line": 568,
       "end_line": 568,
@@ -1970,56 +1984,56 @@
       "title": "Fresh generation models (0.7.2)"
     },
     {
-      "id": "b000252",
+      "id": "b000254",
       "kind": "blank",
       "start_line": 569,
       "end_line": 569,
       "raw": "\n"
     },
     {
-      "id": "b000253",
+      "id": "b000255",
       "kind": "paragraph",
       "start_line": 570,
       "end_line": 570,
       "raw": "Native consumers use `helper.fileSystem()->models()` to obtain typed `iiSocietyContainer::StoredModel` snapshots from the selected drive, and check `errorString()` for failed reads. `open()`/`refresh()` revalidates the selection; models are never cached in Helper. The iiSocietyContainer 0.14.1 contract reconciles owner-side imports/deletions while preserving nonresident replica models. This API does not require a running Society window or presence session, and does not enqueue downloads. Android content-provider-only storage currently reports an explicit unsupported native inventory error. The filesystem test covers live additions, Deleted moves and failed selections.\n"
     },
     {
-      "id": "b000254",
+      "id": "b000256",
       "kind": "blank",
       "start_line": 571,
       "end_line": 571,
       "raw": "\n"
     },
     {
-      "id": "b000255",
+      "id": "b000257",
       "kind": "paragraph",
       "start_line": 572,
       "end_line": 572,
       "raw": "The 0.8.3 package pins iiSharedCanvas 0.31.0 for matching application and storage-owner headers and runtime. Existing detached read/write behavior is covered by the filesystem and installed consumer tests.\n"
     },
     {
-      "id": "b000256",
+      "id": "b000258",
       "kind": "blank",
       "start_line": 573,
       "end_line": 573,
       "raw": "\n"
     },
     {
-      "id": "b000257",
+      "id": "b000259",
       "kind": "paragraph",
       "start_line": 574,
       "end_line": 578,
       "raw": "The 0.8.3 package aligns by-value canvas storage with iiSharedCanvas 0.31.0.\nNative IISC 1.21 mask stacks retain independent operands and appearance when\nsaved, read or rendered as a preview; application and storage-owner binaries\nmust be rebuilt together. Existing filesystem and installed-consumer checks\ncontinue to verify native save/reopen and stale-version rejection.\n"
     },
     {
-      "id": "b000258",
+      "id": "b000260",
       "kind": "blank",
       "start_line": 579,
       "end_line": 579,
       "raw": "\n"
     },
     {
-      "id": "b000259",
+      "id": "b000261",
       "kind": "heading",
       "start_line": 580,
       "end_line": 580,
@@ -2028,42 +2042,42 @@
       "title": "Container monitor subscription"
     },
     {
-      "id": "b000260",
+      "id": "b000262",
       "kind": "blank",
       "start_line": 581,
       "end_line": 581,
       "raw": "\n"
     },
     {
-      "id": "b000261",
+      "id": "b000263",
       "kind": "paragraph",
       "start_line": 582,
       "end_line": 588,
       "raw": "`FileSystem` automatically subscribes to the Qt-free `iiSocietyHelper::Monitoring` service\nfor its pinned container. `containerState()` / the QML `containerState` property\ncontains the daemon identity, container UUID, revision, availability, heartbeat\nliveness, completeness, nine section inventories and changed section keys.\n`containerStateChanged()` is delivered on the FileSystem QObject's thread.\nOpening the same container preserves the subscription; switching containers\nclears its state and discards queued events from the previous subscription.\n"
     },
     {
-      "id": "b000262",
+      "id": "b000264",
       "kind": "blank",
       "start_line": 589,
       "end_line": 589,
       "raw": "\n"
     },
     {
-      "id": "b000263",
+      "id": "b000265",
       "kind": "paragraph",
       "start_line": 590,
       "end_line": 599,
       "raw": "A changed revision refreshes the existing read-only `Container` mirror and\nemits `storageChanged()`. Complete inventories of a local authority replace\nthe mirror's periodic metadata refresh while the daemon is live. Replicas retain\nthe fallback for preview-only/private download changes; partial inventories also\nretain it. Missing/stale/offline daemon state restores the\nexisting fallback refresh. A daemon heartbeat older than five seconds reports\n`daemonRunning=false`; availability and liveness have separate meanings.\nThe native daemon never copies model weights, reads document payloads or\nperforms network synchronization. Mobile platforms remain subject to their\nexisting background execution limits.\n"
     },
     {
-      "id": "b000264",
+      "id": "b000266",
       "kind": "blank",
       "start_line": 600,
       "end_line": 600,
       "raw": "\n"
     },
     {
-      "id": "b000265",
+      "id": "b000267",
       "kind": "fenced_code",
       "start_line": 601,
       "end_line": 604,
@@ -2073,42 +2087,49 @@
       "closed": true
     },
     {
-      "id": "b000266",
+      "id": "b000268",
       "kind": "blank",
       "start_line": 605,
       "end_line": 605,
       "raw": "\n"
     },
     {
-      "id": "b000267",
+      "id": "b000269",
       "kind": "paragraph",
       "start_line": 606,
       "end_line": 610,
       "raw": "Monitoring is built and installed by this SDK; there is no separate monitoring\npackage to install first. Its native\nprocess and independent-consumer tests cover publication and late subscribers;\n`iiSocietyHelper.filesystem` covers two GUI consumers, queued delivery, same-drive\nreopening, selection changes and graceful daemon shutdown.\n"
     },
     {
-      "id": "b000268",
+      "id": "b000270",
       "kind": "blank",
       "start_line": 611,
       "end_line": 611,
       "raw": "\n"
     },
     {
-      "id": "b000269",
+      "id": "b000271",
       "kind": "paragraph",
       "start_line": 612,
       "end_line": 614,
       "raw": "The filesystem suite allows 120 seconds for durable writes on external storage,\nincluding the mask-stack storage/preview regression. This is a test deadline;\nproduction storage transaction and conflict behavior remain unchanged.\n"
     },
     {
-      "id": "b000270",
+      "id": "b000272",
       "kind": "blank",
       "start_line": 615,
-      "end_line": 616,
-      "raw": "\n\n"
+      "end_line": 615,
+      "raw": "\n"
     },
     {
-      "id": "b000271",
+      "id": "b000273",
+      "kind": "blank",
+      "start_line": 616,
+      "end_line": 616,
+      "raw": "\n"
+    },
+    {
+      "id": "b000274",
       "kind": "heading",
       "start_line": 617,
       "end_line": 617,
@@ -2117,28 +2138,28 @@
       "title": "Native image export in 0.10.1"
     },
     {
-      "id": "b000272",
+      "id": "b000275",
       "kind": "blank",
       "start_line": 618,
       "end_line": 618,
       "raw": "\n"
     },
     {
-      "id": "b000273",
+      "id": "b000276",
       "kind": "paragraph",
       "start_line": 619,
       "end_line": 623,
       "raw": "The stateless media-export adapter now reads native IISC without authoring the\nsource and exports its complete frame-zero document view to PNG. Original raster\nand MP4 export still copy their bytes. Native read-only snapshots, source\npreservation, alpha/PNG text, atomic output and selected-drive isolation are\ncovered by source and installed-consumer tests. See [HostDrive](docs/HostDrive.md).\n"
     },
     {
-      "id": "b000274",
+      "id": "b000277",
       "kind": "blank",
       "start_line": 624,
       "end_line": 624,
       "raw": "\n"
     },
     {
-      "id": "b000275",
+      "id": "b000278",
       "kind": "heading",
       "start_line": 625,
       "end_line": 625,
@@ -2147,49 +2168,49 @@
       "title": "Native publication metadata (0.11.0)"
     },
     {
-      "id": "b000276",
+      "id": "b000279",
       "kind": "blank",
       "start_line": 626,
       "end_line": 626,
       "raw": "\n"
     },
     {
-      "id": "b000277",
+      "id": "b000280",
       "kind": "paragraph",
       "start_line": 627,
       "end_line": 627,
       "raw": "The 0.11 package and its by-value canvas storage boundary rebuilt against iiSharedCanvas 0.32.0 / ABI 0.32 and used Helper ABI 0.11. Native `.iisc` 1.22 preserves title, description, ordered captions, alternative text, cover and typed publication settings inside the same canvas file. `saveCanvas()` and `readCanvas()` preserve the common metadata without a second publishing format. The filesystem and installed consumer checks cover an 80 KiB description, captions and boolean settings alongside native pixels and version conflicts. The independent status API in 0.12 uses a new Helper ABI; consumers must rebuild.\n"
     },
     {
-      "id": "b000278",
+      "id": "b000281",
       "kind": "blank",
       "start_line": 628,
       "end_line": 628,
       "raw": "\n"
     },
     {
-      "id": "b000279",
+      "id": "b000282",
       "kind": "paragraph",
       "start_line": 629,
       "end_line": 629,
       "raw": "Related implementation contracts: [Sync journal startup and WAL snapshots](docs/SyncStartup.md).\n"
     },
     {
-      "id": "b000280",
+      "id": "b000283",
       "kind": "blank",
       "start_line": 630,
       "end_line": 630,
       "raw": "\n"
     },
     {
-      "id": "b000281",
+      "id": "b000284",
       "kind": "html",
       "start_line": 631,
       "end_line": 631,
       "raw": "<!-- workspace-docs:readme:start -->\n"
     },
     {
-      "id": "b000282",
+      "id": "b000285",
       "kind": "heading",
       "start_line": 632,
       "end_line": 632,
@@ -2198,14 +2219,14 @@
       "title": "Documentation entry points"
     },
     {
-      "id": "b000283",
+      "id": "b000286",
       "kind": "blank",
       "start_line": 633,
       "end_line": 633,
       "raw": "\n"
     },
     {
-      "id": "b000284",
+      "id": "b000287",
       "kind": "list",
       "start_line": 634,
       "end_line": 637,
@@ -2234,7 +2255,7 @@
       ]
     },
     {
-      "id": "b000285",
+      "id": "b000288",
       "kind": "html",
       "start_line": 638,
       "end_line": 638,
@@ -2251,7 +2272,7 @@
       "start_line": 1
     },
     {
-      "block_id": "b000029",
+      "block_id": "b000031",
       "parent_id": "b000001",
       "level": 2,
       "title": "Container state and file ownership",
@@ -2259,7 +2280,7 @@
       "start_line": 90
     },
     {
-      "block_id": "b000061",
+      "block_id": "b000063",
       "parent_id": "b000001",
       "level": 2,
       "title": "Use from app",
@@ -2267,7 +2288,7 @@
       "start_line": 202
     },
     {
-      "block_id": "b000073",
+      "block_id": "b000075",
       "parent_id": "b000001",
       "level": 2,
       "title": "Account object reference ( 0.6.0 )",
@@ -2275,7 +2296,7 @@
       "start_line": 236
     },
     {
-      "block_id": "b000091",
+      "block_id": "b000093",
       "parent_id": "b000001",
       "level": 2,
       "title": "Society file system access ( 0.4.0 )",
@@ -2283,7 +2304,7 @@
       "start_line": 273
     },
     {
-      "block_id": "b000117",
+      "block_id": "b000119",
       "parent_id": "b000001",
       "level": 2,
       "title": "Observation contract",
@@ -2291,7 +2312,7 @@
       "start_line": 327
     },
     {
-      "block_id": "b000125",
+      "block_id": "b000127",
       "parent_id": "b000001",
       "level": 2,
       "title": "C++ object transfer (0.7.0)",
@@ -2299,7 +2320,7 @@
       "start_line": 363
     },
     {
-      "block_id": "b000151",
+      "block_id": "b000153",
       "parent_id": "b000001",
       "level": 2,
       "title": "Data transfer via Society daemon",
@@ -2307,7 +2328,7 @@
       "start_line": 434
     },
     {
-      "block_id": "b000175",
+      "block_id": "b000177",
       "parent_id": "b000001",
       "level": 2,
       "title": "Storage Location and Platform",
@@ -2315,7 +2336,7 @@
       "start_line": 469
     },
     {
-      "block_id": "b000191",
+      "block_id": "b000193",
       "parent_id": "b000001",
       "level": 2,
       "title": "Implementation and Dependencies",
@@ -2323,7 +2344,7 @@
       "start_line": 485
     },
     {
-      "block_id": "b000201",
+      "block_id": "b000203",
       "parent_id": "b000001",
       "level": 2,
       "title": "Build·Verify·Install",
@@ -2331,7 +2352,7 @@
       "start_line": 495
     },
     {
-      "block_id": "b000225",
+      "block_id": "b000227",
       "parent_id": "b000001",
       "level": 2,
       "title": "0.7.1 collaboration boundary within the device",
@@ -2339,7 +2360,7 @@
       "start_line": 540
     },
     {
-      "block_id": "b000231",
+      "block_id": "b000233",
       "parent_id": "b000001",
       "level": 2,
       "title": "License",
@@ -2347,7 +2368,7 @@
       "start_line": 548
     },
     {
-      "block_id": "b000239",
+      "block_id": "b000241",
       "parent_id": "b000001",
       "level": 2,
       "title": "Android common file system ( 0.5 )",
@@ -2355,7 +2376,7 @@
       "start_line": 556
     },
     {
-      "block_id": "b000245",
+      "block_id": "b000247",
       "parent_id": "b000001",
       "level": 2,
       "title": "Source layout",
@@ -2363,31 +2384,31 @@
       "start_line": 562
     },
     {
-      "block_id": "b000251",
-      "parent_id": "b000245",
+      "block_id": "b000253",
+      "parent_id": "b000247",
       "level": 3,
       "title": "Fresh generation models (0.7.2)",
       "anchor": "fresh-generation-models-072",
       "start_line": 568
     },
     {
-      "block_id": "b000259",
-      "parent_id": "b000245",
+      "block_id": "b000261",
+      "parent_id": "b000247",
       "level": 3,
       "title": "Container monitor subscription",
       "anchor": "container-monitor-subscription",
       "start_line": 580
     },
     {
-      "block_id": "b000271",
-      "parent_id": "b000245",
+      "block_id": "b000274",
+      "parent_id": "b000247",
       "level": 3,
       "title": "Native image export in 0.10.1",
       "anchor": "native-image-export-in-0101",
       "start_line": 617
     },
     {
-      "block_id": "b000275",
+      "block_id": "b000278",
       "parent_id": "b000001",
       "level": 2,
       "title": "Native publication metadata (0.11.0)",
@@ -2395,7 +2416,7 @@
       "start_line": 625
     },
     {
-      "block_id": "b000282",
+      "block_id": "b000285",
       "parent_id": "b000001",
       "level": 2,
       "title": "Documentation entry points",
@@ -2413,28 +2434,49 @@
         "context": "paragraph"
       },
       {
-        "block_id": "b000021",
+        "block_id": "b000023",
         "line": 57,
         "text": "publication on its own worker. It never creates a shared download-request file,",
         "basis": "lexical_match",
         "context": "paragraph"
       },
       {
-        "block_id": "b000025",
+        "block_id": "b000027",
         "line": 81,
         "text": "applications and Helper must use the same canvas headers and library version.",
         "basis": "lexical_match",
         "context": "paragraph"
       },
       {
-        "block_id": "b000039",
+        "block_id": "b000033",
+        "line": 93,
+        "text": "owned by the bridge. It contains read-only Alias snapshots instead of application",
+        "basis": "lexical_match",
+        "context": "paragraph"
+      },
+      {
+        "block_id": "b000033",
+        "line": 101,
+        "text": "and one pending scan. Completed Alias values are published only on the owning",
+        "basis": "lexical_match",
+        "context": "paragraph"
+      },
+      {
+        "block_id": "b000041",
         "line": 136,
         "text": "objects once per batch. They do not reopen and revalidate the drive for every",
         "basis": "lexical_match",
         "context": "paragraph"
       },
       {
-        "block_id": "b000039",
+        "block_id": "b000041",
+        "line": 138,
+        "text": "still metadata only; original payloads and download-on-demand semantics remain",
+        "basis": "lexical_match",
+        "context": "paragraph"
+      },
+      {
+        "block_id": "b000041",
         "line": 141,
         "text": "listing and retain its readable `content:` source/preview addresses. They do not",
         "basis": "lexical_match",
@@ -2442,55 +2484,97 @@
       },
       {
         "block_id": "b000043",
+        "line": 145,
+        "text": "available contents. A catalog-only replica entry does not create a zero-byte file",
+        "basis": "lexical_match",
+        "context": "paragraph"
+      },
+      {
+        "block_id": "b000045",
         "line": 157,
         "text": "Applications never receive a writable DocumentFile binding.",
         "basis": "lexical_match",
         "context": "paragraph"
       },
       {
-        "block_id": "b000043",
+        "block_id": "b000045",
         "line": 158,
         "text": "Helper's native write locks are hidden implementation files and are never",
         "basis": "lexical_match",
         "context": "paragraph"
       },
       {
-        "block_id": "b000047",
+        "block_id": "b000049",
         "line": 172,
         "text": "the caller owns scheduling. It never creates a FileSystem, opens a selected drive,",
         "basis": "lexical_match",
         "context": "paragraph"
       },
       {
-        "block_id": "b000049",
+        "block_id": "b000051",
+        "line": 182,
+        "text": "rejects occupied names, and requests only that file's provider preview. It does",
+        "basis": "lexical_match",
+        "context": "paragraph"
+      },
+      {
+        "block_id": "b000051",
         "line": 184,
         "text": "directory observer, or refresh a mirror. Callers own worker scheduling and must",
         "basis": "lexical_match",
         "context": "paragraph"
       },
       {
-        "block_id": "b000055",
+        "block_id": "b000053",
+        "line": 190,
+        "text": "exercise two independent bridges, Alias deletion, remote-only objects, real native",
+        "basis": "lexical_match",
+        "context": "paragraph"
+      },
+      {
+        "block_id": "b000057",
         "line": 196,
         "text": "is a separate component of this same package and never imports the Core facade. Local observation and delivery do not start a network session.",
         "basis": "lexical_match",
         "context": "paragraph"
       },
       {
-        "block_id": "b000067",
+        "block_id": "b000069",
         "line": 230,
         "text": "The Helper is created after `QCoreApplication` and created and called from the app's event loop thread, and must remain alive during observation. Merely linking a DLL does not start observation. Call `start()` at the actual app entry point. At termination, `aboutToQuit`, destructor, or explicit `stop()` removes its own record. Upon restart after `stop()`, a new instance ID is issued. Duplicate start calls return an error while maintaining the existing observation. To remove an object in signal handling, use Qt's `deleteLater()`.",
         "basis": "lexical_match",
         "context": "paragraph"
       },
       {
-        "block_id": "b000083",
+        "block_id": "b000085",
         "line": 265,
         "text": "If the same manager is set again, there is no duplicate notification. If replaced, the notification connection of the previous manager is broken, and when the manager is destroyed, both references are automatically cleared. Multiple Helpers can reference the same manager. Helper release and destruction do not perform the manager's logout or account initialization. `setAccountManager()` is called from the Helper's event loop thread and the manager is also maintained in the same thread. Other threads return `false` without changes. Even if replaced with another reference or the Helper is destroyed during change notification processing, it returns `false` without sending subsequent notifications of the previous reference.",
         "basis": "lexical_match",
         "context": "paragraph"
       },
       {
+        "block_id": "b000089",
+        "line": 269,
+        "text": "The dependency direction is `iiSocietyHelper → iiAccountManager → Qt Core/Network`. It reuses the public API of the account SDK 0.2.x managed by the existing Workspace. There is no duplication of the account model or login implementation, nor the introduction of a new external package. The CMake target of the Helper exposes the account SDK and also finds the installation settings at `find_dependency`, so the consumer only needs to link the Helper. The account SDK does not reference the Helper or the Container.",
+        "basis": "lexical_match",
+        "context": "paragraph"
+      },
+      {
+        "block_id": "b000095",
+        "line": 283,
+        "text": "native-path operation is unavailable to an Android content-URI-only peer.",
+        "basis": "lexical_match",
+        "context": "paragraph"
+      },
+      {
         "block_id": "b000097",
+        "line": 285,
+        "text": "The default `Helper` constructor opens the Society original for `fileSystem()` at creation and keeps it available independently of `start()` and `stop()`. A presence-only consumer can instead construct `Helper(FileSystem::Initialization::Deferred)` to avoid discovering a second storage mirror; its FileSystem remains unopened until an explicit storage operation. Presence observation and the default constructor's behavior are unchanged. In QML, the adapter is exposed as `societyHelper.fileSystem`.",
+        "basis": "lexical_match",
+        "context": "paragraph"
+      },
+      {
+        "block_id": "b000099",
         "line": 293,
         "text": "must not be used when merely closing a view.",
         "basis": "lexical_match",
@@ -2498,125 +2582,230 @@
       },
       {
         "block_id": "b000107",
+        "line": 315,
+        "text": "Apps share the same original bytes. Finder, iOS, and File apps expose only `Files/` as before, while the Helper app uses 9 area. Path return does not guarantee file locking or I/O success. Actual errors are handled by the file API, and concurrent editing applies the app's lock and conflict policy. Since the file system may change after return, the path is retrieved again right before the operation. Remote synchronization and OS sandbox permission granting are separate.",
+        "basis": "lexical_match",
+        "context": "paragraph"
+      },
+      {
+        "block_id": "b000109",
         "line": 317,
         "text": "iOS consuming apps require the same App Group signature as the existing `iiSocietyContainer_configure_ios_client()` configuration. macOS sandbox apps must also use the original allowed by the OS. The private app directories for Android and WebAssembly are not public storage, and the host must explicitly specify the shared original. Android apps do not provide default shared storage or IPC between apps. [Apple App Group](https://developer.apple.com/documentation/xcode/configuring-app-groups)follows the shared container contract.",
         "basis": "lexical_match",
         "context": "paragraph"
       },
       {
-        "block_id": "b000119",
+        "block_id": "b000115",
+        "line": 323,
+        "text": "`build/install/bin/ii-society-helper --filesystem` outputs the current original's path, UUID, and 8 areas as JSON without starting observation or database. If no default storage exists or it is invalid, it returns an error and exit code 1. The explicit original is specified as `SOCIETY_CONTAINER_PATH`. QML expressions and the read-only behavior of this diagnostic command are also verified by the install consumer.",
+        "basis": "lexical_match",
+        "context": "paragraph"
+      },
+      {
+        "block_id": "b000121",
+        "line": 332,
+        "text": "- It provides `peerAppeared`, `peerUpdated`, `peerDisappeared`, and `peersChanged`. It does not repeat metadata change events if only the alive signal is updated.",
+        "basis": "lexical_match",
+        "context": "list"
+      },
+      {
+        "block_id": "b000121",
+        "line": 334,
+        "text": "- It does not judge that the app is running just by reading the stored file. It emits a discovery event only after the heartbeat sequence number increases. Records remaining after forced termination or reboot are not discovered, and files of other Helpers are not deleted.",
+        "basis": "lexical_match",
+        "context": "list"
+      },
+      {
+        "block_id": "b000121",
         "line": 335,
         "text": "- The default survival signal interval is 1 seconds, and observation expiration is 5 seconds. Discovery usually requires one or two renewals. It may be delayed according to OS scheduling. Participants changing the interval via `ObservationOptions` must use a timeout that accommodates each other's periods. Mutual discovery/interruption and recovery integration checks also use the actual default expiration time of 5 seconds. Do not mistake external volume file flush delay for a normal running participant's expiration, and the recovery check actually waits 5.5 seconds to stop the event loop to verify both expiration and new heartbeat rediscovery. Separate process checks also use a 5 second expiration, and the restart process runs for 10 seconds to observe until the normal termination event after confirming discovery.",
         "basis": "lexical_match",
         "context": "list"
       },
       {
-        "block_id": "b000119",
+        "block_id": "b000121",
         "line": 338,
         "text": "coalesced while an operation is active; they do not queue an unbounded backlog",
         "basis": "lexical_match",
         "context": "list"
       },
       {
-        "block_id": "b000119",
+        "block_id": "b000121",
+        "line": 344,
+        "text": "publication, owner-only permissions and runtime-directory checks are retained.",
+        "basis": "lexical_match",
+        "context": "list"
+      },
+      {
+        "block_id": "b000121",
+        "line": 350,
+        "text": "only redundant presence/scan requests are coalesced. `dataQueued` is delivered",
+        "basis": "lexical_match",
+        "context": "list"
+      },
+      {
+        "block_id": "b000121",
         "line": 354,
         "text": "Slow history commits do not delay presence heartbeats. Unstarted storage-only",
         "basis": "lexical_match",
         "context": "list"
       },
       {
-        "block_id": "b000131",
+        "block_id": "b000133",
         "line": 372,
         "text": "QObject uses the explicit storage contract if `Q_INVOKABLE QVariantMap toVariantMap() const` is present. Otherwise, it reads readable `STORED` Q_PROPERTY including inherited user properties. QObject default `objectName`, dynamic properties, and `STORED false` properties are not automatically collected. Nested QObject properties become nested `ObjectSnapshot` and null references become null values. Circular references are rejected. Objects must be read from their own thread, and getters must return valid value·references. The original QObject and execution method·ownership·memory address are not transmitted. If an instance of the original QObject class is needed, the receiving app uses the snapshot and that class's create·update API.",
         "basis": "lexical_match",
         "context": "paragraph"
       },
       {
-        "block_id": "b000139",
+        "block_id": "b000141",
         "line": 394,
         "text": "General C++ value objects must be copyable·default-constructible, and transmit·receive apps must share the same metatype and QDataStream operator. The next declaration·operator is placed in a common header, and the receive app also calls `qRegisterMetaType`.",
         "basis": "lexical_match",
         "context": "paragraph"
       },
       {
-        "block_id": "b000143",
+        "block_id": "b000145",
         "line": 426,
         "text": "User value types including Q_GADGET also follow the same stream operator contract. User value types contained in QObject must also be registered on the receiver side. Arbitrary C++ members are not automatically serialized by meta-type registration alone. User operators define field, schema version, and internal collection limits. `ObjectCodec::encode()` / `decode()` can be used separately from transmission. Unregistered receiver types, unsupported stream operators, primitive and QObject smart pointers within QVariant, truncated data, trailing bytes, incorrect Base64, and unsupported protocol versions are explicitly rejected. Failed objects are not left in the queue as partial messages.",
         "basis": "lexical_match",
         "context": "paragraph"
       },
       {
-        "block_id": "b000167",
+        "block_id": "b000161",
+        "line": 446,
+        "text": "Even if the first execution of multiple apps overlaps, process-level locking is used only for initialization to avoid conflicts with the initial schema and WAL settings. Normal send and receive use SQLite transactions.",
+        "basis": "lexical_match",
+        "context": "paragraph"
+      },
+      {
+        "block_id": "b000163",
+        "line": 449,
+        "text": "It applies connection-local FULL synchronization and owner-only permissions, while",
+        "basis": "lexical_match",
+        "context": "paragraph"
+      },
+      {
+        "block_id": "b000169",
         "line": 461,
         "text": "Reading does not delete messages. The consumer must call `acknowledge(consumerId, sequence)` after finishing processing to start from after that upon re-execution. The checkpoint position does not go back and cannot check sequence numbers not yet received. Re-execution before confirmation can re-deliver the same message, so the consumer avoids duplicate processing using the message ID. Since the retention period is not yet defined, received records are not automatically deleted.",
         "basis": "lexical_match",
         "context": "paragraph"
       },
       {
-        "block_id": "b000181",
+        "block_id": "b000183",
         "line": 475,
         "text": "Background apps of iOS can be suspended by the OS. Suspended apps cannot refresh signals and expire in the observer, and when execution resumes, they are discovered again. It does not guarantee continuous background execution or waking up other apps. Both apps must be scheduled simultaneously for both observers to proceed. The Apple implementation uses Foundation API. On the current host, it validates the compilation of App Group path code, and running two signed iOS apps on two devices requires separate validation.",
         "basis": "lexical_match",
         "context": "paragraph"
       },
       {
-        "block_id": "b000183",
+        "block_id": "b000185",
         "line": 477,
         "text": "Since 0.3.1, iOS builds as a static library. Static Qt apps include the SQLite driver through `qt_import_plugins(AppTarget INCLUDE Qt6::QSQLiteDriverPlugin)`. The shared delivery directory and existing DB/WAL/SHM use `NSFileProtectionCompleteUntilFirstUserAuthentication`, and new files inherit the directory's protection. Startup failures before the first unlock after reboot must be handled, with startup retried later. The host's `ios_directory_syntax` checks Foundation API types in this iOS branch. The app can disconnect with `stop()` when suspended and reconnect with `start()` on return. The Society app itself uses `SocietyRuntime` to manage this flow and failure retries.",
         "basis": "lexical_match",
         "context": "paragraph"
       },
       {
-        "block_id": "b000185",
+        "block_id": "b000187",
         "line": 479,
         "text": "Android and WebAssembly require a native selected package or an explicitly integrated shared observation transport. Provider-only Android paths do not become host filesystem directories. Default Android inter-app IPC is not included in this version. Current runtime validation is macOS.",
         "basis": "lexical_match",
         "context": "paragraph"
       },
       {
-        "block_id": "b000187",
+        "block_id": "b000189",
         "line": 481,
         "text": "`SOCIETY_HELPER_DIRECTORY` may select another private runtime directory only inside the currently selected package; outside overrides fail before creation. Low-level `ObservationOptions.directory` remains available for explicitly integrated device-local transports and isolated SDK tests. Society itself validates explicit paths against its selected package too. Public drive sections remain invalid observation locations because their content can be replicated. Do not use cloud-synchronized folders or network volumes for Helper transport. New final directories and records use owner-only access; existing permissions are preserved. Invalid, oversized, unsupported-version records and symbolic links are ignored.",
         "basis": "lexical_match",
         "context": "paragraph"
       },
       {
-        "block_id": "b000227",
+        "block_id": "b000197",
+        "line": 489,
+        "text": "The public header is at `src/Core/iiSocietyHelper.h` of the root, and the implementation is placed at `src/Core/Helper.cpp`, `src/Objects/ObjectCodec.cpp`, `src/Files/FileSystem.cpp`, and `src/Core/iiSocietyHelper.cpp` of the same root. Only Apple path resolution is at `src/platform/apple/ObservationDirectory.mm`. The previous `helloWorld()` symbol is maintained for existing consumer compatibility.",
+        "basis": "lexical_match",
+        "context": "paragraph"
+      },
+      {
+        "block_id": "b000209",
+        "line": 508,
+        "text": "This script verifies the actual observation of an independent consumer that uses only public headers and libraries installed at `build/consumer/build/` after build·CTest·install. If `INSTALL_PREFIX` is omitted, it uses the default installation location `$HOME/.local/SDK/iiSocietyHelper` of the existing SDK. This task verifies the `build/install` installation of the Workspace.",
+        "basis": "lexical_match",
+        "context": "paragraph"
+      },
+      {
+        "block_id": "b000215",
+        "line": 523,
+        "text": "In the 2026-09-09 0.6.0 account-reference verification, the Helper Release build and CTest **7/7**passed, as did CTest **5/5**in `build/account-reference/consumer`, which linked only against the `build/install` installation. Account-reference checks verified 9 cases on each run (11 passes including initialization and cleanup). The consumer's CMake finds and links only Helper, resolving iiAccountManager 0.2.0 as a dependency from `SDK/iiAccountManager/build/install`. `DYLD_LIBRARY_PATH`, `DYLD_FRAMEWORK_PATH`, and `DYLD_FALLBACK_LIBRARY_PATH` were removed at runtime. The result XML files are `build/account-reference-tests.xml` and `build/account-reference/consumer/account-reference-installed-tests.xml`. This reference verification does not include actual login requests, production deployment, or execution on Android/iOS devices.",
+        "basis": "lexical_match",
+        "context": "paragraph"
+      },
+      {
+        "block_id": "b000229",
         "line": 542,
         "text": "The runtime path of the Helper and DeliveryStore must be on the device's local location. Before starting, inspect all parent paths containing a Society manifest and known network file systems such as SMB / NFS, and do not create observation or message directories within those paths. Since the boundary is rechecked during execution, if the location of an already opened queue becomes a synchronization container, the next operation is rejected. The Helper runtime for an App Group maintains a separate location from the Society data area.",
         "basis": "lexical_match",
         "context": "paragraph"
       },
       {
-        "block_id": "b000249",
+        "block_id": "b000245",
+        "line": 560,
+        "text": "The internal provider verifies the signature authority and the signature of the calling UID, and validates the UUID ·area·relative path of all requests. For public Android file apps, only the Files content continues to appear. This file system IPC does not remove the background execution limit for Android app observation. A separate `tests/android/` Qt app checks the creation, reading, writing, enumeration, and rejection of parent paths for 8 areas from the actual app UID via the Helper, and logs the results as `SOCIETY_ANDROID_PEER` JSON in logcat.",
+        "basis": "lexical_match",
+        "context": "paragraph"
+      },
+      {
+        "block_id": "b000251",
         "line": 566,
         "text": "Account snapshots also include `societyContainerDrive`. Accounts without a drive preserve this field as null and do not omit it, and this is verified in object transfer and restoration tests.",
         "basis": "lexical_match",
         "context": "paragraph"
       },
       {
-        "block_id": "b000253",
+        "block_id": "b000255",
         "line": 570,
         "text": "Native consumers use `helper.fileSystem()->models()` to obtain typed `iiSocietyContainer::StoredModel` snapshots from the selected drive, and check `errorString()` for failed reads. `open()`/`refresh()` revalidates the selection; models are never cached in Helper. The iiSocietyContainer 0.14.1 contract reconciles owner-side imports/deletions while preserving nonresident replica models. This API does not require a running Society window or presence session, and does not enqueue downloads. Android content-provider-only storage currently reports an explicit unsupported native inventory error. The filesystem test covers live additions, Deleted moves and failed selections.",
         "basis": "lexical_match",
         "context": "paragraph"
       },
       {
-        "block_id": "b000257",
+        "block_id": "b000259",
         "line": 577,
         "text": "must be rebuilt together. Existing filesystem and installed-consumer checks",
         "basis": "lexical_match",
         "context": "paragraph"
       },
       {
-        "block_id": "b000263",
+        "block_id": "b000265",
+        "line": 590,
+        "text": "A changed revision refreshes the existing read-only `Container` mirror and",
+        "basis": "lexical_match",
+        "context": "paragraph"
+      },
+      {
+        "block_id": "b000265",
+        "line": 593,
+        "text": "the fallback for preview-only/private download changes; partial inventories also",
+        "basis": "lexical_match",
+        "context": "paragraph"
+      },
+      {
+        "block_id": "b000265",
         "line": 597,
         "text": "The native daemon never copies model weights, reads document payloads or",
         "basis": "lexical_match",
         "context": "paragraph"
       },
       {
-        "block_id": "b000277",
+        "block_id": "b000276",
+        "line": 621,
+        "text": "and MP4 export still copy their bytes. Native read-only snapshots, source",
+        "basis": "lexical_match",
+        "context": "paragraph"
+      },
+      {
+        "block_id": "b000280",
         "line": 627,
         "text": "The 0.11 package and its by-value canvas storage boundary rebuilt against iiSharedCanvas 0.32.0 / ABI 0.32 and used Helper ABI 0.11. Native `.iisc` 1.22 preserves title, description, ordered captions, alternative text, cover and typed publication settings inside the same canvas file. `saveCanvas()` and `readCanvas()` preserve the common metadata without a second publishing format. The filesystem and installed consumer checks cover an 80 KiB description, captions and boolean settings alongside native pixels and version conflicts. The independent status API in 0.12 uses a new Helper ABI; consumers must rebuild.",
         "basis": "lexical_match",
@@ -2625,17 +2814,17 @@
     ],
     "commands": [
       {
-        "block_id": "b000205",
+        "block_id": "b000207",
         "language": "sh",
         "code": "CMAKE_PREFIX_PATH=\"/Volumes/Workspace/SDK/iiSocietyContainer/build/install;/Volumes/Workspace/SDK/iiAccountManager/build/install\" \\\n  INSTALL_PREFIX=\"$PWD/build/install\" ./install.sh\n"
       },
       {
-        "block_id": "b000209",
+        "block_id": "b000211",
         "language": "sh",
         "code": "cmake -S . -B build -DCMAKE_BUILD_TYPE=Release \\\n  -DCMAKE_PREFIX_PATH=/Volumes/Storage/Qt/6.8.3/macos \\\n  -DiiSocietyContainer_DIR=/Volumes/Workspace/SDK/iiSocietyContainer/build/install/lib/cmake/iiSocietyContainer \\\n  -DiiAccountManager_DIR=/Volumes/Workspace/SDK/iiAccountManager/build/install/lib/cmake/iiAccountManager \\\n  -DCMAKE_INSTALL_PREFIX=\"$PWD/build/install\" -DBUILD_TESTING=ON\ncmake --build build --parallel\nctest --test-dir build --output-on-failure\ncmake --install build\n"
       },
       {
-        "block_id": "b000219",
+        "block_id": "b000221",
         "language": "sh",
         "code": "build/install/bin/ii-society-helper --directory \"$PWD/build/observe\" \\\n  --application-id com.iisacc.example.one --exit-after-ms 15000\nbuild/install/bin/ii-society-helper --directory \"$PWD/build/observe\" \\\n  --application-id com.iisacc.example.two --exit-after-ms 15000\n"
       }
@@ -2684,168 +2873,168 @@
         "line": 34
       },
       {
-        "block_id": "b000017",
+        "block_id": "b000018",
         "label": "Windows build and execution",
         "target": "docs/WindowsBuildAndRun.md",
         "kind": "relative",
         "line": 42
       },
       {
-        "block_id": "b000019",
+        "block_id": "b000020",
         "label": "Consolidation.md",
         "target": "docs/Consolidation.md",
         "kind": "relative",
         "line": 50
       },
       {
-        "block_id": "b000027",
+        "block_id": "b000029",
         "label": "migration and dependency direction",
         "target": "docs/Migration.md",
         "kind": "relative",
         "line": 87
       },
       {
-        "block_id": "b000027",
+        "block_id": "b000029",
         "label": "host access",
         "target": "docs/HostDrive.md",
         "kind": "relative",
         "line": 88
       },
       {
-        "block_id": "b000027",
+        "block_id": "b000029",
         "label": "account and connection lifecycle",
         "target": "docs/Client.md",
         "kind": "relative",
         "line": 88
       },
       {
-        "block_id": "b000107",
+        "block_id": "b000109",
         "label": "Apple App Group",
         "target": "https://developer.apple.com/documentation/xcode/configuring-app-groups",
         "kind": "external",
         "line": 317
       },
       {
-        "block_id": "b000109",
+        "block_id": "b000111",
         "label": "QFile",
         "target": "https://doc.qt.io/qt-6.8/qfile.html",
         "kind": "external",
         "line": 319
       },
       {
-        "block_id": "b000109",
+        "block_id": "b000111",
         "label": ", QSaveFile, and",
         "target": "https://doc.qt.io/qt-6.8/qsavefile.html",
         "kind": "external",
         "line": 319
       },
       {
-        "block_id": "b000171",
+        "block_id": "b000173",
         "label": "Qt SQL driver",
         "target": "https://doc.qt.io/qt-6.8/sql-driver.html",
         "kind": "external",
         "line": 465
       },
       {
-        "block_id": "b000171",
+        "block_id": "b000173",
         "label": "SQLite WAL",
         "target": "https://sqlite.org/wal.html",
         "kind": "external",
         "line": 465
       },
       {
-        "block_id": "b000171",
+        "block_id": "b000173",
         "label": "SQLite synchronization settings",
         "target": "https://sqlite.org/pragma.html#pragma_synchronous",
         "kind": "external",
         "line": 465
       },
       {
-        "block_id": "b000197",
+        "block_id": "b000199",
         "label": "Qt shared storage locations",
         "target": "https://doc.qt.io/qt-6.8/qstandardpaths.html",
         "kind": "external",
         "line": 491
       },
       {
-        "block_id": "b000197",
+        "block_id": "b000199",
         "label": "QSaveFile",
         "target": "https://doc.qt.io/qt-6.8/qsavefile.html",
         "kind": "external",
         "line": 491
       },
       {
-        "block_id": "b000197",
+        "block_id": "b000199",
         "label": "QFileSystemWatcher",
         "target": "https://doc.qt.io/qt-6.8/qfilesystemwatcher.html",
         "kind": "external",
         "line": 491
       },
       {
-        "block_id": "b000197",
+        "block_id": "b000199",
         "label": "monotonic clock",
         "target": "https://doc.qt.io/qt-6.8/qelapsedtimer.html",
         "kind": "external",
         "line": 491
       },
       {
-        "block_id": "b000197",
+        "block_id": "b000199",
         "label": "Apple App Groups",
         "target": "https://developer.apple.com/documentation/xcode/configuring-app-groups",
         "kind": "external",
         "line": 491
       },
       {
-        "block_id": "b000197",
+        "block_id": "b000199",
         "label": "iOS background execution",
         "target": "https://developer.apple.com/documentation/xcode/configuring-background-execution-modes",
         "kind": "external",
         "line": 491
       },
       {
-        "block_id": "b000229",
+        "block_id": "b000231",
         "label": "the Sync component",
         "target": "docs/Sync/README.md",
         "kind": "relative",
         "line": 544
       },
       {
-        "block_id": "b000235",
+        "block_id": "b000237",
         "label": "LICENSE",
         "target": "LICENSE",
         "kind": "relative",
         "line": 552
       },
       {
-        "block_id": "b000273",
+        "block_id": "b000276",
         "label": "HostDrive",
         "target": "docs/HostDrive.md",
         "kind": "relative",
         "line": 623
       },
       {
-        "block_id": "b000279",
+        "block_id": "b000282",
         "label": "Sync journal startup and WAL snapshots",
         "target": "docs/SyncStartup.md",
         "kind": "relative",
         "line": 629
       },
       {
-        "block_id": "b000284",
+        "block_id": "b000287",
         "label": "AGENT.md",
         "target": "AGENT.md",
         "kind": "relative",
         "line": 635
       },
       {
-        "block_id": "b000284",
+        "block_id": "b000287",
         "label": "documentation index",
         "target": "docs/README.md",
         "kind": "relative",
         "line": 636
       },
       {
-        "block_id": "b000284",
+        "block_id": "b000287",
         "label": "agent index",
         "target": "docs/agent-index.json",
         "kind": "relative",
@@ -2855,7 +3044,7 @@
     "tables": []
   },
   "provenance": {
-    "generator": "workspace-docs",
+    "generator": "codex-document-projection",
     "version": "1.0.0",
     "profile": "lossless-blocks-v1",
     "derived": true
