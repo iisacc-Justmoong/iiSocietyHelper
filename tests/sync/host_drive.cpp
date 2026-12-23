@@ -13,13 +13,20 @@
 #include <QJsonDocument>
 #include <QFile>
 #include <QJsonArray>
+#include <QSet>
 #include <QLockFile>
 #include <QTemporaryDir>
+#include <QScopeGuard>
 #include "../CTestSupport.h"
 #include "../QtEventWait.h"
 #include <QCoreApplication>
 #include <QEvent>
 #include <QUuid>
+#ifdef Q_OS_UNIX
+#include <fcntl.h>
+#include <sys/stat.h>
+#include <unistd.h>
+#endif
 
 using namespace iiSocietyHelper::Sync;
 class HostDriveTests {
@@ -153,7 +160,9 @@ public:
         put(root.filePath("Models/live.bin"), bytes); // Deliberately not scanned.
         const auto listed = call("list", {{"path", "models"}});
         CTEST_CHECK(listed.value("ok").toBool());
-        CTEST_COMPARE(listed.value("entries").toArray().first().toObject().value("path").toString(), "models/live.bin");
+        const auto listedRows = listed.value("entries").toArray(); QSet<QString> visibleBefore;
+        for (const auto &row : listedRows) visibleBefore.insert(row.toObject().value("path").toString());
+        CTEST_COMPARE(visibleBefore.size(), listedRows.size()); CTEST_CHECK(visibleBefore.contains("models/live.bin"));
         const auto stat = call("stat", {{"path", "models/live.bin"}});
         CTEST_CHECK(stat.value("ok").toBool()); CTEST_COMPARE(stat.value("size").toString().toLongLong(), bytes.size());
         const auto native = std::filesystem::path(root.filePath("Models/live.bin").toStdU16String());
@@ -161,8 +170,9 @@ public:
         CTEST_CHECK(iiFileProvider::native::Presentation::prepare(native).cacheHit);
         put(root.filePath("Models/live.bin.iisacc.json"), "{\"rating\":5}");
         const auto publicRows = call("list", {{"path", "models"}}).value("entries").toArray();
-        CTEST_COMPARE(publicRows.size(), 1);
-        CTEST_COMPARE(publicRows.first().toObject().value("path").toString(), "models/live.bin");
+        QSet<QString> visibleAfter;
+        for (const auto &row : publicRows) visibleAfter.insert(row.toObject().value("path").toString());
+        CTEST_COMPARE(visibleAfter.size(), publicRows.size()); CTEST_CHECK(visibleAfter == visibleBefore);
         for (const auto &control : {"models/.live.bin.iisacc-preview", "models/live.bin.iisacc.json", "models/.iisacc-temporary.lock"})
             CTEST_COMPARE(call("stat", {{"path", control}}).value("error").toString(), "invalid_drive_path");
         const auto version = stat.value("version").toString(); CTEST_CHECK(!version.isEmpty());
@@ -190,9 +200,58 @@ public:
         CTEST_CHECK(catalog.value("entries").toArray().size() >= 3);
         CTEST_CHECK(!catalog.value("revision").toString().isEmpty());
     }
+    // A host must not claim a complete page when an ordinary existing child
+    // cannot be addressed by the replica protocol. The descriptors keep the
+    // synthetic deep tree accessible and permit cleanup even on systems with
+    // a shorter whole-path limit; no user container is opened or modified.
+    void overlongPublicChildCannotProduceAnIncompleteSuccessfulListing() {
+#ifdef Q_OS_UNIX
+        QTemporaryDir root((society_test::root(QString::fromUtf8(SYNC_TEST_DIRECTORY)) + QStringLiteral("/long-list-XXXXXX.societycontainer")));
+        const auto drive = iiSocietyContainer::SocietyDrive::create(root.path()); CTEST_CHECK(drive);
+        Replica host; CTEST_CHECK(host.open(root.path(), scope));
+        QList<int> directories; QList<QByteArray> names;
+        const int files = ::open(QFile::encodeName(root.filePath("Files")).constData(), O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+        CTEST_CHECK(files >= 0); directories.append(files);
+        const auto cleanup = qScopeGuard([&] {
+            for (const auto &child : {QByteArray("a"), QByteArray("within"), QByteArray(".society-private"), QByteArray("zzzzzzzzzzzz")})
+                ::unlinkat(directories.last(), child.constData(), AT_REMOVEDIR);
+            for (qsizetype i = directories.size() - 1; i > 0; --i) {
+                ::close(directories[i]); ::unlinkat(directories[i - 1], names[i - 1].constData(), AT_REMOVEDIR);
+            }
+            ::close(directories.first());
+        });
+        QString path = QStringLiteral("files");
+        for (int i = 0; i < 18; ++i) {
+            const QByteArray name(i == 17 ? 70 : 200, i == 17 ? 'e' : 'd');
+            CTEST_COMPARE(::mkdirat(directories.last(), name.constData(), 0700), 0);
+            const int child = ::openat(directories.last(), name.constData(), O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW);
+            if (child < 0) ::unlinkat(directories.last(), name.constData(), AT_REMOVEDIR);
+            CTEST_CHECK(child >= 0); directories.append(child); names.append(name);
+            path += '/' + QString::fromLatin1(name);
+        }
+        CTEST_COMPARE(path.size(), 3493);
+        const auto make = [&](const char *name) { CTEST_COMPARE(::mkdirat(directories.last(), name, 0700), 0); };
+        make("a"); make("within"); make(".society-private");
+        const auto list = [&] { return host.handle("phone", {{"action", "drive.list"}, {"container", drive->identifier()}, {"path", path}}, false); };
+        const auto before = list(); CTEST_CHECK_MESSAGE(before.value("ok").toBool(), qPrintable(before.value("error").toString()));
+        CTEST_COMPARE(before.value("entries").toArray().size(), 2);
+        make("zzzzzzzzzzzz");
+        const auto unsupported = list();
+        CTEST_CHECK(!unsupported.value("ok").toBool());
+        CTEST_COMPARE(unsupported.value("error").toString(), QStringLiteral("unsupported_or_unavailable_entry"));
+        CTEST_CHECK(!unsupported.contains("entries"));
+        CTEST_COMPARE(::unlinkat(directories.last(), "zzzzzzzzzzzz", AT_REMOVEDIR), 0);
+        const auto restored = list(); CTEST_CHECK_MESSAGE(restored.value("ok").toBool(), qPrintable(restored.value("error").toString()));
+        CTEST_COMPARE(restored.value("entries").toArray().size(), 2);
+#else
+        helper_ctest::skip("Descriptor-relative deep path fixture is unavailable on this platform");
+#endif
+    }
     void pagingIsBoundedAndRevisionChecked() {
         QTemporaryDir root((society_test::root(QString::fromUtf8(SYNC_TEST_DIRECTORY)) + QStringLiteral("/pages-XXXXXX.societycontainer")));
         const auto drive = iiSocietyContainer::SocietyDrive::create(root.path()); CTEST_CHECK(drive);
+        const auto modelFolders = QDir(root.filePath("Models")).entryList(QDir::Dirs | QDir::NoDotAndDotDot);
+        CTEST_CHECK(!modelFolders.isEmpty());
         const auto privateUse = QString(QChar(0xe000)), emoji = QString::fromUtf8("\xf0\x9f\x98\x80");
         for (int i = 0; i < 135; ++i)
             put(root.filePath("Files/" + (i < 127 ? privateUse : emoji) + QString("item-%1").arg(i, 3, 10, QChar('0'))), "a");
@@ -200,6 +259,9 @@ public:
         const auto call = [&](QJsonObject data) { data.insert("container", drive->identifier()); return host.handle("phone", data, false); };
         auto page = call({{"action", "drive.catalog"}}); CTEST_CHECK(page.value("ok").toBool());
         CTEST_COMPARE(page.value("entries").toArray().size(), 128);
+        QSet<QString> catalogPaths;
+        for (const auto &row : page.value("entries").toArray()) catalogPaths.insert(row.toObject().value("path").toString());
+        CTEST_COMPARE(catalogPaths.size(), 128);
         const auto epochNow = QDateTime::currentMSecsSinceEpoch();
         bool sawModified = false;
         for (const auto &value : page.value("entries").toArray()) {
@@ -221,7 +283,13 @@ public:
         CTEST_CHECK(page.value("entries").toArray().last().toObject().value("path").toString().startsWith("files/" + emoji));
         const auto cursor = page.value("nextCursor").toString(), revision = page.value("revision").toString(); CTEST_CHECK(!cursor.isEmpty());
         page = call({{"action", "drive.catalog"}, {"cursor", cursor}, {"revision", revision}});
-        CTEST_CHECK(page.value("ok").toBool()); CTEST_COMPARE(page.value("entries").toArray().size(), 7); CTEST_CHECK(page.value("nextCursor").toString().isEmpty());
+        CTEST_CHECK(page.value("ok").toBool()); CTEST_COMPARE(page.value("entries").toArray().size(), 7 + modelFolders.size());
+        CTEST_CHECK(page.value("nextCursor").toString().isEmpty());
+        for (const auto &row : page.value("entries").toArray()) catalogPaths.insert(row.toObject().value("path").toString());
+        CTEST_COMPARE(catalogPaths.size(), 135 + modelFolders.size());
+        for (int i = 0; i < 135; ++i)
+            CTEST_CHECK(catalogPaths.contains("files/" + (i < 127 ? privateUse : emoji) + QString("item-%1").arg(i, 3, 10, QChar('0'))));
+        for (const auto &folder : modelFolders) CTEST_CHECK(catalogPaths.contains("models/" + folder));
         put(root.filePath("Files/added"), "b"); CTEST_CHECK(host.scan());
         CTEST_COMPARE(call({{"action", "drive.catalog"}, {"cursor", cursor}, {"revision", revision}}).value("error").toString(), "drive_snapshot_changed");
         // Pin a stable directory after preview companions finish changing its
@@ -288,6 +356,7 @@ int main(int argc, char** argv)
     runner.run("legacyShareHidesDerivedDocumentsWhileServingOriginalBytes", [&] { FlushDeferredDeletes cleanup; tests.legacyShareHidesDerivedDocumentsWhileServingOriginalBytes(); });
     runner.run("abandonedDirectWriteUsesTheExistingMaintenanceContract", [&] { FlushDeferredDeletes cleanup; tests.abandonedDirectWriteUsesTheExistingMaintenanceContract(); });
     runner.run("liveAccessDoesNotRequireTheIndexOrLocalPayload", [&] { FlushDeferredDeletes cleanup; tests.liveAccessDoesNotRequireTheIndexOrLocalPayload(); });
+    runner.run("overlongPublicChildCannotProduceAnIncompleteSuccessfulListing", [&] { FlushDeferredDeletes cleanup; tests.overlongPublicChildCannotProduceAnIncompleteSuccessfulListing(); });
     runner.run("pagingIsBoundedAndRevisionChecked", [&] { FlushDeferredDeletes cleanup; tests.pagingIsBoundedAndRevisionChecked(); });
     runner.run("rejectsEscapesPrivateStateAndOtherContainers", [&] { FlushDeferredDeletes cleanup; tests.rejectsEscapesPrivateStateAndOtherContainers(); });
     runner.run("controllerRequiresPeerScopeAndExactRequestToken", [&] { FlushDeferredDeletes cleanup; tests.controllerRequiresPeerScopeAndExactRequestToken(); });

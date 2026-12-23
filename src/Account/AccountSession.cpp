@@ -11,11 +11,34 @@
 #include <QNetworkReply>
 #include <QJsonDocument>
 #include <QHostAddress>
+#include <QRegularExpression>
+#include <QHash>
 #include <QCryptographicHash>
+#include <QThread>
 #include <iiWebServer.h>
 
 using iisacc::accounts::AccountManager;
 
+namespace {
+// Account discovery is deliberately bounded: an outage must not create a
+// request storm, while changes to the managed relay eventually reach peers.
+constexpr int ManagedRelayRetryMs = 60 * 1000;
+constexpr int ManagedRelayRefreshMs = 15 * 60 * 1000;
+// The timer owns this registry so the public AccountSession object keeps its
+// existing layout. Owners borrow the session and must stay on its Qt thread.
+class ManagedRelayDiscoveryOwners final : public QObject {
+public:
+    explicit ManagedRelayDiscoveryOwners(QObject *parent) : QObject(parent) {
+        setObjectName(QStringLiteral("AccountSession.managedRelayDiscoveryOwners"));
+    }
+    bool legacy = false;
+    QHash<QObject *, QMetaObject::Connection> owners;
+};
+ManagedRelayDiscoveryOwners *managedRelayOwners(QTimer &timer) {
+    return dynamic_cast<ManagedRelayDiscoveryOwners *>(timer.findChild<QObject *>(
+        QStringLiteral("AccountSession.managedRelayDiscoveryOwners"), Qt::FindDirectChildrenOnly));
+}
+}
 
 AccountSession::AccountSession(QObject *parent)
     : AccountSession(QUrl(qEnvironmentVariable("SOCIETY_ACCOUNT_URL", "https://iisacc.com")), parent) {
@@ -35,32 +58,74 @@ AccountSession::AccountSession(const QUrl &serviceUrl, QObject *parent)
         m_pairingCredentials = {}; m_pairingRequestBlocked = false;
         persistPairingState(); emit pairingCredentialsChanged(); emit pairingCredentialsRequired();
     });
+    m_managedRelayDiscoveryTimer.setParent(this);
+    m_managedRelayDiscoveryTimer.setObjectName(QStringLiteral("AccountSession.managedRelayDiscovery"));
+    m_managedRelayDiscoveryTimer.setSingleShot(true);
+    new ManagedRelayDiscoveryOwners(&m_managedRelayDiscoveryTimer);
+    connect(&m_managedRelayDiscoveryTimer, &QTimer::timeout, this, [this] {
+        if (!m_managedRelayDiscoveryEnabled || !signedIn() || m_pairingSessionEnding) return;
+        if (!m_verifiedThisRun) {
+            m_managedRelayVerificationRequested = false;
+            verifyManagedRelaySession();
+            return;
+        }
+        m_managedRelayDiscoveryChecked = false; m_managedRelayDiscoveryAge.invalidate();
+        m_pairingRequestBlocked = false;
+        // Keep a retry scheduled even if the account is temporarily busy or
+        // cannot create a request; successful responses replace this interval.
+        m_managedRelayDiscoveryTimer.start(ManagedRelayRetryMs);
+        requestPairingCredentials();
+    });
     connect(m_manager.account(), &iisacc::accounts::Account::changed, this, &AccountSession::changed);
-    connect(&m_manager, &AccountManager::loadingChanged, this, [this] { retryPendingPairing(); emit changed(); });
+    connect(&m_manager, &AccountManager::loadingChanged, this, [this] {
+        retryPendingPairing(); emit changed();
+        if (!busy()) QTimer::singleShot(0, this, &AccountSession::verifyManagedRelaySession);
+    });
     connect(&m_manager, &AccountManager::errorChanged, this, &AccountSession::changed);
     connect(&m_manager, &AccountManager::authenticatedChanged, this, [this] {
         if (signedIn()) m_pairingSessionEnding = false;
         else {
             m_serverConfiguration = {};
             m_hostConnection = {};
-            m_verifiedThisRun = false; clearPairingCredentials();
+            m_verifiedThisRun = false; m_managedRelayDiscoveryChecked = false; m_managedRelayDiscoveryAge.invalidate();
+            m_managedRelayVerificationRequested = false;
+            m_managedRelayDiscoveryTimer.stop(); clearPairingCredentials();
             ++m_pairingRevision; m_pairingLoadedSession.clear(); m_pairingLoading = false; m_pairingRequestPending = false; m_rememberedPeers = {};
         }
         emit changed();
+        if (signedIn()) QTimer::singleShot(0, this, &AccountSession::verifyManagedRelaySession);
     });
     connect(&m_manager, &AccountManager::loginSessionChanged, this, &AccountSession::changed);
     connect(&m_manager, &AccountManager::loginChallengeChanged, this, &AccountSession::changed);
     connect(&m_manager, &AccountManager::sessionEnding, this, &AccountSession::discardPairingState);
     connect(&m_manager, &AccountManager::sessionEnding, this, &AccountSession::sessionEnding);
-    connect(&m_manager, &AccountManager::restoringSessionChanged, this, [this] { retryPendingPairing(); emit changed(); });
+    connect(&m_manager, &AccountManager::restoringSessionChanged, this, [this] {
+        retryPendingPairing(); emit changed();
+        if (!busy()) QTimer::singleShot(0, this, &AccountSession::verifyManagedRelaySession);
+    });
     connect(&m_manager, &AccountManager::sessionStorageErrorChanged, this, &AccountSession::changed);
     connect(&m_manager, &AccountManager::sessionVerified, this, [this] {
-        m_verifiedThisRun = true; m_pairingRequestBlocked = false;
+        m_verifiedThisRun = true; m_managedRelayVerificationRequested = false; m_pairingRequestBlocked = false;
+        if (m_managedRelayDiscoveryEnabled && m_managedRelayDiscoveryChecked) {
+            // A restored account can fetch a new proof before this verification
+            // finishes. Keep its remaining refresh interval only when it still
+            // belongs to the now-verified session and is recent.
+            const auto age = m_managedRelayDiscoveryAge.isValid() ? m_managedRelayDiscoveryAge.elapsed() : -1;
+            if (age >= 0 && age < ManagedRelayRefreshMs && m_pairingCredentials.value("version").toInt() == 2
+                && !m_pairingCredentials.value("relayEndpoint").toString().trimmed().isEmpty()
+                && validPairingCredentials(m_pairingCredentials))
+                m_managedRelayDiscoveryTimer.start(int(ManagedRelayRefreshMs - age));
+            else { m_managedRelayDiscoveryChecked = false; m_managedRelayDiscoveryAge.invalidate(); }
+        }
+        if (m_managedRelayDiscoveryEnabled && !m_managedRelayDiscoveryTimer.isActive())
+            m_managedRelayDiscoveryTimer.start(ManagedRelayRetryMs);
         persistPairingState();
         emit pairingCredentialsRequired();
+        if (m_managedRelayDiscoveryEnabled) requestPairingCredentials();
     });
     connect(&m_manager, &AccountManager::loaded, this, [this] {
         if (signedIn()) emit pairingCredentialsRequired();
+        QTimer::singleShot(0, this, &AccountSession::verifyManagedRelaySession);
     });
     connect(this, &AccountSession::changed, this, &AccountSession::rememberedDevicesChanged);
     connect(this, &AccountSession::changed, this, [this] {
@@ -113,6 +178,16 @@ void AccountSession::retryPendingPairing() {
     if (!m_pairingRequestPending || !signedIn() || busy() || m_pairingLoading || m_pairingSessionEnding) return;
     m_pairingRequestPending = false;
     QTimer::singleShot(0, this, &AccountSession::requestPairingCredentials);
+}
+void AccountSession::verifyManagedRelaySession() {
+    if (!m_managedRelayDiscoveryEnabled || m_verifiedThisRun || !signedIn() || m_pairingSessionEnding
+        || busy() || m_pairingReply || m_managedRelayVerificationRequested) return;
+    // AccountManager owns the secure cookie and treats transient network
+    // failures separately from a revoked session. Keep the existing LAN proof
+    // while a single bounded retry waits for online verification.
+    m_managedRelayVerificationRequested = true;
+    m_managedRelayDiscoveryTimer.start(ManagedRelayRetryMs);
+    m_manager.refresh();
 }
 void AccountSession::restorePairingState() {
     if (!m_stateStore || !signedIn() || m_pairingSessionEnding || m_pairingRestoreRetryAt > QDateTime::currentDateTimeUtc()) return;
@@ -177,6 +252,7 @@ void AccountSession::persistPairingState() {
 }
 void AccountSession::discardPairingState() {
     m_pairingSessionEnding = true;
+    m_managedRelayDiscoveryTimer.stop(); m_managedRelayDiscoveryChecked = false; m_managedRelayDiscoveryAge.invalidate();
     clearPairingCredentials(); ++m_pairingRevision;
     m_pairingLoadedSession.clear(); m_pairingStorageError.clear(); m_pairingRestoreRetryAt = {};
     m_pairingLoading = false; m_pairingRequestPending = false; m_rememberedPeers = {}; m_automaticPairingEnabled = true;
@@ -236,6 +312,7 @@ void AccountSession::clearPairingCredentials() {
         reply->disconnect(this); reply->abort(); reply->deleteLater();
     }
     m_pairingExpiry.stop(); m_pairingRequestBlocked = false;
+    m_managedRelayDiscoveryChecked = false; m_managedRelayDiscoveryAge.invalidate();
     if (m_pairingCredentials.isEmpty()) return;
     m_pairingCredentials = {}; emit pairingCredentialsChanged();
 }
@@ -243,8 +320,11 @@ void AccountSession::clearPairingCredentials() {
 void AccountSession::requestPairingCredentials() {
     if (!signedIn() || m_pairingSessionEnding) return;
     if (busy() || m_pairingLoading) { m_pairingRequestPending = true; return; }
-    if (m_pairingReply || m_pairingRequestBlocked
-        || (m_pairingCredentials.value("version").toInt() == 2 && validPairingCredentials(m_pairingCredentials))) return;
+    const bool cached = m_pairingCredentials.value("version").toInt() == 2 && validPairingCredentials(m_pairingCredentials);
+    const bool discover = m_managedRelayDiscoveryEnabled && m_verifiedThisRun && !m_managedRelayDiscoveryChecked;
+    if (m_pairingReply || m_pairingRequestBlocked || (cached && !discover)) return;
+    if (m_managedRelayDiscoveryEnabled && m_verifiedThisRun)
+        m_managedRelayDiscoveryTimer.start(ManagedRelayRetryMs);
     const auto service = m_manager.serviceUrl();
     if (service.scheme() != "https" && !(service.scheme() == "http" && QHostAddress(service.host()).isLoopback())) return;
     const auto session = m_manager.loginSession().value("id").toString();
@@ -261,6 +341,7 @@ void AccountSession::requestPairingCredentials() {
     connect(reply, &QNetworkReply::readyRead, this, [reply] { if (reply->bytesAvailable() > 8192) reply->abort(); });
     connect(reply, &QNetworkReply::finished, this, [this, reply, session, device] {
         m_pairingReply = nullptr; reply->deleteLater();
+        QTimer::singleShot(0, this, &AccountSession::verifyManagedRelaySession);
         if (!signedIn() || m_manager.loginSession().value("id").toString() != session) return;
         const auto httpStatus = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
 #ifdef SOCIETY_GROUP_STATE_RUNTIME_PROBE
@@ -279,6 +360,9 @@ void AccountSession::requestPairingCredentials() {
 #endif
         if (!validPairingCredentials(proof)) { persistPairingState(); return; }
         m_pairingRequestBlocked = proof.value("version").toInt(1) == 1;
+        m_managedRelayDiscoveryChecked = true; m_managedRelayDiscoveryAge.start();
+        if (m_managedRelayDiscoveryEnabled && m_verifiedThisRun && !m_pairingSessionEnding)
+            m_managedRelayDiscoveryTimer.start(ManagedRelayRefreshMs);
         m_pairingCredentials = proof; schedulePairingExpiry(); persistPairingState(); emit pairingCredentialsChanged();
     });
 }
@@ -302,6 +386,110 @@ QByteArray AccountSession::relayCredential() const {
         credential += cookie.toRawForm(QNetworkCookie::NameAndValueOnly);
     }
     return credential;
+}
+QByteArray AccountSession::managedRelayCredential(const QUrl &relay) const {
+    if (!signedIn()) return {};
+    const auto service = m_manager.serviceUrl();
+    const bool secure = service.scheme() == "https" && relay.scheme() == "wss";
+    const bool loopback = service.scheme() == "http" && relay.scheme() == "ws" && QHostAddress(service.host()).isLoopback();
+    const bool sameOrigin = relay.host().compare(service.host(), Qt::CaseInsensitive) == 0
+        && relay.port(secure ? 443 : 80) == service.port(secure ? 443 : 80);
+    const auto source = service.host().toLower(), target = relay.host().toLower();
+    static const QRegularExpression dnsPattern(QStringLiteral("\\A[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+\\z"));
+    const auto advertised = QUrl(m_pairingCredentials.value("relayEndpoint").toString(), QUrl::StrictMode);
+    const bool trustedEndpoint = secure && validPairingCredentials(m_pairingCredentials) && advertised == relay
+        && dnsPattern.match(source).hasMatch() && dnsPattern.match(target).hasMatch()
+        && (target == source || target.endsWith(QStringLiteral(".") + source));
+    if ((!secure && !loopback) || !relay.isValid() || relay.host().isEmpty() || !relay.userInfo().isEmpty()
+        || relay.hasQuery() || relay.hasFragment() || (!sameOrigin && !trustedEndpoint)) return {};
+    QByteArray credential;
+    const auto endpoint = service.resolved(QUrl("/Account/GraphQL"));
+    for (const auto &cookie : m_network.cookieJar()->cookiesForUrl(endpoint)) {
+        const auto name = cookie.name();
+        if (name != "iisacc_auth_id" && name != "iisacc_auth_refresh" && name != "iisacc_login_session"
+            && name != "iisacc_auth_linked") continue;
+        if (!credential.isEmpty()) credential += "; ";
+        credential += cookie.toRawForm(QNetworkCookie::NameAndValueOnly);
+    }
+    return credential;
+}
+QUrl AccountSession::managedRelayUrl() const {
+    if (!signedIn() || m_pairingCredentials.value("scope").toString() != storageScope()
+        || !validPairingCredentials(m_pairingCredentials)) return {};
+    const auto origin = m_manager.serviceUrl();
+    const auto endpoint = m_pairingCredentials.value("relayEndpoint").toString();
+    static const QRegularExpression pathPattern(QStringLiteral("\\A/(?:[A-Za-z0-9_-]+/)*[A-Za-z0-9_-]+\\z"));
+    static const QRegularExpression dnsPattern(QStringLiteral("\\A[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+\\z"));
+    if (endpoint.toUtf8().size() > 2048 || !origin.isValid() || origin.host().isEmpty() || !origin.userInfo().isEmpty()
+        || (origin.scheme() != "https" && !(origin.scheme() == "http" && QHostAddress(origin.host()).isLoopback()))) return {};
+    QUrl relay;
+    if (endpoint.startsWith('/')) {
+        if (endpoint.toUtf8().size() > 256 || !pathPattern.match(endpoint).hasMatch()) return {};
+        relay = origin.adjusted(QUrl::RemovePath | QUrl::RemoveQuery | QUrl::RemoveFragment | QUrl::RemoveUserInfo);
+        relay.setScheme(origin.scheme() == "https" ? "wss" : "ws"); relay.setPath(endpoint);
+    } else {
+        relay = QUrl(endpoint, QUrl::StrictMode);
+        const auto authority = origin.host().toLower(), target = relay.host().toLower();
+        if (origin.scheme() != "https" || relay.scheme() != "wss" || !dnsPattern.match(authority).hasMatch()
+            || !dnsPattern.match(target).hasMatch() || (target != authority && !target.endsWith(QStringLiteral(".") + authority))
+            || relay.path().toUtf8().size() > 256 || !pathPattern.match(relay.path()).hasMatch()) return {};
+    }
+    if (!relay.isValid() || relay.host().isEmpty() || relay.port() == 0 || relay.toEncoded().size() > 2048
+        || !relay.userInfo().isEmpty() || relay.hasQuery() || relay.hasFragment()) return {};
+    return relay;
+}
+void AccountSession::setManagedRelayDiscoveryEnabled(bool enabled) {
+    auto *state = managedRelayOwners(m_managedRelayDiscoveryTimer);
+    if (!state || state->legacy == enabled) return;
+    state->legacy = enabled;
+    updateManagedRelayDiscoveryState();
+}
+bool AccountSession::setManagedRelayDiscoveryEnabled(QObject *owner, bool enabled) {
+    if (!owner || owner->thread() != thread() || QThread::currentThread() != thread()) return false;
+    auto *state = managedRelayOwners(m_managedRelayDiscoveryTimer);
+    if (!state) return false;
+    auto it = state->owners.find(owner);
+    if (enabled && it == state->owners.end()) {
+        const auto connection = connect(owner, &QObject::destroyed, this, [this, owner] {
+            if (auto *state = managedRelayOwners(m_managedRelayDiscoveryTimer)) state->owners.remove(owner);
+            updateManagedRelayDiscoveryState();
+        });
+        state->owners.insert(owner, connection);
+    } else if (!enabled && it != state->owners.end()) {
+        disconnect(it.value());
+        state->owners.erase(it);
+    }
+    updateManagedRelayDiscoveryState();
+    return true;
+}
+void AccountSession::updateManagedRelayDiscoveryState() {
+    const auto *state = managedRelayOwners(m_managedRelayDiscoveryTimer);
+    const bool enabled = state && (state->legacy || !state->owners.isEmpty());
+    if (m_managedRelayDiscoveryEnabled == enabled) return;
+    m_managedRelayDiscoveryEnabled = enabled;
+    if (!enabled) {
+        m_managedRelayDiscoveryTimer.stop(); m_managedRelayVerificationRequested = false;
+        m_managedRelayDiscoveryChecked = false; m_managedRelayDiscoveryAge.invalidate(); return;
+    }
+    if (m_verifiedThisRun && signedIn() && !m_pairingSessionEnding) {
+        // A valid proof fetched in this run can reuse an actual relay
+        // advertisement. An absent route must be rediscovered on enable,
+        // because the account server may have deployed it since the fetch.
+        // A restored proof never sets the in-memory checked flag; stopping the
+        // runtime clears it so a later resume rediscovers changed routes.
+        const auto age = m_managedRelayDiscoveryAge.isValid() ? m_managedRelayDiscoveryAge.elapsed() : -1;
+        if (m_managedRelayDiscoveryChecked && age >= 0 && age < ManagedRelayRefreshMs
+            && m_pairingCredentials.value("version").toInt() == 2
+            && !m_pairingCredentials.value("relayEndpoint").toString().trimmed().isEmpty()
+            && validPairingCredentials(m_pairingCredentials)) {
+            m_managedRelayDiscoveryTimer.start(int(ManagedRelayRefreshMs - age));
+            return;
+        }
+        m_managedRelayDiscoveryChecked = false; m_managedRelayDiscoveryAge.invalidate();
+        m_pairingRequestBlocked = false;
+        m_managedRelayDiscoveryTimer.start(ManagedRelayRetryMs);
+        requestPairingCredentials();
+    } else QTimer::singleShot(0, this, &AccountSession::verifyManagedRelaySession);
 }
 QString AccountSession::storageScope() const {
     if (!signedIn()) return {};

@@ -45,6 +45,37 @@ QVariantList FileSystem::fileJournal(const QString &afterSequence, int limit, co
         setError({}); return result;
     } catch (const std::exception &e) { setError(QString::fromUtf8(e.what())); return {}; }
 }
+QVariantList FileSystem::fileMetadataHistory(const QString &sectionKey,const QString &relative,
+                                              const QString &afterRevision,int limit) {
+    try {
+        const auto storage=selected(*this);
+        std::optional<iiSocietyContainer::StoreSection> section;
+        for(const auto item:storage->drive().sections())
+            if(iiSocietyContainer::storeSectionKey(item)==sectionKey)section=item;
+        if(!section || relative.isEmpty() || limit<1 || limit>1024)throw std::runtime_error("Invalid metadata history request.");
+        const auto after=sequence(afterRevision);
+        // Resolve the same on-disk spelling used when the directory metadata
+        // was recorded. On macOS canonical QFileInfo spelling can differ from
+        // the native directory entry even though both name the same file.
+        const auto logical=storage->managedFilePath(*section,relative);
+        const auto slash=logical.find('/');
+        if(slash==std::string::npos)throw std::runtime_error("The Society file path is invalid.");
+        const auto root=std::filesystem::path(storage->drive().rootPath().toStdU16String());
+        const auto sectionRoot=std::filesystem::path(storage->drive().sectionPath(*section).toStdU16String());
+        const auto native=sectionRoot/std::filesystem::path(std::u8string(logical.begin()+slash+1,logical.end()));
+        const auto raw=native.lexically_relative(root).generic_u8string();
+        const std::string address(reinterpret_cast<const char *>(raw.data()),raw.size());
+        DirectoryMetadataIndex index(root,DirectoryMetadataIndex::Access::ReadOnly);
+        QVariantList result;
+        for(const auto &revision:index.history(address,std::uint64_t(after),std::size_t(limit))) {
+            const auto document=QJsonDocument::fromJson(QByteArray::fromStdString(revision.document));
+            if(!document.isObject())throw std::runtime_error("Stored metadata history is invalid.");
+            result.append(QVariantMap{{"revision",QString::number(revision.revision)},
+                {"path",QString::fromStdString(revision.path)},{"metadata",document.object().toVariantMap()}});
+        }
+        setError({});return result;
+    } catch(const std::exception &e) {setError(QString::fromUtf8(e.what()));return {};}
+}
 QVariantList FileSystem::workSessions(const QString &afterSequence, int limit) {
     try {
         const auto storage = selected(*this); auto repository = storage->fileRepository({}, iiSocietyContainer::FileRepository::Access::ReadOnly);

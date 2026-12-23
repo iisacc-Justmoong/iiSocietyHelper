@@ -1,5 +1,6 @@
 #include "NamespaceJournal.h"
 #include "Replica.h"
+#include "FilePresentation_p.h"
 #include <QCryptographicHash>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -89,14 +90,20 @@ QJsonObject NamespaceJournal::changes(qint64 after, qint64 through, bool history
         : "SELECT r.data,r.sequence FROM namespace_revisions r WHERE r.sequence>? AND r.sequence<=? AND NOT EXISTS(SELECT 1 FROM namespace_revisions newer WHERE newer.path=r.path AND newer.sequence>r.sequence AND newer.sequence<=?) ORDER BY r.sequence LIMIT 128");
     q.addBindValue(after); q.addBindValue(through); if (!history) q.addBindValue(through);
     if (!q.exec()) return failure("namespace_read_failed");
-    QJsonArray entries; qint64 next = after, total = 0; bool limited = false;
+    QJsonArray entries; qint64 next = after, total = 0; int rows = 0; bool limited = false;
     while (q.next()) {
-        auto value = QJsonDocument::fromJson(q.value(0).toByteArray()).object(); if (!history) value = projected(value);
+        auto value = QJsonDocument::fromJson(q.value(0).toByteArray()).object(); ++rows;
+        if (!history && indexControlPath(value.value("object").toObject().value("path").toString())) {
+            // History remains byte-for-byte verifiable, but private objects no
+            // longer enter the current manifest or block the pagination cursor.
+            next = q.value(1).toLongLong(); continue;
+        }
+        if (!history) value = projected(value);
         const auto length = bytes(value).size();
         if (total + length > 256 * 1024) { limited = true; break; }
         entries.append(value); next = q.value(1).toLongLong(); total += length;
     }
-    const bool more = limited || (entries.size() == 128 && next < through);
+    const bool more = limited || (rows == 128 && next < through);
     return {{"ok", true}, {"namespace", space}, {"authority", authority}, {"entries", entries},
         {"through", QString::number(through)}, {"next", QString::number(more ? next : through)}, {"more", more}};
 }
@@ -112,7 +119,7 @@ bool NamespaceJournal::accept(const QJsonObject &page) {
         const auto parents = r.value("parents").toArray();
         if (id != hash(r) || r.value("namespace") != space || r.value("authority") != authority
             || counter(r.value("sequence")) != sequence + 1 || r.value("previous") != previous
-            || !r.value("parents").isArray() || parents.size() > 2 || !Replica::validRecord(r.value("object").toObject())) {
+            || !r.value("parents").isArray() || parents.size() > 2 || !validHistoricalRecord(r.value("object").toObject())) {
             error = "invalid_namespace_revision"; return false;
         }
         const auto old = object(r.value("object").toObject().value("path").toString());

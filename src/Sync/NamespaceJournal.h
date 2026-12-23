@@ -3,6 +3,10 @@
 #include <QSqlDatabase>
 
 namespace iiSocietyHelper::Sync::detail {
+// A hash-chained revision may predate today's private-path boundary. This
+// validates the old record format solely for retaining that immutable history;
+// it must never authorize materializing or publishing the historical object.
+bool validHistoricalRecord(const QJsonObject &record);
 // Part of Replica's SQLite transaction and thread. Storage locations never
 // participate in namespace identity or revision ordering.
 class NamespaceJournal final {

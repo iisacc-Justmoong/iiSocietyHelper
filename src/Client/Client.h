@@ -21,11 +21,17 @@ public:
     Client(AccountSession *account, DiscoveryService *discovery, QObject *parent = nullptr);
     Client(AccountSession *account, DiscoveryService *discovery, QHostAddress bindAddress, QObject *parent = nullptr);
     ~Client() override;
+    // Calls belong to this QObject's owning thread. A start cancelled or
+    // superseded from a direct notification returns false; a start attempted
+    // during transport teardown also returns false and may be retried later.
     bool start(const QString &container);
     // Connect to the account's registered host without opening/creating a local
     // replica. Other devices use fresh account authentication and pinned transport;
     // the registered host device uses its selected, identity-checked native drive.
+    // Cancellation, replacement and teardown use the same result contract as start().
     Q_INVOKABLE bool connectHost();
+    // Reentrant stops coalesce their notification while preserving cleanup of
+    // any newer active run. Pending host requests are failed by teardown.
     void stop();
     void synchronizeNow();
     QString status() const;
@@ -40,6 +46,9 @@ public:
     // Asynchronous direct host operations. Paths use section keys, e.g.
     // models/example.bin. An empty request ID means validation/connection failure.
     // Listings return nextCursor + version; pass both to continue the same page.
+    // An unpinned first page retries at most four directory-change errors
+    // within the original request deadline. A supplied cursor or version is
+    // never retried against another directory snapshot.
     Q_INVOKABLE QString listHostDirectory(const QString &path = {}, const QString &cursor = {}, const QString &version = {});
     Q_INVOKABLE QString statHostEntry(const QString &path);
     // Rich provider details, embedded preview and classification without reading

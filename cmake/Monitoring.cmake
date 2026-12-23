@@ -10,7 +10,13 @@ add_library(iiSocietyHelperMonitoring ${helper_monitor_type}
     src/Monitoring/Monitor.cpp src/Monitoring/Monitor.h)
 add_library(iiSocietyHelper::Monitoring ALIAS iiSocietyHelperMonitoring)
 if(CMAKE_SYSTEM_NAME STREQUAL "iOS")
-    set_target_properties(iiSocietyHelperMonitoring PROPERTIES FRAMEWORK TRUE)
+    set_target_properties(iiSocietyHelperMonitoring PROPERTIES FRAMEWORK TRUE
+        MACOSX_FRAMEWORK_IDENTIFIER "com.iisacc.iiSocietyHelperMonitoring")
+    if(BUILD_TESTING AND helper_monitor_type STREQUAL "SHARED")
+        add_test(NAME iiSocietyHelperMonitoring.ios_framework_identifier COMMAND "${CMAKE_COMMAND}"
+            "-DBUNDLE=$<TARGET_BUNDLE_DIR:iiSocietyHelperMonitoring>" "-DEXPECTED=com.iisacc.iiSocietyHelperMonitoring"
+            -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/ios_framework_identifier.cmake")
+    endif()
 elseif(EMSCRIPTEN)
     target_compile_options(iiSocietyHelperMonitoring PRIVATE -fPIC)
     target_link_options(iiSocietyHelperMonitoring PRIVATE -sSIDE_MODULE=1)

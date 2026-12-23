@@ -9,6 +9,7 @@
 #include <QCoreApplication>
 #include <QDir>
 #include <QFile>
+#include <QJsonDocument>
 #include <QTemporaryDir>
 #include <QVariantMap>
 #include <filesystem>
@@ -34,6 +35,14 @@ int main(int argc,char**argv)try{
     const auto edited=files.fileInformation("files",name).value("managed").toMap();
     check(edited.value("resource").toMap().value("id")==id,"atomic edit changed the file metadata owner");
     check(files.setFileMetadata("files",name,{{"title","Launch campaign"},{"keywords",QStringList{"approved"}},{"rating",5},{"color","green"}}),files.errorString());
+    const auto metadataHistory=files.fileMetadataHistory("files",name);
+    check(metadataHistory.size()>=2 && metadataHistory.last().toMap().value("metadata").toMap()
+          .value("metadata").toMap().value("title")=="Launch campaign",
+          QStringLiteral("metadata history is unavailable: count=%1, error=%2, last=%3")
+              .arg(metadataHistory.size()).arg(files.errorString(),QString::fromUtf8(QJsonDocument::fromVariant(metadataHistory.value(metadataHistory.size()-1)).toJson(QJsonDocument::Compact))));
+    const auto cursor=metadataHistory.last().toMap().value("revision").toString();
+    check(files.fileMetadataHistory("files",name,cursor,1).isEmpty() && files.errorString().isEmpty(),
+          "metadata history cursor did not reach the end: "+files.errorString());
     check(files.searchFiles({{"text","campaign"},{"keywords",QStringList{"approved"}},{"minimumRating",5}}).value("files").toList().size()==1,files.errorString());
     const auto root=fs::path(fixture.path().toStdU16String());
     check(!fs::exists(iiSocietyContainer::FileRepository::packagePath(root)/"objects.sqlite3"),"save created a payload history");
@@ -71,7 +80,9 @@ int main(int argc,char**argv)try{
             iiSocietyContainer::FileRepository::classificationDirectory(root,"files"));
         check(catalog.registerFile(legacyName.toStdString()).metadataWritten,"legacy classification fixture");
         auto repository=storage->fileRepository();
-        const auto document=repository->objects().importDocument(fs::path(legacy.toStdU16String()),legacyLogical,
+        auto &legacyView=repository->objects();
+        iiFileProvider::ObjectStore legacyWriter(legacyView.directory(),legacyView.containerKey(),iiFileProvider::ObjectStore::Access::ReadWrite);
+        const auto document=legacyWriter.importDocument(fs::path(legacy.toStdU16String()),legacyLogical,
             {legacyName.toStdString()},repository->sessionKey());
         legacyKey=document.file.key;
         (void)repository->observe(legacyLogical);

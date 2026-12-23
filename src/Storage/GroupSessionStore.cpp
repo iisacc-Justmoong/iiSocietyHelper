@@ -172,10 +172,16 @@ QByteArray GroupSessionStore::recordRevision(const QString &key) const {
     if (before.size()!=16) return {};
     const auto bytes=read();
     if (!bytes.startsWith(version) || bytes.mid(4,16)!=before || read()!=bytes || generation(key)!=before) return {};
+    return contentRevision(key, before, bytes);
+}
+QByteArray GroupSessionStore::contentRevision(const QString &key, const QByteArray &generation, const QByteArray &bytes) const {
     QCryptographicHash hash(QCryptographicHash::Sha256);
     hash.addData(m_directory.toUtf8());hash.addData(QByteArrayView("\0",1));hash.addData(key.toUtf8());
-    hash.addData(QByteArrayView("\0",1));hash.addData(before);hash.addData(bytes);
+    hash.addData(QByteArrayView("\0",1));hash.addData(generation);hash.addData(bytes);
     return hash.result();
+}
+bool GroupSessionStore::ownsRecordRevision(const QString &key, const QByteArray &revision) const {
+    return !revision.isEmpty() && m_ownedRevisions.value(key) == revision;
 }
 bool GroupSessionStore::save(const QString &key, const QByteArray &bytes, const QString &suffix) {
     const QFileInfo info(path(key) + suffix);
@@ -208,6 +214,7 @@ void GroupSessionStore::write(const QString &key, const QByteArray &data, Comple
     enqueue({Operation::Write, key, data, std::move(completion), ++m_revisions[key], m_observedGenerations.value(key)});
 }
 void GroupSessionStore::remove(const QString &key, Completion completion) {
+    m_ownedRevisions.remove(key);
     const auto revision = ++m_revisions[key];
     // Commit revocation before asynchronous Keychain work or process exit.
     // The generation marker also invalidates an older write in another process.
@@ -309,7 +316,11 @@ void GroupSessionStore::store(Request request, const QByteArray &key, bool migra
     }
     if (request.revision != m_revisions.value(request.key) || request.generation != generation(request.key)) { finish(std::move(request), {Error::Missing, {}}); return; }
     const auto sealed = sealSocietyState(request.data, key, context(request.key) + request.generation);
-    if (sealed.isEmpty() || !save(request.key, QByteArray(version) + request.generation + sealed)) { finish(std::move(request), {Error::Unavailable, {}}); return; }
+    const auto record = QByteArray(version) + request.generation + sealed;
+    if (sealed.isEmpty() || !save(request.key, record)) { finish(std::move(request), {Error::Unavailable, {}}); return; }
+    // Hash the bytes this instance actually committed, rather than rereading a
+    // path that another process could replace before the watcher sees it.
+    m_ownedRevisions.insert(request.key, contentRevision(request.key, request.generation, record));
     if (migrating && m_legacy) {
         const QPointer<GroupSessionStore> guard(this);
         m_legacy->remove(request.key, [guard, request](Result) mutable {

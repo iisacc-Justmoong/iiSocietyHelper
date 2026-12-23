@@ -55,6 +55,161 @@ class NamespaceTests : public QObject {
         CTEST_CHECK_MESSAGE(completed[0][1].toBool(), qPrintable(completed[0][2].toString()));
     }
 public:
+    // A former receiver could journal provider-private names. Preserve their
+    // immutable revisions and bytes, but never transfer them as current files.
+    // More than one page exercises cursors whose visible page is empty.
+    void legacyPrivateRevisionsRemainVerifiableButAreNotMaterialized() {
+        QTemporaryDir a((society_test::root(QString::fromUtf8(SYNC_TEST_DIRECTORY)) + QStringLiteral("/legacy-private-host-XXXXXX.societycontainer")));
+        QTemporaryDir b((society_test::root(QString::fromUtf8(SYNC_TEST_DIRECTORY)) + QStringLiteral("/legacy-private-client-XXXXXX.societycontainer")));
+        CTEST_CHECK(iiSocietyContainer::SocietyDrive::create(a.path())); CTEST_CHECK(iiSocietyContainer::SocietyDrive::create(b.path()));
+        put(a.filePath("Files/public.txt"), "public bytes");
+        put(a.filePath("Files/.historic-000.iisacc-preview"), "preserved private bytes");
+        Replica host, client; CTEST_CHECK(host.open(a.path(), scope)); CTEST_CHECK(client.open(b.path(), scope)); CTEST_CHECK(host.scan());
+        const auto original = host.record("files/public.txt");
+        const auto before = host.namespaceState(); const auto first = before.value("sequence").toString().toLongLong();
+        auto previous = before.value("head").toString(); QString firstRevision;
+        const auto connection = QStringLiteral("legacy-private-") + QUuid::createUuid().toString(QUuid::WithoutBraces);
+        {
+            auto db = QSqlDatabase::addDatabase("QSQLITE", connection);
+            db.setDatabaseName(a.filePath(".society-sync/journal.sqlite")); CTEST_CHECK(db.open()); CTEST_CHECK(db.transaction());
+            QSqlQuery q(db); CTEST_CHECK(q.exec("SELECT value FROM metadata WHERE key='sequence'")); CTEST_CHECK(q.next());
+            auto localSequence = q.value(0).toLongLong(); q.finish();
+            for (int i = 0; i != 129; ++i) {
+                const auto path = QStringLiteral("files/.historic-%1.iisacc-preview").arg(i, 3, 10, QLatin1Char('0'));
+                QJsonObject object;
+                for (const auto *key : {"path", "kind", "size", "hash", "clock"}) object.insert(key, original.value(key));
+                object.insert("path", path);
+                const auto objectHash = QCryptographicHash::hash(QJsonDocument(object).toJson(QJsonDocument::Compact), QCryptographicHash::Sha256).toHex();
+                object.insert("version", QString::fromLatin1(objectHash));
+                QJsonObject revision{{"namespace", host.containerId()}, {"authority", host.replicaId()},
+                    {"sequence", QString::number(first + i + 1)}, {"previous", previous}, {"parents", QJsonArray{}},
+                    {"object", object}, {"proposal", ""}};
+                previous = QString::fromLatin1(QCryptographicHash::hash(QJsonDocument(revision).toJson(QJsonDocument::Compact), QCryptographicHash::Sha256).toHex());
+                revision.insert("revision", previous); if (!i) firstRevision = previous;
+                q.prepare("INSERT INTO namespace_revisions(sequence,revision,path,data) VALUES(?,?,?,?)");
+                q.addBindValue(first + i + 1); q.addBindValue(previous); q.addBindValue(path);
+                q.addBindValue(QJsonDocument(revision).toJson(QJsonDocument::Compact)); CTEST_CHECK(q.exec());
+                auto stored = object; stored.insert("namespace", host.containerId()); stored.insert("authority", host.replicaId());
+                stored.insert("revision", previous); stored.insert("sequence", QString::number(first + i + 1));
+                q.prepare("INSERT INTO entries(path,data,stamp,sequence) VALUES(?,?,?,?)");
+                q.addBindValue(path); q.addBindValue(QJsonDocument(stored).toJson(QJsonDocument::Compact));
+                q.addBindValue("legacy"); q.addBindValue(++localSequence); CTEST_CHECK(q.exec());
+            }
+            q.prepare("UPDATE metadata SET value=? WHERE key='sequence'"); q.addBindValue(QString::number(localSequence)); CTEST_CHECK(q.exec());
+            CTEST_CHECK(db.commit()); db.close();
+        }
+        QSqlDatabase::removeDatabase(connection);
+        const auto through = first + 129;
+        const auto page = host.changes(first, through);
+        CTEST_CHECK(page.value("ok").toBool()); CTEST_CHECK(page.value("entries").toArray().isEmpty());
+        CTEST_CHECK(page.value("more").toBool()); CTEST_COMPARE(page.value("next").toString(), QString::number(first + 128));
+        const auto last = host.changes(first + 128, through);
+        CTEST_CHECK(last.value("entries").toArray().isEmpty()); CTEST_CHECK(!last.value("more").toBool());
+        CTEST_COMPARE(last.value("next").toString(), QString::number(through));
+        // Even a correctly hashed historical revision must still obey the old
+        // structural path contract; rejecting a page leaves its head intact.
+        QTemporaryDir rejected((society_test::root(QString::fromUtf8(SYNC_TEST_DIRECTORY)) + QStringLiteral("/legacy-private-rejected-XXXXXX.societycontainer")));
+        CTEST_CHECK(iiSocietyContainer::SocietyDrive::create(rejected.path())); Replica verifier;
+        CTEST_CHECK(verifier.open(rejected.path(), scope)); CTEST_CHECK(verifier.bindHost("host", host.replicaId(), host.containerId()));
+        CTEST_CHECK(first > 0); CTEST_CHECK(verifier.acceptJournal("host", host.journal(0, first)));
+        const auto verifiedHead = verifier.namespaceState(); auto bad = host.journal(first, through);
+        auto revisions = bad.value("entries").toArray(); CTEST_CHECK(!revisions.isEmpty());
+        auto invalid = revisions[0].toObject(); invalid.remove("revision"); auto invalidObject = invalid.value("object").toObject();
+        invalidObject.remove("version"); invalidObject.insert("path", "files/../escape.iisacc-preview");
+        invalidObject.insert("version", QString::fromLatin1(QCryptographicHash::hash(
+            QJsonDocument(invalidObject).toJson(QJsonDocument::Compact), QCryptographicHash::Sha256).toHex()));
+        invalid.insert("object", invalidObject); invalid.insert("revision", QString::fromLatin1(QCryptographicHash::hash(
+            QJsonDocument(invalid).toJson(QJsonDocument::Compact), QCryptographicHash::Sha256).toHex()));
+        revisions[0] = invalid; bad.insert("entries", revisions);
+        CTEST_CHECK(!verifier.acceptJournal("host", bad)); CTEST_COMPARE(verifier.namespaceState(), verifiedHead);
+        const auto retained = host.record("files/.historic-000.iisacc-preview"); CTEST_CHECK(!retained.isEmpty());
+        CTEST_CHECK_MESSAGE(host.scan(), qPrintable(host.errorString())); CTEST_COMPARE(host.record("files/.historic-000.iisacc-preview"), retained);
+        CTEST_COMPARE(get(a.filePath("Files/.historic-000.iisacc-preview")), "preserved private bytes");
+        CTEST_CHECK(host.objectMetadata("files/.historic-000.iisacc-preview").isEmpty());
+        CTEST_CHECK(host.publishStorageMap());
+        iiSocietyContainer::StorageMap hostMap(*iiSocietyContainer::SocietyDrive::open(a.path()));
+        CTEST_CHECK(hostMap.object("files/.historic-000.iisacc-preview").isEmpty());
+        CTEST_CHECK(!hostMap.object("files/public.txt").isEmpty());
+        put(a.filePath("Files/after.txt"), "after history"); CTEST_CHECK(host.scan()); cycle(client, host);
+        CTEST_COMPARE(get(b.filePath("Files/public.txt")), "public bytes"); CTEST_COMPARE(get(b.filePath("Files/after.txt")), "after history");
+        CTEST_CHECK(!QFileInfo::exists(b.filePath("Files/.historic-000.iisacc-preview")));
+        CTEST_CHECK(client.record("files/.historic-000.iisacc-preview").isEmpty());
+        CTEST_COMPARE(client.revision(firstRevision).value("revision").toString(), firstRevision);
+        CTEST_COMPARE(client.namespaceState().value("head"), host.namespaceState().value("head"));
+        // Older mirrors can also retain unconfirmed private proposals. They
+        // must neither block local scans nor become a new host revision.
+        put(b.filePath("Files/.mirror-000.iisacc-preview"), "private mirror bytes");
+        const auto mirrorConnection = connection + QStringLiteral("-mirror");
+        {
+            auto db = QSqlDatabase::addDatabase("QSQLITE", mirrorConnection);
+            db.setDatabaseName(b.filePath(".society-sync/journal.sqlite")); CTEST_CHECK(db.open()); CTEST_CHECK(db.transaction());
+            QSqlQuery q(db); CTEST_CHECK(q.exec("SELECT value FROM metadata WHERE key='sequence'")); CTEST_CHECK(q.next());
+            auto localSequence = q.value(0).toLongLong(); q.finish();
+            for (int i = 0; i != 129; ++i) {
+                const auto path = QStringLiteral("files/.mirror-%1.iisacc-preview").arg(i, 3, 10, QLatin1Char('0'));
+                QJsonObject object;
+                for (const auto *key : {"path", "kind", "size", "hash", "clock"}) object.insert(key, original.value(key));
+                object.insert("path", path);
+                object.insert("version", QString::fromLatin1(QCryptographicHash::hash(
+                    QJsonDocument(object).toJson(QJsonDocument::Compact), QCryptographicHash::Sha256).toHex()));
+                q.prepare("INSERT INTO entries(path,data,stamp,sequence) VALUES(?,?,?,?)");
+                q.addBindValue(path); q.addBindValue(QJsonDocument(object).toJson(QJsonDocument::Compact));
+                q.addBindValue("legacy"); q.addBindValue(++localSequence); CTEST_CHECK(q.exec());
+            }
+            q.prepare("UPDATE metadata SET value=? WHERE key='sequence'"); q.addBindValue(QString::number(localSequence)); CTEST_CHECK(q.exec());
+            CTEST_CHECK(db.commit()); db.close();
+        }
+        QSqlDatabase::removeDatabase(mirrorConnection);
+        const auto mirrorRetained = client.record("files/.mirror-000.iisacc-preview"); CTEST_CHECK(!mirrorRetained.isEmpty());
+        CTEST_CHECK_MESSAGE(client.scan(), qPrintable(client.errorString()));
+        CTEST_COMPARE(client.record("files/.mirror-000.iisacc-preview"), mirrorRetained);
+        qint64 cursor = 0;
+        do {
+            const auto proposals = client.changes(cursor); CTEST_CHECK(proposals.value("ok").toBool());
+            CTEST_CHECK(proposals.value("entries").toArray().isEmpty());
+            const auto next = proposals.value("next").toString().toLongLong();
+            if (!proposals.value("more").toBool()) break;
+            CTEST_CHECK(next > cursor); cursor = next;
+        } while (true);
+        cycle(client, host);
+        CTEST_COMPARE(get(b.filePath("Files/.mirror-000.iisacc-preview")), "private mirror bytes");
+        CTEST_CHECK(!QFileInfo::exists(a.filePath("Files/.mirror-000.iisacc-preview")));
+        CTEST_CHECK(host.objectMetadata("files/.mirror-000.iisacc-preview").isEmpty());
+    }
+    void schemaTwoMigrationPreservesFormerPrivateEntries() {
+        QTemporaryDir root((society_test::root(QString::fromUtf8(SYNC_TEST_DIRECTORY)) + QStringLiteral("/legacy-private-schema-XXXXXX.societycontainer")));
+        CTEST_CHECK(iiSocietyContainer::SocietyDrive::create(root.path()));
+        put(root.filePath("Files/public.txt"), "public bytes");
+        put(root.filePath("Files/.historic.iisacc-preview"), "preserved private bytes");
+        Replica host; CTEST_CHECK(host.open(root.path(), scope)); CTEST_CHECK(host.scan());
+        const auto original = host.record("files/public.txt");
+        QJsonObject privateEntry;
+        for (const auto *key : {"path", "kind", "size", "hash", "clock"}) privateEntry.insert(key, original.value(key));
+        privateEntry.insert("path", "files/.historic.iisacc-preview");
+        privateEntry.insert("version", QString::fromLatin1(QCryptographicHash::hash(
+            QJsonDocument(privateEntry).toJson(QJsonDocument::Compact), QCryptographicHash::Sha256).toHex()));
+        host.close();
+        const auto connection = QStringLiteral("legacy-schema-") + QUuid::createUuid().toString(QUuid::WithoutBraces);
+        {
+            auto db = QSqlDatabase::addDatabase("QSQLITE", connection);
+            db.setDatabaseName(root.filePath(".society-sync/journal.sqlite")); CTEST_CHECK(db.open()); CTEST_CHECK(db.transaction());
+            QSqlQuery q(db); CTEST_CHECK(q.exec("SELECT value FROM metadata WHERE key='sequence'")); CTEST_CHECK(q.next());
+            const auto sequence = q.value(0).toLongLong() + 1; q.finish();
+            q.prepare("INSERT INTO entries(path,data,stamp,sequence) VALUES(?,?,?,?)");
+            q.addBindValue(privateEntry.value("path").toString()); q.addBindValue(QJsonDocument(privateEntry).toJson(QJsonDocument::Compact));
+            q.addBindValue("legacy"); q.addBindValue(sequence); CTEST_CHECK(q.exec());
+            q.prepare("UPDATE metadata SET value=? WHERE key='sequence'"); q.addBindValue(QString::number(sequence)); CTEST_CHECK(q.exec());
+            CTEST_CHECK(q.exec("DROP TABLE namespace_revisions")); CTEST_CHECK(q.exec("DROP TABLE object_locations"));
+            CTEST_CHECK(q.exec("PRAGMA user_version=2")); CTEST_CHECK(db.commit()); db.close();
+        }
+        QSqlDatabase::removeDatabase(connection);
+        CTEST_CHECK_MESSAGE(host.open(root.path(), scope), qPrintable(host.errorString()));
+        const auto retained = host.record("files/.historic.iisacc-preview"); CTEST_CHECK(!retained.isEmpty());
+        CTEST_CHECK_MESSAGE(host.scan(), qPrintable(host.errorString())); CTEST_COMPARE(host.record("files/.historic.iisacc-preview"), retained);
+        CTEST_COMPARE(get(root.filePath("Files/.historic.iisacc-preview")), "preserved private bytes");
+        CTEST_CHECK(host.objectMetadata("files/.historic.iisacc-preview").isEmpty());
+        CTEST_CHECK(!host.objectMetadata("files/public.txt").isEmpty());
+    }
     void authorityKeepsHistoryAndStableBoundedSnapshotsOffline() {
         QTemporaryDir dir((society_test::root(QString::fromUtf8(SYNC_TEST_DIRECTORY)) + QStringLiteral("/namespace-XXXXXX.societycontainer")));
         CTEST_CHECK(iiSocietyContainer::SocietyDrive::create(dir.path()));
@@ -281,6 +436,8 @@ int main(int argc, char** argv)
     struct FlushDeferredDeletes {
         ~FlushDeferredDeletes() { QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete); }
     };
+    runner.run("legacyPrivateRevisionsRemainVerifiableButAreNotMaterialized", [&] { FlushDeferredDeletes cleanup; tests.legacyPrivateRevisionsRemainVerifiableButAreNotMaterialized(); });
+    runner.run("schemaTwoMigrationPreservesFormerPrivateEntries", [&] { FlushDeferredDeletes cleanup; tests.schemaTwoMigrationPreservesFormerPrivateEntries(); });
     runner.run("authorityKeepsHistoryAndStableBoundedSnapshotsOffline", [&] { FlushDeferredDeletes cleanup; tests.authorityKeepsHistoryAndStableBoundedSnapshotsOffline(); });
     runner.run("clientsOnlyProposeAndAllNodesReceiveTheHostDecision", [&] { FlushDeferredDeletes cleanup; tests.clientsOnlyProposeAndAllNodesReceiveTheHostDecision(); });
     runner.run("anEditDuringUploadAcknowledgementSurvivesTheHostRevision", [&] { FlushDeferredDeletes cleanup; tests.anEditDuringUploadAcknowledgementSurvivesTheHostRevision(); });

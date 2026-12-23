@@ -16,7 +16,11 @@ using RequestSender = std::function<QString(const QString &peer, const QJsonObje
 // handler runs behind the authenticated peer transport. A session belongs to
 // the peer that began it, writes a hidden temporary file in the target folder,
 // verifies its size and SHA-256 and publishes it with a no-replace hard link.
-// POSIX hosts only; other platforms answer upload_unsupported_platform.
+// An idle session is removed after 120 seconds even if no further request
+// arrives; destroying the last handler copy also releases all sessions.
+// If publication succeeds but metadata registration fails, the error is
+// received_but_index_failed and path identifies the preserved destination.
+// POSIX and Windows hosts; other platforms answer upload_unsupported_platform.
 IISOCIETYHELPER_EXPORT iiWebServer::RequestHandler uploadingFilesHandler(const QString &container,
                                                                         iiWebServer::RequestHandler files);
 
@@ -39,6 +43,9 @@ public:
     bool upload(const QString &host, const QString &localFile, const QString &remotePath);
     void cancel();
     void receive(const QString &id, const QJsonObject &result, const QString &transport);
+    // Lexically checks a Files-relative destination, including the Files
+    // section prefix in the replica path limit. Does not access the filesystem
+    // or promise that the destination is supported or available on the host.
     static bool validRemotePath(const QString &path);
 signals:
     void stateChanged();

@@ -4,6 +4,8 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
 CASES = (
+    "legacyPrivateRevisionsRemainVerifiableButAreNotMaterialized",
+    "schemaTwoMigrationPreservesFormerPrivateEntries",
     "authorityKeepsHistoryAndStableBoundedSnapshotsOffline",
     "clientsOnlyProposeAndAllNodesReceiveTheHostDecision",
     "anEditDuringUploadAcknowledgementSurvivesTheHostRevision",
@@ -36,6 +38,7 @@ class NamespaceCTestContract(unittest.TestCase):
         self.assertIsNotNone(link)
         self.assertNotIn("Qt6::Test", link.group(1))
         self.assertIn("iiSocietyHelper.Sync.Namespace.Offline", cmake)
+        self.assertIn("iiSocietyHelper.Sync.Namespace.LegacyPrivate", cmake)
         self.assertIn("iiSocietyHelper.Sync.Namespace.ctest_contract", cmake)
         self.assertIn("SKIP_RETURN_CODE 77", cmake)
 

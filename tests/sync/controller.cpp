@@ -63,6 +63,113 @@ public:
         CTEST_WAIT_MESSAGE_DEFAULT(sync.available(), qPrintable(sync.errorString()));
         CTEST_CHECK(sync.errorString().isEmpty());
     }
+    // A rejected or interrupted page must not look like a successful listing
+    // or discard the only cursor available for a safe retry.
+    void remoteBrowseReportsFailureAndRetainsRetryPosition() {
+        QList<QJsonObject> requests;
+        bool reject = false;
+        int serial = 0;
+        RemoteFiles remote([&](const QString &, const QJsonObject &payload) {
+            requests.append(payload);
+            return reject ? QString() : QString::number(++serial);
+        });
+        helper_ctest::SignalRecorder states(&remote, &RemoteFiles::stateChanged);
+        helper_ctest::SignalRecorder listings(&remote, &RemoteFiles::entriesChanged);
+        remote.browse("desktop", "folder");
+        remote.receive("1", {{"ok", true}, {"entries", QJsonArray{QJsonObject{{"name", "first"}}}},
+                             {"nextCursor", "next"}}, "local");
+        CTEST_COMPARE(remote.entries().size(), 1);
+        CTEST_COMPARE(remote.nextCursor(), QString("next"));
+
+        reject = true;
+        const auto stateCount = states.size();
+        remote.browse("desktop", "folder", remote.nextCursor());
+        CTEST_CHECK(!remote.busy());
+        CTEST_COMPARE(remote.status(), RemoteFiles::tr("The file request failed."));
+        CTEST_CHECK(states.size() > stateCount); // The owning UI observes the failure.
+        CTEST_COMPARE(remote.entries().size(), 1);
+        CTEST_COMPARE(remote.nextCursor(), QString("next"));
+
+        reject = false;
+        remote.browse("desktop", "folder", remote.nextCursor());
+        CTEST_CHECK(remote.busy()); CTEST_CHECK(remote.status().isEmpty());
+        CTEST_COMPARE(requests.last().value("cursor").toString(), QString("next"));
+        remote.receive("2", {{"ok", false}, {"error", "connection_lost"}}, "local");
+        CTEST_CHECK(!remote.busy()); CTEST_COMPARE(remote.status(), QString("connection_lost"));
+        CTEST_COMPARE(remote.entries().size(), 1); CTEST_COMPARE(remote.nextCursor(), QString("next"));
+
+        remote.browse("desktop", "folder", remote.nextCursor());
+        remote.receive("3", {{"ok", true}, {"entries", QJsonArray{QJsonObject{{"name", "second"}}}},
+                             {"nextCursor", ""}}, "local");
+        CTEST_COMPARE(remote.entries().size(), 2); CTEST_CHECK(remote.nextCursor().isEmpty());
+
+        // Starting a different host or directory at a cursor must not mix the
+        // previous host's entries into the new listing.
+        const auto listingCount = listings.size();
+        remote.browse("other", "folder", "another-page");
+        CTEST_CHECK(remote.entries().isEmpty()); CTEST_CHECK(remote.nextCursor().isEmpty());
+        CTEST_CHECK(!requests.last().contains("cursor")); // The new host starts at its first page.
+        CTEST_CHECK(listings.size() > listingCount);
+        remote.receive("4", {{"ok", true}, {"entries", QJsonArray{QJsonObject{{"name", "other"}}}},
+                             {"nextCursor", ""}}, "local");
+        CTEST_COMPARE(remote.entries().size(), 1);
+
+        // A cursor also belongs to the current directory and the last page,
+        // not merely to a host with the same name.
+        QList<QJsonObject> contextRequests; int contextSerial = 0;
+        RemoteFiles contexts([&](const QString &, const QJsonObject &payload) {
+            contextRequests.append(payload); return QString::number(++contextSerial);
+        });
+        contexts.browse("host-a", "one");
+        contexts.receive("1", {{"ok", true}, {"entries", QJsonArray{QJsonObject{{"name", "a"}}}},
+                               {"nextCursor", "one-next"}}, "local");
+        contexts.browse("host-a", "two", "one-next");
+        CTEST_CHECK(!contextRequests.last().contains("cursor"));
+        CTEST_CHECK(contexts.entries().isEmpty());
+        contexts.receive("2", {{"ok", true}, {"entries", QJsonArray{QJsonObject{{"name", "b"}}}},
+                               {"nextCursor", "two-next"}}, "local");
+        contexts.browse("host-a", "two", "stale");
+        CTEST_CHECK(!contextRequests.last().contains("cursor"));
+        CTEST_CHECK(contexts.entries().isEmpty());
+        contexts.receive("3", {{"ok", true}, {"entries", QJsonArray{QJsonObject{{"name", "c"}}}},
+                               {"nextCursor", "current"}}, "local");
+        contexts.browse("host-b", "two", "current");
+        CTEST_CHECK(!contextRequests.last().contains("cursor"));
+        CTEST_CHECK(contexts.entries().isEmpty());
+        contexts.receive("4", {{"ok", true}, {"entries", QJsonArray{}}, {"nextCursor", ""}}, "local");
+
+        // A malformed page must leave the last valid page and its cursor
+        // available for retry, even when the host marked the response as OK.
+        int malformedSerial = 0;
+        RemoteFiles malformed([&](const QString &, const QJsonObject &) { return QString::number(++malformedSerial); });
+        malformed.browse("host", "folder");
+        malformed.receive("1", {{"ok", true}, {"entries", QJsonArray{QJsonObject{{"name", "kept"}}}},
+                                {"nextCursor", "retry"}}, "local");
+        const QList<QJsonObject> invalidPages{
+            {{"ok", true}, {"entries", "not-an-array"}, {"nextCursor", "wrong"}},
+            {{"ok", true}, {"entries", QJsonArray{}}, {"nextCursor", 7}},
+            {{"ok", true}, {"nextCursor", "wrong"}},
+        };
+        for (const auto &page : invalidPages) {
+            malformed.browse("host", "folder", malformed.nextCursor());
+            malformed.receive(QString::number(malformedSerial), page, "local");
+            CTEST_CHECK(!malformed.busy());
+            CTEST_COMPARE(malformed.status(), RemoteFiles::tr("The host returned an invalid file listing."));
+            CTEST_COMPARE(malformed.entries().size(), 1);
+            CTEST_COMPARE(malformed.nextCursor(), QString("retry"));
+        }
+        malformed.browse("host", "folder", malformed.nextCursor());
+        malformed.receive(QString::number(malformedSerial),
+                          {{"ok", true}, {"entries", QJsonArray{QJsonObject{{"name", "added"}}}}}, "local");
+        CTEST_COMPARE(malformed.entries().size(), 2); CTEST_CHECK(malformed.nextCursor().isEmpty());
+        CTEST_CHECK(malformed.status() != RemoteFiles::tr("The host returned an invalid file listing."));
+
+        RemoteFiles unavailable({});
+        unavailable.browse("desktop");
+        CTEST_CHECK(!unavailable.busy());
+        CTEST_COMPARE(unavailable.status(), RemoteFiles::tr("The file request failed."));
+        CTEST_CHECK(unavailable.entries().isEmpty());
+    }
     void remoteDownloadsOpenWriteAndCommitAsynchronously() {
         QTemporaryDir root((society_test::root(QString::fromUtf8(SYNC_TEST_DIRECTORY)) + QStringLiteral("/async-download-XXXXXX")));
         QList<QPair<QString, QJsonObject>> requests;
@@ -98,6 +205,102 @@ public:
         remote.download("cancelled", destination); remote.reset();
         helper_ctest::processFor(30); CTEST_COMPARE(requests.size(), sent); CTEST_COMPARE(completed.size(), 1);
         CTEST_CHECK(file.open(QIODevice::ReadOnly)); CTEST_COMPARE(file.readAll(), "abcdef");
+    }
+    // Every synthetic response stays in the isolated test directory. A failed
+    // transfer must leave the caller's old destination intact; valid empty and
+    // maximum-sized chunks must still publish after the protocol checks.
+    void remoteDownloadRejectsMalformedChunksAndPreservesDestination() {
+        QTemporaryDir root(society_test::root(QString::fromUtf8(SYNC_TEST_DIRECTORY)) + QStringLiteral("/download-integrity-XXXXXX"));
+        CTEST_CHECK(root.isValid());
+        QList<QPair<QString, QJsonObject>> requests;
+        RemoteFiles remote([&](const QString &, const QJsonObject &payload) {
+            const auto id = QUuid::createUuid().toString(); requests.append({id, payload}); return id;
+        });
+        remote.browse("desktop");
+        remote.receive(requests.last().first, {{"ok", true}, {"entries", QJsonArray{}}}, "local");
+        helper_ctest::SignalRecorder completed(&remote, &RemoteFiles::downloadFinished);
+        const auto destination = QUrl::fromLocalFile(root.filePath("result"));
+        QFile file(destination.toLocalFile()); CTEST_CHECK(file.open(QIODevice::WriteOnly));
+        const QByteArray original("preserve existing bytes"); CTEST_COMPARE(file.write(original), original.size()); file.close();
+        const auto begin = [&](const QString &size) {
+            const auto prior = requests.size();
+            remote.download("remote", destination);
+            CTEST_WAIT_COMPARE(requests.size(), prior + 1);
+            CTEST_COMPARE(requests.last().second.value("op").toString(), "stat");
+            remote.receive(requests.last().first, {{"ok", true}, {"size", size}, {"version", "v1"}}, "local");
+            CTEST_COMPARE(requests.last().second.value("op").toString(), "read");
+        };
+        const auto chunkBytes = iiWebServer::FileShare::ChunkBytes;
+        const auto maxEncoded = ((chunkBytes + 2) / 3) * 4;
+        const QList<QPair<QString, QJsonObject>> invalid{
+            {"0", {{"ok", true}, {"offset", "0"}, {"size", "0"}, {"version", "v1"}, {"eof", true}}},
+            {"0", {{"ok", true}, {"data", 17}, {"offset", "0"}, {"size", "0"}, {"version", "v1"}, {"eof", true}}},
+            {"2", {{"ok", true}, {"data", "YQ=="}, {"offset", "0"}, {"size", "2"}, {"version", "v1"}}},
+            {"2", {{"ok", true}, {"data", "YQ=="}, {"offset", "0"}, {"size", "2"}, {"version", "v1"}, {"eof", "no"}}},
+            {"1", {{"ok", true}, {"data", "?"}, {"offset", "0"}, {"size", "1"}, {"version", "v1"}, {"eof", true}}},
+            {QString::number(chunkBytes), {{"ok", true}, {"data", QString(qsizetype(maxEncoded + 4), QLatin1Char('A'))},
+                {"offset", "0"}, {"size", QString::number(chunkBytes)}, {"version", "v1"}, {"eof", true}}},
+        };
+        for (const auto &entry : invalid) {
+            begin(entry.first);
+            const auto count = requests.size();
+            remote.receive(requests.last().first, entry.second, "local");
+            CTEST_WAIT_DEFAULT(!remote.busy());
+            CTEST_COMPARE(requests.size(), count); CTEST_CHECK(completed.isEmpty());
+            CTEST_CHECK(file.open(QIODevice::ReadOnly)); CTEST_COMPARE(file.readAll(), original); file.close();
+        }
+
+        begin("0");
+        remote.receive(requests.last().first, {{"ok", true}, {"data", ""}, {"offset", "0"},
+            {"size", "0"}, {"version", "v1"}, {"eof", true}}, "local");
+        CTEST_WAIT_COMPARE(completed.size(), 1);
+        CTEST_CHECK(file.open(QIODevice::ReadOnly)); CTEST_CHECK(file.readAll().isEmpty()); file.close();
+
+        const QByteArray first(qsizetype(chunkBytes), 'x');
+        const auto total = QString::number(chunkBytes + 1);
+        begin(total); const auto firstCount = requests.size();
+        remote.receive(requests.last().first, {{"ok", true}, {"data", QString::fromLatin1(first.toBase64())},
+            {"offset", "0"}, {"size", total}, {"version", "v1"}, {"eof", false}}, "local");
+        CTEST_WAIT_COMPARE(requests.size(), firstCount + 1);
+        CTEST_COMPARE(requests.last().second.value("offset").toString(), QString::number(chunkBytes));
+        remote.receive(requests.last().first, {{"ok", true}, {"data", "eg=="}, {"offset", QString::number(chunkBytes)},
+            {"size", total}, {"version", "v1"}, {"eof", true}}, "local");
+        CTEST_WAIT_COMPARE(completed.size(), 2);
+        CTEST_CHECK(file.open(QIODevice::ReadOnly)); CTEST_COMPARE(file.readAll(), first + 'z');
+    }
+    // Exclusive publication is decided at the atomic commit boundary, not
+    // when the async transfer is scheduled. Legacy replacement remains opt-in
+    // through the unchanged download() API.
+    void exclusiveRemoteDownloadPreservesConcurrentDestination() {
+        QTemporaryDir root(society_test::root(QString::fromUtf8(SYNC_TEST_DIRECTORY)) + QStringLiteral("/exclusive-download-XXXXXX"));
+        CTEST_CHECK(root.isValid());
+        QList<QPair<QString, QJsonObject>> requests;
+        RemoteFiles remote([&](const QString &, const QJsonObject &payload) {
+            const auto id = QUuid::createUuid().toString(); requests.append({id, payload}); return id;
+        });
+        remote.browse("desktop");
+        remote.receive(requests.last().first, {{"ok", true}, {"entries", QJsonArray{}}}, "local");
+        helper_ctest::SignalRecorder completed(&remote, &RemoteFiles::downloadFinished);
+        const auto destination = QUrl::fromLocalFile(root.filePath("result"));
+        remote.downloadNew("remote", destination);
+        CTEST_WAIT_COMPARE(requests.size(), 2);
+        remote.receive(requests.last().first, {{"ok", true}, {"size", "6"}, {"version", "v1"}}, "local");
+        QFile collision(destination.toLocalFile()); CTEST_CHECK(collision.open(QIODevice::WriteOnly | QIODevice::NewOnly));
+        CTEST_COMPARE(collision.write("other"), qint64(5)); collision.close();
+        remote.receive(requests.last().first, {{"ok", true}, {"data", "YWJjZGVm"}, {"offset", "0"},
+            {"size", "6"}, {"version", "v1"}, {"eof", true}}, "local");
+        CTEST_WAIT_DEFAULT(!remote.busy()); CTEST_CHECK(completed.isEmpty());
+        CTEST_CHECK(collision.open(QIODevice::ReadOnly)); CTEST_COMPARE(collision.readAll(), "other"); collision.close();
+
+        // Existing users can still explicitly replace a destination through
+        // the original method; the exclusive behavior is an additive API.
+        const auto before = requests.size();
+        remote.download("remote", destination); CTEST_WAIT_COMPARE(requests.size(), before + 1);
+        remote.receive(requests.last().first, {{"ok", true}, {"size", "6"}, {"version", "v1"}}, "local");
+        remote.receive(requests.last().first, {{"ok", true}, {"data", "YWJjZGVm"}, {"offset", "0"},
+            {"size", "6"}, {"version", "v1"}, {"eof", true}}, "local");
+        CTEST_WAIT_COMPARE(completed.size(), 1);
+        CTEST_CHECK(collision.open(QIODevice::ReadOnly)); CTEST_COMPARE(collision.readAll(), "abcdef");
     }
     void inspectionsAreQueuedReadOnlyAndDiscardSupersededContainers() {
         QTemporaryDir first((society_test::root(QString::fromUtf8(SYNC_TEST_DIRECTORY)) + QStringLiteral("/inspect-first-XXXXXX.societycontainer"))), second((society_test::root(QString::fromUtf8(SYNC_TEST_DIRECTORY)) + QStringLiteral("/inspect-next-XXXXXX.societycontainer")));
@@ -270,9 +473,13 @@ public:
         CTEST_WAIT_VERIFY(!completed.isEmpty(), 30000); completed.clear();
         CTEST_CHECK(local.open(QIODevice::WriteOnly | QIODevice::Truncate)); local.write("same file changed"); local.close();
         CTEST_WAIT_VERIFY(([&] { QFile f(root.filePath("Files/mobile.txt")); return f.open(QIODevice::ReadOnly) && f.readAll() == "same file changed"; })(), 1800);
-        CTEST_WAIT_VERIFY(!completed.isEmpty(), 30000);
+        CTEST_WAIT_VERIFY(!completed.isEmpty(), 30000); completed.clear();
         QFile hostEdit(root.filePath("Files/host-edit")); CTEST_CHECK(hostEdit.open(QIODevice::WriteOnly)); hostEdit.write("host event"); hostEdit.close();
         CTEST_WAIT_VERIFY(QFileInfo::exists(mobile.filePath("Files/host-edit")), 5000);
+        CTEST_WAIT_VERIFY(([&] { QFile f(mobile.filePath("Files/host-edit")); return f.open(QIODevice::ReadOnly) && f.readAll() == "host event"; })(), 5000);
+        CTEST_WAIT_VERIFY(!completed.isEmpty(), 30000); completed.clear();
+        CTEST_CHECK(hostEdit.open(QIODevice::WriteOnly | QIODevice::Truncate)); hostEdit.write("host update"); hostEdit.close();
+        CTEST_WAIT_VERIFY(([&] { QFile f(mobile.filePath("Files/host-edit")); return f.open(QIODevice::ReadOnly) && f.readAll() == "host update"; })(), 5000);
         CTEST_CHECK(!client.hosting());
         CTEST_CHECK(!files("phone", {{"op", "list"}, {"path", "../Models"}}).value("ok").toBool());
         CTEST_CHECK(*allTransportsLocal);
@@ -284,12 +491,23 @@ public:
         QFile file(root.filePath("Files/external.txt")); CTEST_CHECK(file.open(QIODevice::WriteOnly)); file.write("external input"); file.close();
         Controller controller({}); controller.open(root.path(), QString(64, 'a'));
         CTEST_WAIT_DEFAULT(controller.available());
+        Replica observer; CTEST_CHECK(observer.open(root.path(), QString(64, 'a')));
+        CTEST_WAIT_VERIFY(observer.objectMetadata("files/external.txt").value("kind") == "file", 30000);
         const auto storage = iiSocietyContainer::SharedStorage::open(root.path()); CTEST_CHECK(storage);
-        QJsonObject tracked;
-        CTEST_WAIT_VERIFY((tracked = storage->fileTracking(iiSocietyContainer::StoreSection::Files, "external.txt")).value("status") == "ready", 30000);
-        CTEST_CHECK(!tracked.value("rawKey").toString().isEmpty());
-        CTEST_CHECK(!tracked.value("sessionKey").toString().isEmpty());
-        controller.close();
+        CTEST_COMPARE(storage->fileTracking(iiSocietyContainer::StoreSection::Files, "external.txt").value("status"), "pending");
+        CTEST_CHECK(!QFileInfo::exists(root.filePath(".society-file-provider/store/objects.sqlite3")));
+        QString error;
+        CTEST_CHECK_MESSAGE(storage->recordFileForUserJob(iiSocietyContainer::StoreSection::Files, "external.txt", &error), qPrintable(error));
+        const auto tracked = storage->fileTracking(iiSocietyContainer::StoreSection::Files, "external.txt", &error);
+        CTEST_COMPARE(tracked.value("status"), "ready");
+        CTEST_COMPARE(tracked.value("resourceStatus"), "directory-metadata-only");
+        CTEST_CHECK(!tracked.value("catalogKey").toString().isEmpty());
+        CTEST_CHECK(tracked.value("rawKey").toString().isEmpty());
+        CTEST_CHECK(tracked.value("sessionKey").toString().isEmpty());
+        CTEST_CHECK(!QFileInfo::exists(root.filePath(".society-file-provider/store/objects.sqlite3")));
+        QFile original(root.filePath("Files/external.txt"));
+        CTEST_CHECK(original.open(QIODevice::ReadOnly)); CTEST_COMPARE(original.readAll(), QByteArray("external input"));
+        observer.close(); controller.close();
     }
 };
 int main(int argc, char** argv)
@@ -303,7 +521,10 @@ int main(int argc, char** argv)
     runner.run("transientOperationLockKeepsTheOriginalRequestPending", [&] { FlushDeferredDeletes cleanup; tests.transientOperationLockKeepsTheOriginalRequestPending(); });
     runner.run("hostSelectionRetriesTheLocalOperationLockWithoutBlockingTheCaller", [&] { FlushDeferredDeletes cleanup; tests.hostSelectionRetriesTheLocalOperationLockWithoutBlockingTheCaller(); });
     runner.run("failedStartupCanRetryTheSameContainer", [&] { FlushDeferredDeletes cleanup; tests.failedStartupCanRetryTheSameContainer(); });
+    runner.run("remoteBrowseReportsFailureAndRetainsRetryPosition", [&] { FlushDeferredDeletes cleanup; tests.remoteBrowseReportsFailureAndRetainsRetryPosition(); });
     runner.run("remoteDownloadsOpenWriteAndCommitAsynchronously", [&] { FlushDeferredDeletes cleanup; tests.remoteDownloadsOpenWriteAndCommitAsynchronously(); });
+    runner.run("remoteDownloadRejectsMalformedChunksAndPreservesDestination", [&] { FlushDeferredDeletes cleanup; tests.remoteDownloadRejectsMalformedChunksAndPreservesDestination(); });
+    runner.run("exclusiveRemoteDownloadPreservesConcurrentDestination", [&] { FlushDeferredDeletes cleanup; tests.exclusiveRemoteDownloadPreservesConcurrentDestination(); });
     runner.run("inspectionsAreQueuedReadOnlyAndDiscardSupersededContainers", [&] { FlushDeferredDeletes cleanup; tests.inspectionsAreQueuedReadOnlyAndDiscardSupersededContainers(); });
     runner.run("asynchronousShutdownDoesNotWaitForAnActiveScan", [&] { FlushDeferredDeletes cleanup; tests.asynchronousShutdownDoesNotWaitForAnActiveScan(); });
     runner.run("processHandoffDrainsAnActiveFileScan", [&] { FlushDeferredDeletes cleanup; tests.processHandoffDrainsAnActiveFileScan(); });

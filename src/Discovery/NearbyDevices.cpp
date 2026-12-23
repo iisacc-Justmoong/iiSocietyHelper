@@ -5,8 +5,10 @@
 #include <QMessageAuthenticationCode>
 #include <QJsonDocument>
 #include <QNetworkDatagram>
+#include <QPointer>
 #include <QRegularExpression>
-#include <QSet>
+#include <QScopeGuard>
+#include <QSignalBlocker>
 #include <QUuid>
 #include <QDebug>
 #include <algorithm>
@@ -43,31 +45,60 @@ NearbyDevices::NearbyDevices(DiscoveryService *service, QHostAddress bindAddress
         if (!active()) return;
         m_error = error; if (!m_retryAt) m_retryAt = now() + 5000; emit changed();
     });
-    connect(&m_socket, &QUdpSocket::readyRead, this, &NearbyDevices::receive);
+    // A discovery observer may destroy this object while handling an incoming
+    // invitation. Drain datagrams only after Qt has finished delivering the
+    // socket's native ready-read event, so its emitter remains alive until then.
+    connect(&m_socket, &QUdpSocket::readyRead, this, &NearbyDevices::receive, Qt::QueuedConnection);
     m_timer.setInterval(1000); connect(&m_timer, &QTimer::timeout, this, &NearbyDevices::tick);
 }
-NearbyDevices::~NearbyDevices() { clear(); }
+NearbyDevices::~NearbyDevices() { m_destroying = true; clear(); }
 QString NearbyDevices::accountScope(const QString &origin, const QString &userId) {
     if (origin.isEmpty() || userId.isEmpty()) return {};
     return QString::fromLatin1(QCryptographicHash::hash("society-nearby-v1\n" + origin.toUtf8() + '\n' + userId.toUtf8(), QCryptographicHash::Sha256).toHex());
 }
 void NearbyDevices::setIdentity(const QString &scope, const QString &id, const QString &name, const QString &kind, bool desktop) {
-    if (active() && m_record.value("scope") == scope && deviceId() == id && deviceName() == name
+    if (m_destroying) return;
+    if (active() && m_installedGeneration == m_identityGeneration
+        && m_record.value("scope") == scope && deviceId() == id && deviceName() == name
         && m_record.value("kind") == kind && m_record.value("host") == (desktop ? "1" : "0")) return;
+    const QPointer<NearbyDevices> self(this);
+    const auto previousGeneration = m_identityGeneration;
     clear();
+    // A direct observer may have installed or cleared a newer account while
+    // the old identity was ending. The older request must not overwrite it.
+    if (!self || m_destroying || m_identityGeneration != previousGeneration + 1) return;
     QJsonObject record{{"v", "1"}, {"scope", scope}, {"id", id}, {"name", name.left(128)},
                        {"kind", kind}, {"host", desktop ? "1" : "0"}, {"nonce", nonce()}};
     if (!validRecord(record)) return;
-    m_record = record;
+    m_record = record; m_installedGeneration = m_identityGeneration;
     if (!m_socket.bind(m_bindAddress, 0)) { m_error = tr("Local device discovery could not start: %1").arg(m_socket.errorString()); emit changed(); return; }
-    m_timer.start(); m_service->start(m_record, m_socket.localPort()); emit changed();
+    const auto installed = m_identityGeneration;
+    m_timer.start(); m_service->start(m_record, m_socket.localPort());
+    if (self && m_identityGeneration == installed) emit changed();
 }
 void NearbyDevices::clear() {
-    if (active() || !m_record.isEmpty()) emit identityEnding();
-    cancel(); m_timer.stop(); m_service->stop(); m_socket.close(); m_record = {};
+    const QPointer<NearbyDevices> self(this);
+    const auto generation = ++m_identityGeneration;
+    ++m_clearDepth;
+    const auto leave = qScopeGuard([self] { if (self) --self->m_clearDepth; });
+    const bool hadIdentity = active() || !m_record.isEmpty();
+    // A nested setIdentity can encounter the already-detached old state from
+    // a changed observer. Do not recursively announce an empty teardown.
+    if (m_clearDepth > 1 && !hadIdentity) return;
+    if (m_clearDepth == 1 && hadIdentity) {
+        emit identityEnding();
+        if (!self || m_identityGeneration != generation) return;
+    }
+    // Retire old invitations without intermediate changed signals: observers
+    // must see either the old identity ending or a fully detached state.
+    { const QSignalBlocker blocker(this); cancel(); }
+    if (!self || m_identityGeneration != generation) return;
+    m_timer.stop(); m_socket.close(); m_record = {};
     m_endpoints.clear(); m_seenRequests.clear(); m_retiredInstances.clear(); m_error.clear(); m_retryAt = 0;
     m_resumeHost.clear(); m_resumeChallenge.clear(); m_resumeRoutes = {}; m_resumeAt = 0; m_resumeDeadline = 0;
-    m_credentials = {}; emit changed();
+    m_credentials = {};
+    m_service->stop();
+    if (self && m_identityGeneration == generation) emit changed();
 }
 bool NearbyDevices::authenticated() const {
     return active() && m_credentials.value("scope") == m_record.value("scope")
@@ -97,6 +128,7 @@ bool NearbyDevices::verify(QJsonObject packet) const {
     return difference == 0;
 }
 void NearbyDevices::setCredentials(const QJsonObject &credentials, bool hostAvailable, const QString &primaryHost) {
+    if (m_destroying) return;
     const auto available = hostAvailable && desktop() ? QString("1") : QString("0");
     if (credentials == m_credentials && m_record.value("autoHost") == available && m_record.value("primary").toString() == primaryHost) return;
     const bool hadCredentials = !m_credentials.isEmpty();
@@ -110,7 +142,12 @@ void NearbyDevices::setCredentials(const QJsonObject &credentials, bool hostAvai
     if (primaryHost.isEmpty()) m_record.remove("primary"); else m_record.insert("primary", primaryHost);
     if (!authenticated()) {
         m_credentials = {};
-        if (hadCredentials) emit authenticationEnding();
+        if (hadCredentials) {
+            const QPointer<NearbyDevices> self(this);
+            const auto generation = m_identityGeneration;
+            emit authenticationEnding();
+            if (!self || m_identityGeneration != generation) return;
+        }
     }
     advertiseAuthentication();
 }
@@ -119,7 +156,13 @@ void NearbyDevices::advertiseAuthentication() {
     auto record = m_record; record.remove("epoch"); record.remove("proof");
     if (authenticated()) record = sign(record);
     if (record == m_record) return;
-    m_record = record; m_service->start(m_record, m_socket.localPort()); emit changed();
+    const QPointer<NearbyDevices> self(this);
+    const auto generation = m_identityGeneration;
+    const auto credentials = m_credentials;
+    m_record = record; m_service->start(m_record, m_socket.localPort());
+    // Starting an injected discovery service can synchronously notify an
+    // observer. Only announce the record that still owns this session.
+    if (self && m_identityGeneration == generation && m_record == record && m_credentials == credentials) emit changed();
 }
 bool NearbyDevices::localAddress(const QHostAddress &address) const {
     return iiWebServer::LanLink::localAddress(address.toString()) && (!address.isLoopback() || m_bindAddress.isLoopback());
@@ -133,9 +176,16 @@ void NearbyDevices::found(const QString &service, const QJsonObject &record, con
     const auto instance = record.value("id").toString() + '/' + record.value("nonce").toString();
     if (freshProof) m_retiredInstances.remove(instance);
     else if (m_retiredInstances.value(instance) > now()) return;
+    const auto key = service + '/' + address.toString();
+    const auto previous = m_endpoints.constFind(key);
+    // A forged or stale advertisement cannot downgrade a still-live signed
+    // route. It also must not refresh the protected route's lifetime.
+    if (!verified && previous != m_endpoints.cend() && now() - previous->seen < 25000
+        && verify(previous->record)) return;
     bool restarted = false;
     m_endpoints.removeIf([&](const auto &item) {
         const auto &old = item.value();
+        if (!verified && now() - old.seen < 25000 && verify(old.record)) return false;
         if (verified && old.record.value("id") == record.value("id")
             && old.record.value("nonce") != record.value("nonce")) {
             if (freshProof) {
@@ -147,29 +197,76 @@ void NearbyDevices::found(const QString &service, const QJsonObject &record, con
         return old.service == service && (old.port != port || old.record.value("id") != record.value("id")
             || old.record.value("nonce") != record.value("nonce"));
     });
-    const auto key = service + '/' + address.toString();
-    if (!m_endpoints.contains(key) && m_endpoints.size() >= 128) return;
+    if (!m_endpoints.contains(key) && m_endpoints.size() >= 128) {
+        if (!verified) return;
+        // Reserve space for a signed route by evicting an unverified route,
+        // choosing the oldest when several untrusted candidates are present.
+        auto oldest = m_endpoints.end();
+        for (auto it = m_endpoints.begin(); it != m_endpoints.end(); ++it) {
+            if (verify(it->record)) continue;
+            if (oldest == m_endpoints.end() || it->seen < oldest->seen) oldest = it;
+        }
+        if (oldest == m_endpoints.end()) return;
+        m_endpoints.erase(oldest);
+    }
     m_endpoints.insert(key, {service, record, address, port, now()}); m_error.clear();
     // A fresh process cannot answer an invitation bound to its old nonce.
     // Retire that attempt immediately instead of waiting for its 20s timeout.
     if (restarted && (m_outgoing.value("to") == record.value("id")
         || m_incoming.value("from") == record.value("id") || m_accepted.value("from") == record.value("id"))) {
-        cancel(); emit invitationEnded(tr("The other device restarted. Reconnecting."));
+        const QPointer<NearbyDevices> self(this);
+        const auto generation = m_identityGeneration;
+        const auto ownRecord = m_record, credentials = m_credentials;
+        cancel();
+        // Cancellation can synchronously start another invitation even when
+        // the host identity has not changed. The old peer's restart must not
+        // terminate or announce over that newer work.
+        if (!self || m_identityGeneration != generation || m_record != ownRecord || m_credentials != credentials
+            || !m_outgoing.isEmpty() || !m_incoming.isEmpty() || !m_accepted.isEmpty() || !m_remoteVerificationCode.isEmpty()) return;
+        emit invitationEnded(tr("The other device restarted. Reconnecting."));
+        if (!self || m_identityGeneration != generation || m_record != ownRecord || m_credentials != credentials
+            || !m_outgoing.isEmpty() || !m_incoming.isEmpty() || !m_accepted.isEmpty() || !m_remoteVerificationCode.isEmpty()) return;
     }
     emit changed();
 }
 std::optional<NearbyDevices::Endpoint> NearbyDevices::endpoint(const QString &id, const QHostAddress &address, quint16 port) const {
-    for (const auto &e : m_endpoints) if (e.record.value("id") == id && now() - e.seen < 25000
-        && (address.isNull() || e.address == address) && (!port || e.port == port)) return e;
-    return {};
+    std::optional<Endpoint> selected;
+    bool selectedVerified = false;
+    const auto time = now();
+    for (const auto &e : m_endpoints) {
+        if (e.record.value("id") != id || time - e.seen >= 25000
+            || (!address.isNull() && e.address != address) || (port && e.port != port)) continue;
+        const bool verified = verify(e.record);
+        if (!selected || (verified && !selectedVerified)
+            || (verified == selectedVerified && e.seen > selected->seen)) {
+            selected = e; selectedVerified = verified;
+        }
+    }
+    return selected;
 }
 QVariantList NearbyDevices::devices() const {
-    QVariantList result; QSet<QString> ids;
+    // Discovery is keyed by transport and address, while the UI and pairing
+    // queue are keyed by device ID. Prefer a live authenticated advertisement
+    // before deduplicating so an untrusted copy cannot hide a valid device.
+    struct Candidate { Endpoint endpoint; bool verified; };
+    QHash<QString, Candidate> candidates;
+    const auto time = now();
     for (const auto &e : m_endpoints) {
-        const auto id = e.record.value("id").toString(); if (ids.contains(id) || now() - e.seen >= 25000) continue; ids.insert(id);
+        if (time - e.seen >= 25000) continue;
+        const auto id = e.record.value("id").toString();
+        const bool verified = verify(e.record);
+        const auto previous = candidates.constFind(id);
+        if (previous == candidates.cend() || (verified && !previous->verified)
+            || (verified == previous->verified && e.seen > previous->endpoint.seen))
+            candidates.insert(id, {e, verified});
+    }
+    QVariantList result;
+    for (const auto &candidate : candidates) {
+        const auto &e = candidate.endpoint;
+        const auto id = e.record.value("id").toString();
         result.append(QVariantMap{{"id", id}, {"name", e.record.value("name").toString()}, {"kind", e.record.value("kind").toString()},
                                  {"address", e.address.toString()}, {"desktop", e.record.value("host") == "1"},
-                                 {"verified", verify(e.record)}, {"autoHost", e.record.value("autoHost") == "1"},
+                                 {"verified", candidate.verified}, {"autoHost", e.record.value("autoHost") == "1"},
                                  {"primary", e.record.value("primary").toString()}});
     }
     std::sort(result.begin(), result.end(), [](const auto &a, const auto &b) { return a.toMap().value("name").toString().localeAwareCompare(b.toMap().value("name").toString()) < 0; });
@@ -199,7 +296,10 @@ QJsonArray NearbyDevices::connectionHints(const QString &id) const {
 }
 void NearbyDevices::resumeHost(const QString &host, const QJsonArray &routes) {
     if (host.isEmpty()) { m_resumeHost.clear(); m_resumeRoutes = {}; m_resumeChallenge.clear(); return; }
-    if (!authenticated() || desktop() || host != primaryHost() || !token(host)) return;
+    // A desktop that follows another registered host is also a client. A
+    // primary host must never challenge itself or use a client's saved route.
+    if (!authenticated() || automaticHostAvailable() || host == deviceId()
+        || host != primaryHost() || !token(host)) return;
     QJsonArray safe;
     for (const auto &value : routes) {
         const auto route = value.toObject(); const QHostAddress address(route.value("address").toString());
@@ -211,7 +311,8 @@ void NearbyDevices::resumeHost(const QString &host, const QJsonArray &routes) {
     m_resumeHost = host; m_resumeRoutes = safe; m_resumeAt = 0; sendResume();
 }
 void NearbyDevices::sendResume() {
-    if (!authenticated() || m_resumeHost != primaryHost() || m_resumeRoutes.isEmpty() || now() < m_resumeAt) return;
+    if (!authenticated() || automaticHostAvailable() || m_resumeHost == deviceId()
+        || m_resumeHost != primaryHost() || m_resumeRoutes.isEmpty() || now() < m_resumeAt) return;
     m_resumeChallenge = nonce(); m_resumeDeadline = now() + 5000; m_resumeAt = now() + 5000;
     const auto packet = sign({{"v", "1"}, {"op", "resume"}, {"scope", m_record.value("scope")},
         {"from", deviceId()}, {"to", m_resumeHost}, {"request", m_resumeChallenge},
@@ -235,13 +336,17 @@ bool NearbyDevices::receiveResume(const QJsonObject &p, const QHostAddress &addr
         // Reacquire fresh discovery only, never grant Files or skip TLS pairing.
         // A registered host can hear its returning client without Bonjour delay.
         if (!automaticHostAvailable() || primaryHost() != deviceId() || record.value("primary") != deviceId()
-            || record.value("host") != "0" || m_seenRequests.contains(request) || m_seenRequests.size() >= 128) return true;
+            || record.value("autoHost") != "0" || m_seenRequests.contains(request) || m_seenRequests.size() >= 128) return true;
         m_seenRequests.insert(request, expires);
         send(sign({{"v", "1"}, {"op", "resume-ready"}, {"scope", m_record.value("scope")},
             {"from", deviceId()}, {"to", record.value("id")}, {"request", request},
             {"expires", p.value("expires")}, {"record", m_record}}), {{}, {}, address, port, now()});
     } else {
-        if (desktop() || p.value("from") != m_resumeHost || request != m_resumeChallenge || now() >= m_resumeDeadline
+        // The account's primary can change while this response is in flight.
+        // A previously valid challenge cannot revive the old host afterwards.
+        if (automaticHostAvailable() || m_resumeHost == deviceId()
+            || m_resumeHost != primaryHost()
+            || p.value("from") != m_resumeHost || request != m_resumeChallenge || now() >= m_resumeDeadline
             || record.value("autoHost") != "1" || record.value("primary") != m_resumeHost) return true;
         bool expected = false;
         for (const auto &value : m_resumeRoutes) {
@@ -259,24 +364,50 @@ bool NearbyDevices::invite(const QString &id, const QString &text, bool automati
     if (!active() || m_record.value("host") != "1" || !peer || !iiWebServer::LanLink::decode(text, &link)
         || link.hostId != deviceId() || link.expiresAt.toMSecsSinceEpoch() <= now()
         || (automatic && !verify(peer->record))) return false;
+    const QPointer<NearbyDevices> self(this);
+    const auto generation = m_identityGeneration;
+    const auto record = m_record, credentials = m_credentials;
     cancel();
+    if (!self || m_identityGeneration != generation || m_record != record || m_credentials != credentials
+        || !m_outgoing.isEmpty() || !m_incoming.isEmpty() || !m_accepted.isEmpty() || !m_remoteVerificationCode.isEmpty()) return false;
+    // The old endpoint may have disappeared or restarted during cancellation.
+    // Bind the invitation to the current verified route, not the stale copy.
+    const auto currentPeer = endpoint(id);
+    if (!currentPeer || link.expiresAt.toMSecsSinceEpoch() <= now()
+        || (automatic && !verify(currentPeer->record))) return false;
     m_outgoing = {{"v", "1"}, {"op", "invite"}, {"scope", m_record.value("scope")}, {"from", deviceId()},
-                  {"to", id}, {"nonce", peer->record.value("nonce")}, {"request", nonce()}, {"link", text},
-                  {"name", peer->record.value("name")}, {"expires", QString::number(link.expiresAt.toMSecsSinceEpoch())}};
+                  {"to", id}, {"nonce", currentPeer->record.value("nonce")}, {"request", nonce()}, {"link", text},
+                  {"name", currentPeer->record.value("name")}, {"expires", QString::number(link.expiresAt.toMSecsSinceEpoch())}};
     if (automatic) {
         m_outgoing.insert("automatic", "1"); m_outgoing.insert("senderNonce", m_record.value("nonce"));
         m_outgoing = sign(m_outgoing);
     }
-    send(m_outgoing, *peer); m_nextSend = now() + 2000; emit changed(); return true;
+    send(m_outgoing, *currentPeer); m_nextSend = now() + 2000; emit changed(); return true;
 }
 void NearbyDevices::receive() {
+    const QPointer<NearbyDevices> self(this);
+    const auto generation = m_identityGeneration;
+    const auto record = m_record, credentials = m_credentials;
+    // Direct signal observers may replace the account, refresh credentials, or
+    // destroy this object. Pending datagrams on a surviving socket belong to
+    // a fresh receive frame, never to the session currently being retired.
+    const auto resumePending = [self] {
+        if (self && self->m_socket.hasPendingDatagrams()) QTimer::singleShot(0, self.data(), &NearbyDevices::receive);
+    };
+    const auto retired = [self, generation, record, credentials, resumePending] {
+        if (!self) return true;
+        if (self->m_identityGeneration == generation && self->m_record == record && self->m_credentials == credentials) return false;
+        resumePending(); return true;
+    };
     int count = 0;
     while (m_socket.hasPendingDatagrams() && ++count <= 64) {
         if (m_socket.pendingDatagramSize() > 4096) { m_socket.readDatagram(nullptr, 0); continue; }
         const auto datagram = m_socket.receiveDatagram();
         if (!localAddress(datagram.senderAddress())) continue;
         const auto p = QJsonDocument::fromJson(datagram.data()).object();
-        if (receiveResume(p, datagram.senderAddress(), datagram.senderPort())) continue;
+        const bool resumed = receiveResume(p, datagram.senderAddress(), datagram.senderPort());
+        if (retired()) return;
+        if (resumed) continue;
         // Bonjour can discover one device on several interfaces. The received
         // source must match an observed endpoint, not an arbitrary hash entry.
         const auto peer = endpoint(p.value("from").toString(), datagram.senderAddress(), datagram.senderPort());
@@ -314,7 +445,10 @@ void NearbyDevices::receive() {
             link.addresses = {peer->address.toString()};
             m_incoming = p; m_incoming.insert("link", link.encode()); m_incoming.insert("name", peer->record.value("name"));
             m_incoming.insert("expires", QString::number(link.expiresAt.toMSecsSinceEpoch()));
-            m_seenRequests.insert(request, now() + 70000); emit changed(); emit invitationReceived();
+            m_seenRequests.insert(request, now() + 70000); emit changed();
+            if (retired()) return;
+            if (m_incoming.value("request") != request) { resumePending(); return; }
+            emit invitationReceived(); if (retired()) return;
             trace("invitation received");
         } else if ((op == "decline" || op == "accept" || op == "verify") && !m_outgoing.isEmpty() && p.value("request") == m_outgoing.value("request")
                    && p.value("from") == m_outgoing.value("to") && automatic == (m_outgoing.value("automatic") == "1")) {
@@ -322,13 +456,20 @@ void NearbyDevices::receive() {
                 static const QRegularExpression code("\\A[A-F0-9]{4}-[A-F0-9]{4}-[A-F0-9]{4}\\z");
                 if (automatic && code.match(p.value("code").toString()).hasMatch()) {
                     m_remoteVerificationCode = p.value("code").toString(); emit changed();
+                    if (retired()) return;
                 }
                 continue;
             }
-            if (op == "decline") { m_outgoing = {}; emit changed(); emit invitationEnded(tr("The other device declined the request.")); }
+            if (op == "decline") {
+                m_outgoing = {}; emit changed(); if (retired()) return;
+                if (!m_outgoing.isEmpty()) { resumePending(); return; }
+                emit invitationEnded(tr("The other device declined the request.")); if (retired()) return;
+            }
             else m_nextSend = now() + 65000;
         } else if (op == "cancel" && !m_incoming.isEmpty() && p.value("request") == m_incoming.value("request")
-                   && p.value("from") == m_incoming.value("from") && automatic == incomingAutomatic()) { m_incoming = {}; emit changed(); }
+                   && p.value("from") == m_incoming.value("from") && automatic == incomingAutomatic()) {
+            m_incoming = {}; emit changed(); if (retired()) return;
+        }
     }
     if (m_socket.hasPendingDatagrams()) QTimer::singleShot(0, this, &NearbyDevices::receive);
 }
@@ -347,7 +488,15 @@ void NearbyDevices::decline() {
     m_incoming = {}; emit changed();
 }
 void NearbyDevices::cancel() {
+    const QPointer<NearbyDevices> self(this);
+    const auto generation = m_identityGeneration;
+    const auto outgoing = m_outgoing, accepted = m_accepted;
+    const auto verificationCode = m_remoteVerificationCode;
     decline();
+    // Direct observers of decline may have begun a newer invitation on the
+    // same identity. Retire only the state that belonged to this cancellation.
+    if (!self || m_identityGeneration != generation || m_outgoing != outgoing || m_accepted != accepted
+        || m_remoteVerificationCode != verificationCode || !m_incoming.isEmpty()) return;
     if (const auto peer = endpoint(m_outgoing.value("to").toString()))
     {
         auto packet = m_outgoing; packet.insert("op", "cancel");
@@ -372,20 +521,39 @@ void NearbyDevices::proveConnection(const QString &code) {
     }
 }
 void NearbyDevices::tick() {
+    const QPointer<NearbyDevices> self(this);
+    const auto generation = m_identityGeneration;
     if (!m_credentials.isEmpty() && !authenticated()) {
+        const auto record = m_record;
         m_credentials = {}; emit authenticationEnding();
+        // A direct observer may have renewed this identity's credentials or
+        // installed a different account while the expired proof was ending.
+        if (!self || m_identityGeneration != generation || !m_credentials.isEmpty() || m_record != record) return;
     }
+    const auto record = m_record, credentials = m_credentials;
     advertiseAuthentication();
+    // Advertising itself can synchronously notify observers. A changed
+    // advertisement is processed by the next timer generation instead.
+    if (!self || m_identityGeneration != generation || m_record != record || m_credentials != credentials) return;
     sendResume();
     bool removed = false;
     for (const auto &key : m_endpoints.keys()) if (now() - m_endpoints.value(key).seen >= 25000) { m_endpoints.remove(key); removed = true; }
     for (const auto &key : m_seenRequests.keys()) if (m_seenRequests.value(key) <= now()) m_seenRequests.remove(key);
     for (const auto &key : m_retiredInstances.keys()) if (m_retiredInstances.value(key) <= now()) m_retiredInstances.remove(key);
     if (m_seenRequests.size() > 128) m_seenRequests.clear();
-    if (m_retryAt && now() >= m_retryAt) { m_retryAt = 0; m_service->stop(); m_service->start(m_record, m_socket.localPort()); }
+    if (m_retryAt && now() >= m_retryAt) {
+        m_retryAt = 0; m_service->stop();
+        if (!self || m_identityGeneration != generation || m_record != record || m_credentials != credentials) return;
+        m_service->start(m_record, m_socket.localPort());
+        if (!self || m_identityGeneration != generation || m_record != record || m_credentials != credentials) return;
+    }
     if (!m_incoming.isEmpty() && m_incoming.value("expires").toString().toLongLong() <= now()) { m_incoming = {}; removed = true; }
     if (!m_outgoing.isEmpty()) {
-        if (m_outgoing.value("expires").toString().toLongLong() <= now()) { m_outgoing = {}; removed = true; emit invitationEnded(tr("The connection request expired. Select the device to try again.")); }
+        if (m_outgoing.value("expires").toString().toLongLong() <= now()) {
+            m_outgoing = {}; removed = true;
+            emit invitationEnded(tr("The connection request expired. Select the device to try again."));
+            if (!self || m_identityGeneration != generation || m_record != record || m_credentials != credentials || !m_outgoing.isEmpty()) return;
+        }
         else if (m_nextSend <= now()) { if (const auto peer = endpoint(m_outgoing.value("to").toString())) send(m_outgoing, *peer); m_nextSend = now() + 2000; }
     }
     if (removed) emit changed();

@@ -38,7 +38,12 @@ def run(resources, command, *, execute=subprocess.run):
         expanded = [part.replace("@WORK@", str(owner)) for part in command]
         env = dict(os.environ, TMPDIR=str(owner), TMP=str(owner), TEMP=str(owner),
                    PYTHONDONTWRITEBYTECODE="1",
-                   IISOCIETYHELPER_TEST_DIRECTORY=str(owner))
+                   IISOCIETYHELPER_TEST_DIRECTORY=str(owner),
+                   SOCIETY_STORAGE_SETTINGS_PATH=str(owner / "storage.json"),
+                   IISACC_SHARED_STORAGE_ROOT=str(owner))
+        # A fixture may select its own container, but it must never inherit a
+        # real user's selection or fall back to the user's shared registration.
+        env.pop("SOCIETY_CONTAINER_PATH", None)
         return execute(expanded, cwd=owner, env=env, check=False).returncode
     finally:
         shutil.rmtree(owner)

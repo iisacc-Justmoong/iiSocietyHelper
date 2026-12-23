@@ -29,9 +29,11 @@ revision journal, work sessions and ontology filesystem through the container
 repository. `FileSystem` exposes indexed search, metadata edits, journal/session
 pages and typed ontology changes. See [managed files](docs/ManagedFiles.md).
 
-Version 0.12.0 is the single Society integration SDK: account/client access,
+Version 0.12.1 is the single Society integration SDK: account/client access,
 local IPC, storage/media operations, device synchronization, native monitoring
 and local/remote generation. See [consolidation and component usage](docs/Consolidation.md).
+
+`Sync::RemoteFiles::downloadNew()` publishes a completed download only if the destination remains absent, preserving files created concurrently. The existing `download()` replacement contract remains available. Both paths keep network requests and callbacks asynchronous, require correctly typed data and end-of-file fields, and bound encoded chunks before decoding. An invalid response does not replace an existing destination; see [synchronization](docs/Sync/README.md).
 
 The default `iiSocietyHelper::iiSocietyHelper` target includes synchronization and
 remote generation. `iiSocietyHelper::Monitoring` remains a Qt-free C++23 native
@@ -41,7 +43,7 @@ use the remote generation API without linking the desktop inference host.
 
 [Windows build and execution](docs/WindowsBuildAndRun.md)
 
-Package version **0.12.0** builds with iiSharedCanvas Core **0.35.39** or a later
+Package version **0.12.1** builds with iiSharedCanvas Core **0.35.39** or a later
 0.35 patch. The installed Helper records the actual build version as its minimum
 for consumers. Prepared storage, detached image reads and stateless export retain
 their existing interfaces.
@@ -202,7 +204,7 @@ Survival signals, delivery SQLite ·ACK are not replication targets. Specifying 
 ## Use from app
 
 ```cmake
-find_package(iiSocietyHelper 0.12.0 CONFIG REQUIRED)
+find_package(iiSocietyHelper 0.13.0 CONFIG REQUIRED)
 target_link_libraries(my_application PRIVATE iiSocietyHelper::iiSocietyHelper)
 ```
 
@@ -628,6 +630,15 @@ The 0.11 package and its by-value canvas storage boundary rebuilt against iiShar
 
 Related implementation contracts: [Sync journal startup and WAL snapshots](docs/SyncStartup.md).
 
+## Account discovery ABI 0.13
+
+The account-discovery object has a new layout. Helper 0.13 uses a distinct
+loader identity from 0.12 on macOS and a versioned Core DLL name on Windows;
+consumers must build against the matching headers and library. The independent
+ResidentClient package retains its own 0.12.1 version. iOS continues to link
+Helper Core statically. `societyAccountDevice()` preserves the application
+version supplied by its caller and uses `unknown` when it is absent.
+
 <!-- workspace-docs:readme:start -->
 ## Documentation entry points
 
@@ -636,3 +647,28 @@ Related implementation contracts: [Sync journal startup and WAL snapshots](docs/
 - Human documentation: [documentation index](docs/README.md).
 - Structured agent documentation: [agent index](docs/agent-index.json).
 <!-- workspace-docs:readme:end -->
+
+
+---
+수정: Codex (GPT-6) · 2026-12-13 14:53 KST · 0.12.1 독점 다운로드와 검증 범위 반영
+
+## 작성·변경 기록
+
+- 변경: Codex | 2026-12-13T14:53:04+09:00 | 0.12.1 독점 다운로드와 검증 범위 반영
+
+
+
+
+---
+수정: Codex (GPT-6) · 2026-12-16 14:03 KST · Helper 0.13 ABI 분리와 앱 버전 전달 계약 반영
+
+## 작성·변경 기록
+
+- 변경: Codex | 2026-12-16T14:03:56+09:00 | Helper 0.13 ABI 분리와 앱 버전 전달 계약 반영.
+
+---
+수정: Codex (GPT-6) · 2026-12-17 02:50 KST · 원격 다운로드 응답 형식과 기존 파일 보존 계약을 반영한다.
+
+## 작성·변경 기록
+
+- 변경: Codex | 2026-12-17T02:50:33+09:00 | 원격 다운로드 응답 형식과 기존 파일 보존 계약을 반영한다.

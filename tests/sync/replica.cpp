@@ -19,6 +19,7 @@
 #include <QUuid>
 #include <QSqlDatabase>
 #include <QSqlQuery>
+#include <QStorageInfo>
 #include <QLockFile>
 
 using namespace iiSocietyHelper::Sync;
@@ -51,6 +52,58 @@ public:
 };
 class ReplicaTests : public QObject {
 public:
+#if defined(Q_OS_DARWIN)
+    // An unavailable volume must not be treated as a confirmed local sync
+    // store. The sibling valid store demonstrates that rejection neither
+    // damages existing content nor prevents a later local open.
+    void unknownAppleVolumeDoesNotCreateSyncState() {
+        QTemporaryDir root((society_test::root(QString::fromUtf8(SYNC_TEST_DIRECTORY))
+                            + QStringLiteral("/unknown-volume-XXXXXX.societycontainer")));
+        CTEST_CHECK(root.isValid());
+        CTEST_CHECK(iiSocietyContainer::SocietyDrive::create(root.path()));
+        const auto saved = root.filePath("Files/preserved.txt");
+        writeFile(saved, "preserved");
+        const auto missing = root.filePath("unavailable.societycontainer");
+        CTEST_CHECK(QStorageInfo(missing).fileSystemType().isEmpty());
+        Replica replica;
+        CTEST_CHECK(!replica.open(missing, scope));
+        CTEST_COMPARE(replica.errorString(), QString("sync_requires_device_local_storage"));
+        CTEST_CHECK(!QFileInfo::exists(missing));
+        CTEST_COMPARE(readFile(saved), QByteArray("preserved"));
+        CTEST_CHECK_MESSAGE(replica.open(root.path(), scope), qPrintable(replica.errorString()));
+        CTEST_COMPARE(readFile(saved), QByteArray("preserved"));
+    }
+#endif
+    // Opening an older local journal must preserve its materialization rows
+    // while leaving their missing native identity explicitly unverified.
+    void legacyMaterializationMigrationPreservesUnverifiedRows() {
+        QTemporaryDir root((society_test::root(QString::fromUtf8(SYNC_TEST_DIRECTORY)) + QStringLiteral("/materialization-migration-XXXXXX.societycontainer")));
+        CTEST_CHECK(root.isValid()); CTEST_CHECK(iiSocietyContainer::SocietyDrive::create(root.path()));
+        Replica replica; CTEST_CHECK(replica.open(root.path(), scope)); replica.close();
+        const auto connection = QStringLiteral("legacy-materialization-") + QUuid::createUuid().toString(QUuid::WithoutBraces);
+        const auto cleanup = qScopeGuard([&] { QSqlDatabase::removeDatabase(connection); });
+        {
+            auto db = QSqlDatabase::addDatabase("QSQLITE", connection);
+            db.setDatabaseName(root.filePath(".society-sync/journal.sqlite")); CTEST_CHECK(db.open());
+            QSqlQuery q(db); CTEST_CHECK(q.exec("DROP TABLE sync_host_materializations"));
+            CTEST_CHECK(q.exec("CREATE TABLE sync_host_materializations(path TEXT NOT NULL,scope TEXT NOT NULL,peer TEXT NOT NULL,"
+                               "container TEXT NOT NULL,authority TEXT NOT NULL,revision TEXT NOT NULL,stamp TEXT NOT NULL,"
+                               "PRIMARY KEY(path,scope,peer,container,authority)) WITHOUT ROWID"));
+            q.prepare("INSERT INTO sync_host_materializations VALUES(?,?,?,?,?,?,?)");
+            for (const auto &value : QStringList{"files/legacy.txt", scope, "host", "container", "authority", "revision", "stamp"})
+                q.addBindValue(value);
+            CTEST_CHECK(q.exec()); db.close();
+        }
+        CTEST_CHECK_MESSAGE(replica.open(root.path(), scope), qPrintable(replica.errorString())); replica.close();
+        {
+            auto db = QSqlDatabase::database(connection); CTEST_CHECK(db.open());
+            QSqlQuery q(db); CTEST_CHECK(q.exec("SELECT path,scope,peer,container,authority,revision,stamp,identity FROM sync_host_materializations"));
+            CTEST_CHECK(q.next());
+            const QStringList expected{"files/legacy.txt", scope, "host", "container", "authority", "revision", "stamp", ""};
+            for (qsizetype i = 0; i < expected.size(); ++i) CTEST_COMPARE(q.value(int(i)).toString(), expected[i]);
+            CTEST_CHECK(!q.next()); db.close();
+        }
+    }
     void unchangedHostBindingPreservesItsDurableFile() {
         QTemporaryDir a((society_test::root(QString::fromUtf8(SYNC_TEST_DIRECTORY)) + QStringLiteral("/binding-source-XXXXXX.societycontainer"))),b((society_test::root(QString::fromUtf8(SYNC_TEST_DIRECTORY)) + QStringLiteral("/binding-mirror-XXXXXX.societycontainer")));
         CTEST_CHECK(iiSocietyContainer::SocietyDrive::create(a.path()));CTEST_CHECK(iiSocietyContainer::SocietyDrive::create(b.path()));
@@ -201,6 +254,38 @@ public:
             CTEST_CHECK(!path.contains(".iisacc-preview"));
             CTEST_CHECK(!path.contains(".iisacc-file-provider"));
         }
+    }
+    // Records received from another peer must obey the same private-name
+    // boundary as local scans, while portable user classifications remain valid.
+    void receivedRecordsRespectTheScannerControlBoundary() {
+        QTemporaryDir root((society_test::root(QString::fromUtf8(SYNC_TEST_DIRECTORY))
+                            + QStringLiteral("/received-control-boundary-XXXXXX.societycontainer")));
+        CTEST_CHECK(root.isValid());
+        CTEST_CHECK(iiSocietyContainer::SocietyDrive::create(root.path()));
+        writeFile(root.filePath("Files/public.txt"), "visible");
+        Replica replica; CTEST_CHECK(replica.open(root.path(), scope)); CTEST_CHECK(replica.scan());
+        const auto original = replica.record("files/public.txt"); CTEST_CHECK(Replica::validRecord(original));
+        const auto atPath = [&](const QString &path) {
+            auto entry = original; entry.insert("path", path);
+            QJsonObject payload;
+            for (const auto *key : {"path", "kind", "size", "hash", "clock"}) payload.insert(key, entry.value(key));
+            entry.insert("version", QString::fromLatin1(QCryptographicHash::hash(
+                QJsonDocument(payload).toJson(QJsonDocument::Compact), QCryptographicHash::Sha256).toHex()));
+            return entry;
+        };
+        for (const auto &path : QStringList{
+                 "files/.public.txt.iisacc-preview", "files/.iifile-stage-fixture",
+                 "files/.iisacc-file-provider/catalog.sqlite", "files/folder/document.iisacc-lock",
+                 "files/folder/.IiSaCc-TeMpOrArY.LoCk", "files/.SoCiEtY-state/record",
+                 "files/folder/.IIWEBSERVER-upload-fixture"}) {
+            const auto entry = atPath(path);
+            CTEST_CHECK_MESSAGE(!Replica::validRecord(entry), qPrintable(path));
+            const auto result = replica.handle("sender", {{"action", "begin"}, {"entry", entry}});
+            CTEST_COMPARE(result.value("error").toString(), QString("invalid_entry"));
+        }
+        CTEST_CHECK(Replica::validRecord(atPath("files/public.txt.iisacc.json")));
+        CTEST_CHECK(Replica::validRecord(atPath("files/.ordinary-hidden.txt")));
+        CTEST_COMPARE(readFile(root.filePath("Files/public.txt")), QByteArray("visible"));
     }
     void maintenancePreservesActiveTransferAndRemovesCompletedOrClosedOrphans() {
         QTemporaryDir a((society_test::root(QString::fromUtf8(SYNC_TEST_DIRECTORY)) + QStringLiteral("/lease-source-XXXXXX.societycontainer"))), b((society_test::root(QString::fromUtf8(SYNC_TEST_DIRECTORY)) + QStringLiteral("/lease-target-XXXXXX.societycontainer")));
@@ -539,6 +624,10 @@ int main(int argc, char** argv)
     QCoreApplication application(argc, argv);
     helper_ctest::CTestRunner runner(argc == 2 ? argv[1] : "");
     ReplicaTests tests;
+#if defined(Q_OS_DARWIN)
+    runner.run("unknownAppleVolumeDoesNotCreateSyncState", [&] { const auto cleanup = qScopeGuard([] { QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete); }); tests.unknownAppleVolumeDoesNotCreateSyncState(); });
+#endif
+    runner.run("legacyMaterializationMigrationPreservesUnverifiedRows", [&] { const auto cleanup = qScopeGuard([] { QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete); }); tests.legacyMaterializationMigrationPreservesUnverifiedRows(); });
     runner.run("unchangedHostBindingPreservesItsDurableFile", [&] { const auto cleanup = qScopeGuard([] { QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete); }); tests.unchangedHostBindingPreservesItsDurableFile(); });
     runner.run("inlineCommitRejectsCorruptionAndPreservesThePreviousFile", [&] { const auto cleanup = qScopeGuard([] { QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete); }); tests.inlineCommitRejectsCorruptionAndPreservesThePreviousFile(); });
     runner.run("metadataPagesReadACommittedWalSnapshotWhileTheOperationLockIsHeld", [&] { const auto cleanup = qScopeGuard([] { QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete); }); tests.metadataPagesReadACommittedWalSnapshotWhileTheOperationLockIsHeld(); });
@@ -547,6 +636,7 @@ int main(int argc, char** argv)
     runner.run("maintenancePreservesLeasedCapabilityProbeAndRetainedHardLink", [&] { const auto cleanup = qScopeGuard([] { QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete); }); tests.maintenancePreservesLeasedCapabilityProbeAndRetainedHardLink(); });
     runner.run("leaseSentinelNeverBecomesAReplicatedObject", [&] { const auto cleanup = qScopeGuard([] { QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete); }); tests.leaseSentinelNeverBecomesAReplicatedObject(); });
     runner.run("presentationsAreRegeneratedWhileUserClassificationStillReplicates", [&] { const auto cleanup = qScopeGuard([] { QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete); }); tests.presentationsAreRegeneratedWhileUserClassificationStillReplicates(); });
+    runner.run("receivedRecordsRespectTheScannerControlBoundary", [&] { const auto cleanup = qScopeGuard([] { QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete); }); tests.receivedRecordsRespectTheScannerControlBoundary(); });
     runner.run("maintenancePreservesActiveTransferAndRemovesCompletedOrClosedOrphans", [&] { const auto cleanup = qScopeGuard([] { QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete); }); tests.maintenancePreservesActiveTransferAndRemovesCompletedOrClosedOrphans(); });
     runner.run("providerRestoreKeepsTemporaryLeaseWhileJournalLockIsReleased", [&] { const auto cleanup = qScopeGuard([] { QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete); }); tests.providerRestoreKeepsTemporaryLeaseWhileJournalLockIsReleased(); });
     runner.run("formerDefaultNamesAcceptRemoteDeletionReplacementAndReplay", [&] { const auto cleanup = qScopeGuard([] { QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete); }); tests.formerDefaultNamesAcceptRemoteDeletionReplacementAndReplay(); });

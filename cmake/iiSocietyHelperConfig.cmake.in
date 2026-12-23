@@ -45,6 +45,18 @@ if(_helper_native_configs)
     endforeach()
 endif()
 find_dependency(iiFileProviderCoreIO 0.1.1 CONFIG)
+# Core uses the directory-metadata owner directly; resolve it before the
+# container's lower minimum can retain an incompatible imported target.
+if("Core" IN_LIST _helper_components OR "GenerationHost" IN_LIST _helper_components)
+    find_dependency(iiFileProviderCatalog 0.8 CONFIG)
+    get_target_property(_helper_catalog_definitions iiFileProvider::Catalog INTERFACE_COMPILE_DEFINITIONS)
+    if(NOT "IISDK_IMPORT_IIFILEPROVIDER_DIRECTORY_METADATA=1" IN_LIST _helper_catalog_definitions OR
+       NOT "IISDK_IMPORT_IIFILEPROVIDER_REPLICA_BINDING=1" IN_LIST _helper_catalog_definitions)
+        set(iiSocietyHelper_FOUND FALSE)
+        set(iiSocietyHelper_NOT_FOUND_MESSAGE "iiFileProvider Catalog must include replica metadata binding support")
+        return()
+    endif()
+endif()
 find_dependency(iiSocietyContainer 0.16 CONFIG COMPONENTS FileTree)
 if(NOT TARGET iiSocietyHelper::Monitoring)
     include("${CMAKE_CURRENT_LIST_DIR}/iiSocietyHelperMonitoringTargets.cmake")

@@ -2,12 +2,15 @@
 #include "iiSocietyHelper/Export.h"
 #include <QJsonObject>
 #include <QJsonArray>
+#include <QList>
 #include <QStringList>
 #include <functional>
 #include <memory>
+#include <stop_token>
 
 namespace iiSocietyHelper::Sync {
 class ObjectProvider;
+class Synchronizer;
 // One local container replica, used on one thread. Its SQLite journal is local
 // bookkeeping, never a file to replicate. Call handle only on an authenticated
 // Society channel; Controller supplies that boundary and runs I/O off the UI.
@@ -26,11 +29,23 @@ public:
     QString replicaId() const;
     QString accountScope() const;
     void setCancellation(std::function<bool()> cancelled);
+    // A controller-owned token interrupts long provider verification when the
+    // account, authorized peers, or replica lifetime changes. The caller owns
+    // the stop source; setting a token does not start or cancel any work.
+    void setVerificationStopToken(std::stop_token cancellation);
     void setVerificationProgress(std::function<void(const QString &, qint64, qint64)> progress);
     // Called only after the app's authenticated host descriptor handshake.
     // First adoption archives the former independent contents, then changes
     // the logical UUID. Uploads remain disabled until completeBootstrap().
     bool bindHost(const QString &peer, const QString &replica, const QString &container, bool replaceHost = false);
+    // An authenticated first join may retain the local working files as
+    // proposals. Replacing an existing host always retains the old recovery
+    // behavior; the caller must verify the host and container before choosing it.
+    bool bindHost(const QString &peer, const QString &replica, const QString &container,
+                  bool replaceHost, bool mergeInitialLocalFiles);
+    // Index retained files before the first remote snapshot. A durable marker
+    // makes interruption safe and prevents rescanning partially pulled metadata.
+    bool prepareInitialLocalFiles();
     bool bootstrapping() const;
     bool completeBootstrap();
     QJsonObject binding() const;
@@ -41,6 +56,9 @@ public:
     // hashes; deletion reconciliation runs only after the full walk succeeds.
     bool scan();
     bool publishStorageMap();
+    // Accept host metadata without removing a locally resident payload. A
+    // differing resident version requires verified transfer and publication;
+    // independently changed files are left for observation and reconciliation.
     bool acceptMetadata(const QString &peer, const QJsonObject &record);
     bool resident(const QString &path) const;
     QStringList requestedPaths();
@@ -52,6 +70,10 @@ public:
     // Only the authority appends revisions; a mirror imports its host's journal.
     QJsonObject namespaceState() const;
     QJsonObject objectMetadata(const QString &path) const;
+    // Accept a host's classification assertion only after the authenticated
+    // caller has received it on peer's channel. The local journal, actual host
+    // materialization and current files are rechecked before provider binding.
+    bool bindVerifiedClassification(const QString &peer, const QJsonObject &assertion);
     QJsonObject revision(const QString &id) const;
     QJsonObject journal(qint64 after = 0, qint64 through = 0);
     bool acceptJournal(const QString &peer, const QJsonObject &page);
@@ -80,6 +102,15 @@ public:
     static bool validRecord(const QJsonObject &record);
     static constexpr qint64 ChunkBytes = 256 * 1024;
 private:
+    friend class Synchronizer;
+    // Prepare one bounded, revision-pinned draft for this authenticated host.
+    // No candidate is acknowledged until its host-confirmed rebind completes.
+    QJsonObject pendingClassificationProposal(const QString &peer);
+    // Compare a host's complete bounded changes against this mirror's already
+    // accepted authority journal. This reads no payloads and changes neither
+    // the receive cursor nor the public filesystem. Call on the owning thread.
+    bool verifyHostChanges(const QString &peer, qint64 after, qint64 through,
+                           const QList<QJsonObject> &received);
     class Private;
     std::unique_ptr<Private> d;
 };

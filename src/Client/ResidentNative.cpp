@@ -12,6 +12,7 @@
 #define IISOCIETYHELPER_HAS_UNIX_RESIDENT_SOCKET 1
 #endif
 #if defined(_WIN32)
+#include "AtomicLease.h"
 #ifndef NOMINMAX
 #define NOMINMAX
 #endif
@@ -212,7 +213,9 @@ std::expected<void,std::string> waitSocket(int socket, short events, const Resid
 class ResidentNative::Impl {
 public:
 #if defined(_WIN32)
-    std::atomic<std::shared_ptr<Pipe>> socket;
+    // A retired pipe remains alive until every concurrent transfer releases
+    // its own snapshot, including while close() cancels pending I/O.
+    std::shared_ptr<Pipe> socket;
 #else
     std::atomic<int> socket{-1};
 #endif
@@ -244,7 +247,7 @@ std::expected<void,std::string> ResidentNative::connect(std::filesystem::path di
     if (!sameWindowsUser(handle)) return std::unexpected("The Society daemon peer is untrusted.");
     auto pipe=std::make_shared<Pipe>(handle);
     guard.value=INVALID_HANDLE_VALUE;
-    d->socket.store(std::move(pipe));
+    detail::storeAtomicLease(d->socket,std::move(pipe));
     return {};
 #elif defined(IISOCIETYHELPER_HAS_UNIX_RESIDENT_SOCKET)
     const auto path=directory/"backend.sock"; const auto native=path.string();
@@ -291,7 +294,7 @@ std::expected<void,std::string> ResidentNative::sendJson(std::string_view object
     while (offset<data.size()) {
         if (auto stopped=interruption(wait); !stopped.empty()) { close(); return std::unexpected(std::move(stopped)); }
 #if defined(_WIN32)
-        const auto socket=d->socket.load();
+        const auto socket=detail::loadAtomicLease(d->socket);
         if (!socket) return std::unexpected("The Society daemon is not connected.");
         const auto transferred=pipeTransfer(*socket,nullptr,data.data()+offset,DWORD(data.size()-offset),wait);
         if (!transferred) { close(); return std::unexpected(transferred.error()); }
@@ -333,7 +336,7 @@ std::expected<std::string,std::string> ResidentNative::receiveJson(const Residen
         while (offset<size) {
             if (auto stopped=interruption(wait); !stopped.empty()) return std::unexpected(std::move(stopped));
 #if defined(_WIN32)
-            const auto socket=d->socket.load();
+            const auto socket=detail::loadAtomicLease(d->socket);
             if (!socket) return std::unexpected("The Society daemon is not connected.");
             const auto transferred=pipeTransfer(*socket,buffer+offset,nullptr,DWORD(size-offset),wait);
             if (!transferred) return std::unexpected(transferred.error());
@@ -387,7 +390,7 @@ std::expected<void,std::string> ResidentNative::cancel(std::string_view requestI
 }
 void ResidentNative::close() noexcept {
 #if defined(_WIN32)
-    if (const auto socket=d->socket.exchange({})) {
+    if (const auto socket=detail::takeAtomicLease(d->socket)) {
         std::lock_guard lock(socket->admission);
         socket->closed=true;
         CancelIoEx(socket->handle,nullptr);

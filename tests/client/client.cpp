@@ -20,10 +20,12 @@
 #include "PairingCredentialsFixture.h"
 #include "../../src/Client/LocalFrame.h"
 #include <QDir>
+#include <QDebug>
 #include <QCryptographicHash>
 #include <QFile>
 #include <QLockFile>
 #include <QLocalSocket>
+#include <QSet>
 #include "../SignalRecorder.h"
 #include "../QtEventWait.h"
 #include <QCoreApplication>
@@ -34,6 +36,15 @@
 #include <filesystem>
 #include <utility>
 #include <iiFileProviderPresentation.h>
+// The probe changes only replies to the selected synthetic listing request.
+// It records the authenticated envelopes so retry tokens and messages can be
+// checked on both loopback LAN and relay transports.
+struct DirectListRetryProbe {
+    bool enabled = false;
+    int remaining = 0;
+    QJsonObject success;
+    QList<QJsonObject> envelopes;
+};
 class ClientTests : public QObject {
     template <typename Recorder>
     static QJsonObject driveResponse(Recorder &responses, const QString &id) {
@@ -147,7 +158,9 @@ class ClientTests : public QObject {
         CTEST_COMPARE(offline.state().value("state").toString(), "ready");
     }
     void verifyDirectHostAccess(AccountSession &account, FakeDiscoveryService &discovery, const QTemporaryDir &hostRoot,
-                                int &inspectionFaults, int &injectedFaults) {
+                                int &inspectionFaults, int &injectedFaults, int &readFault, int &catalogFault,
+                                int &catalogContinuations, int &listFault, DirectListRetryProbe &listRetry, bool catalogOnly = false,
+                                bool readOnly = false, bool listOnly = false) {
         iiSocietyHelper::Client client(&account, &discovery, QHostAddress::LocalHost);
         const auto mirror = client.container(); CTEST_CHECK(mirror); CTEST_CHECK(!mirror->available());
         CTEST_CHECK(client.metaObject()->indexOfProperty("container") >= 0);
@@ -162,9 +175,161 @@ class ClientTests : public QObject {
         const auto alias = mirror->alias("models/model.safetensors");
         CTEST_CHECK(!alias.isEmpty()); CTEST_CHECK(alias.value("exists").toBool());
         CTEST_CHECK(!alias.value("available").toBool()); CTEST_CHECK(alias.value("source").toUrl().isEmpty());
-        const auto response = [&](const QString &id) {
-            return driveResponse(responses, id);
+        const auto response = [&](const QString &id) { return driveResponse(responses, id); };
+        if (listOnly) {
+            const auto root = response(client.listHostDirectory());
+            CTEST_CHECK(root.value("ok").toBool()); CTEST_COMPARE(root.value("entries").toArray().size(), 9);
+            const auto empty = response(client.listHostDirectory("files/empty-directory"));
+            CTEST_CHECK(empty.value("ok").toBool()); CTEST_CHECK(empty.value("entries").toArray().isEmpty());
+            CTEST_CHECK(empty.value("nextCursor").toString().isEmpty());
+            const auto path = QStringLiteral("files/list-fixture");
+            const auto normal = response(client.listHostDirectory(path));
+            CTEST_CHECK(normal.value("ok").toBool()); CTEST_COMPARE(normal.value("entries").toArray().size(), 4);
+            // An unpinned first page can observe a later stable directory, but
+            // a version supplied by the caller or a continuation cannot.
+            // Synthetic replies travel over the already authenticated transport.
+            const auto retryCase = [&](int failures, const QString &cursor, const QString &version,
+                                       int attempts, bool succeeds) {
+                listRetry = {}; listRetry.enabled = true; listRetry.remaining = failures; listRetry.success = normal;
+                const auto before = responses.size();
+                const auto id = client.listHostDirectory(path, cursor, version); CTEST_CHECK(!id.isEmpty());
+                const auto reply = response(id);
+                CTEST_COMPARE(reply.value("ok").toBool(), succeeds);
+                if (!succeeds) CTEST_COMPARE(reply.value("error").toString(), QString("drive_directory_changed"));
+                helper_ctest::processFor(120);
+                listRetry.enabled = false;
+                CTEST_COMPARE(responses.size(), before + 1);
+                CTEST_COMPARE(listRetry.envelopes.size(), attempts);
+                QSet<QString> tokens; QJsonObject original;
+                for (const auto &envelope : listRetry.envelopes) {
+                    const auto token = envelope.value("token").toString(); CTEST_CHECK(!QUuid(token).isNull());
+                    tokens.insert(token);
+                    CTEST_COMPARE(envelope.value("scope").toString(), account.storageScope());
+                    CTEST_COMPARE(envelope.value("protocol").toInt(), 2);
+                    const auto message = envelope.value("message").toObject();
+                    if (original.isEmpty()) original = message; else CTEST_COMPARE(message, original);
+                }
+                CTEST_COMPARE(tokens.size(), attempts);
+                CTEST_COMPARE(original.value("container").toString(), mirror->containerId());
+                CTEST_COMPARE(original.value("action").toString(), QString("drive.list"));
+                CTEST_COMPARE(original.value("path").toString(), path);
+                CTEST_COMPARE(original.value("cursor").toString(), cursor);
+                CTEST_COMPARE(original.value("version").toString(), version);
+            };
+            retryCase(2, {}, {}, 3, true);
+            retryCase(1, {}, normal.value("version").toString(), 1, false);
+            retryCase(1, "a", normal.value("version").toString(), 1, false);
+            retryCase(5, {}, {}, 5, false);
+            const auto privateUse = QString(QChar(0xe000)), emoji = QString::fromUtf8("\xf0\x9f\x98\x80");
+            const auto rows = normal.value("entries").toArray();
+            CTEST_CHECK(rows[2].toObject().value("name").toString().startsWith(emoji));
+            CTEST_CHECK(rows[3].toObject().value("name").toString().startsWith(privateUse));
+            // Direct listings use QString ordering, not the catalog's UTF-8
+            // database ordering. Each faulty response comes from a successful
+            // authenticated host request and must never be forwarded as success.
+            for (int fault : {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 17}) {
+                const QDir fixture(hostRoot.filePath("Files/list-fixture"));
+                const auto filters = QDir::AllEntries | QDir::Hidden | QDir::System | QDir::NoDotAndDotDot;
+                const auto beforeNames = fixture.entryList(filters);
+                const auto current = response(client.listHostDirectory(path));
+                CTEST_CHECK(current.value("ok").toBool());
+                listFault = fault;
+                const auto request = client.listHostDirectory(path, {}, current.value("version").toString());
+                const auto invalid = response(request);
+                // The expectation is unchanged. Capture only synthetic test
+                // responses if the host never reaches fault injection.
+                if (listFault) qWarning().noquote() << "direct-list fault not injected:" << fault
+                    << "requestIssued=" << !request.isEmpty() << "response=" << QJsonDocument(invalid).toJson(QJsonDocument::Compact)
+                    << "fixtureBefore=" << beforeNames << "fixtureAfter=" << fixture.entryList(filters);
+                CTEST_COMPARE(listFault, 0);
+                CTEST_CHECK(!invalid.value("ok").toBool());
+                CTEST_COMPARE(invalid.value("error").toString(), QString("host_drive_response_mismatch"));
+            }
+            // Inject the host's refusal to verify it remains an error, not a
+            // malformed success or empty page, on both authenticated transports.
+            listFault = 18;
+            const auto unsupported = response(client.listHostDirectory(path));
+            CTEST_COMPARE(listFault, 0); CTEST_CHECK(!unsupported.value("ok").toBool());
+            CTEST_COMPARE(unsupported.value("error").toString(), QString("unsupported_or_unavailable_entry"));
+            CTEST_CHECK(!unsupported.contains("entries"));
+            for (int fault = 20; fault <= 23; ++fault) {
+                listFault = fault;
+                const auto invalid = response(client.listHostDirectory());
+                CTEST_COMPARE(listFault, 0);
+                CTEST_CHECK(!invalid.value("ok").toBool());
+                CTEST_COMPARE(invalid.value("error").toString(), QString("host_drive_response_mismatch"));
+            }
+            // A legitimate short page continues at the exact final name and
+            // carries the pinned directory version into the next request.
+            listFault = 15;
+            const auto first = response(client.listHostDirectory(path));
+            CTEST_COMPARE(listFault, 0); CTEST_CHECK(first.value("ok").toBool());
+            CTEST_COMPARE(first.value("entries").toArray().size(), 2);
+            const auto cursor = first.value("nextCursor").toString(); CTEST_CHECK(!cursor.isEmpty());
+            listFault = 16;
+            const auto repeated = response(client.listHostDirectory(path, cursor, first.value("version").toString()));
+            CTEST_COMPARE(listFault, 0); CTEST_CHECK(!repeated.value("ok").toBool());
+            CTEST_COMPARE(repeated.value("error").toString(), QString("host_drive_response_mismatch"));
+            const auto next = response(client.listHostDirectory(path, cursor, first.value("version").toString()));
+            CTEST_CHECK(next.value("ok").toBool()); CTEST_COMPARE(next.value("entries").toArray().size(), 2);
+            CTEST_CHECK(next.value("nextCursor").toString().isEmpty());
+            client.stop(); return;
+        }
+        if (catalogOnly) {
+            const auto privateUse = QString(QChar(0xe000)), emoji = QString::fromUtf8("\xf0\x9f\x98\x80");
+            CTEST_CHECK(!mirror->alias("files/" + privateUse + ".txt").isEmpty());
+            CTEST_CHECK(!mirror->alias("files/" + emoji + ".txt").isEmpty());
+            // A cursor cannot jump past the last returned item and entries
+            // must be in the host's UTF-8 binary order. A failed refresh must
+            // not publish the silently incomplete alias set.
+            for (int fault = 1; fault <= 2; ++fault) {
+                const auto previous = mirror->revision(); catalogFault = fault; client.refreshContainer();
+                CTEST_WAIT_COMPARE_TIMEOUT(catalogFault, 0, 30000);
+                CTEST_WAIT_VERIFY(mirror->revision() > previous, 30000);
+                CTEST_CHECK(!mirror->available());
+                CTEST_COMPARE(mirror->errorString(), QString("invalid_host_catalog"));
+                client.refreshContainer(); CTEST_WAIT_VERIFY(mirror->available(), 30000);
+                CTEST_CHECK(!mirror->alias("models/model.safetensors").isEmpty());
+            }
+            // A legitimate short page uses its exact last path as the cursor;
+            // the continuation must still yield the complete snapshot.
+            const auto before = catalogContinuations; catalogFault = 3; client.refreshContainer();
+            CTEST_WAIT_COMPARE_TIMEOUT(catalogFault, 0, 30000);
+            CTEST_WAIT_VERIFY(catalogContinuations > before, 30000);
+            const auto sentinel = driveResponse(responses, client.statHostEntry("models/model.safetensors"));
+            CTEST_CHECK(sentinel.value("ok").toBool());
+            CTEST_CHECK(mirror->available() && mirror->errorString().isEmpty());
+            CTEST_CHECK(!mirror->alias("files/" + privateUse + ".txt").isEmpty());
+            CTEST_CHECK(!mirror->alias("files/" + emoji + ".txt").isEmpty());
+            client.stop(); return;
+        }
+        const auto verifyReads = [&](qint64 expectedSize, const QString &version) {
+            // The authenticated transport can still return an inconsistent page.
+            // None of these malformed replies may reach an application as success.
+            for (int fault = 1; fault <= 11; ++fault) {
+                readFault = fault;
+                const auto invalid = response(client.readHostFile("models/model.safetensors", 0, version));
+                CTEST_COMPARE(readFault, 0);
+                CTEST_CHECK(!invalid.value("ok").toBool());
+                CTEST_COMPARE(invalid.value("error").toString(), QString("host_drive_response_mismatch"));
+            }
+            const auto end = response(client.readHostFile("models/model.safetensors", expectedSize, version));
+            CTEST_CHECK(end.value("ok").toBool()); CTEST_CHECK(end.value("eof").toBool());
+            CTEST_COMPARE(end.value("data").toString(), QString());
+            const auto empty = response(client.readHostFile("files/empty.txt"));
+            CTEST_CHECK(empty.value("ok").toBool()); CTEST_CHECK(empty.value("eof").toBool());
+            CTEST_COMPARE(empty.value("size").toString(), QString("0")); CTEST_COMPARE(empty.value("data").toString(), QString());
+            const auto retry = response(client.readHostFile("models/model.safetensors", 0, version));
+            CTEST_CHECK(retry.value("ok").toBool()); CTEST_CHECK(!retry.value("eof").toBool());
+            CTEST_COMPARE(QByteArray::fromBase64(retry.value("data").toString().toLatin1()), QByteArray(iiSocietyHelper::Sync::Replica::ChunkBytes, 'm'));
         };
+        if (readOnly) {
+            const auto stat = response(client.statHostEntry("models/model.safetensors"));
+            CTEST_CHECK(stat.value("ok").toBool());
+            CTEST_COMPARE(stat.value("size").toString().toLongLong(), iiSocietyHelper::Sync::Replica::ChunkBytes + 3);
+            verifyReads(iiSocietyHelper::Sync::Replica::ChunkBytes + 3, stat.value("version").toString());
+            client.stop(); return;
+        }
         const auto listed = response(client.listHostDirectory("models"));
         CTEST_CHECK_MESSAGE(listed.value("ok").toBool(), qPrintable(listed.value("error").toString()));
         CTEST_CHECK(!listed.value("entries").toArray().isEmpty());
@@ -220,6 +385,9 @@ class ClientTests : public QObject {
         CTEST_CHECK(client.statHostEntry("../outside").isEmpty());
         CTEST_CHECK(client.inspectHostFile("files/private.iisacc.json").isEmpty());
         CTEST_CHECK(client.readHostFile("files/.iisacc-temporary.lock").isEmpty());
+        // Reject names reserved by the host scanner before issuing a request.
+        CTEST_CHECK(client.statHostEntry("files/.SoCiEtY-sync/item").isEmpty());
+        CTEST_CHECK(client.readHostFile("files/folder/.IIWEBSERVER-upload-test").isEmpty());
         CTEST_CHECK(client.writeHostFile("files/oversize", QByteArray(iiSocietyHelper::Sync::Replica::ChunkBytes + 1, 'a')).isEmpty());
         mirror->refresh();
         CTEST_WAIT_VERIFY(!mirror->alias("files/direct/from-app.txt").isEmpty(), 10000);
@@ -363,12 +531,20 @@ public:
         CTEST_WAIT_DEFAULT(done); CTEST_COMPARE(result.error, Store::Error::None);
         const auto initial=first.recordRevision("account-session");
         CTEST_COMPARE(initial.size(),32);CTEST_COMPARE(second.recordRevision("account-session"),initial);
-        done=false;second.write("account-session", "session-b", [&](auto value) {result=value;done=true;});
+        CTEST_CHECK(first.ownsRecordRevision("account-session", initial));
+        CTEST_CHECK(!second.ownsRecordRevision("account-session", initial));
+        // Identical plaintext from a different writer still has a different
+        // encrypted revision and must be recognized as an external change.
+        done=false;second.write("account-session", "session-a", [&](auto value) {result=value;done=true;});
         CTEST_WAIT_DEFAULT(done);CTEST_COMPARE(result.error,Store::Error::None);
-        CTEST_CHECK(first.recordRevision("account-session")!=initial);
+        const auto replacement=first.recordRevision("account-session");
+        CTEST_CHECK(replacement!=initial);
+        CTEST_CHECK(!first.ownsRecordRevision("account-session",replacement));
+        CTEST_CHECK(second.ownsRecordRevision("account-session",replacement));
         done=false;second.remove("account-session", [&](auto value) {result=value;done=true;});
         CTEST_WAIT_DEFAULT(done);CTEST_COMPARE(result.error,Store::Error::None);
         CTEST_CHECK(first.recordRevision("account-session").isEmpty());
+        CTEST_CHECK(!second.ownsRecordRevision("account-session", {}));
         // The provider may create preview sidecars while removing state files.
         // Remove only this test's freshly created private fixture tree.
         fixture.setAutoRemove(false);
@@ -403,6 +579,68 @@ public:
         store.remove("synthetic", [&](auto value) { result = value; done = true; });
         CTEST_WAIT_DEFAULT(done); CTEST_COMPARE(result.error, Store::Error::Unavailable);
         CTEST_CHECK(file.open(QIODevice::ReadOnly)); CTEST_COMPARE(file.readAll(), QByteArray("fixture"));
+    }
+
+    // Discovery records are untrusted and the same peer may be announced by
+    // multiple transports. Invalid copies must neither replace a valid route
+    // nor make automatic pairing select a different unverified endpoint.
+    void verifiedDiscoveryOutranksInvalidCopies() {
+        FakeDiscoveryService hostService, phoneService;
+        NearbyDevices host(&hostService, QHostAddress::LocalHost), phone(&phoneService, QHostAddress::LocalHost);
+        const QString scope(64, 'a');
+        const auto credentials = localPairingCredentialsFixture(scope);
+        host.setIdentity(scope, "host", "Host", "pc", true);
+        host.setCredentials(credentials, true, "host");
+        phone.setIdentity(scope, "phone", "Phone", "phone", false);
+        phone.setCredentials(credentials, false, "host");
+        const auto validPhone = phoneService.record;
+        auto forgedPhone = validPhone; forgedPhone.insert("name", "Forged phone");
+        emit hostService.found("shared", validPhone, QHostAddress::LocalHost, phoneService.port);
+        emit hostService.found("shared", forgedPhone, QHostAddress::LocalHost, phoneService.port);
+        CTEST_COMPARE(host.devices().size(), 1);
+        CTEST_CHECK(host.devices().first().toMap().value("verified").toBool());
+        CTEST_COMPARE(host.devices().first().toMap().value("name").toString(), QString("Phone"));
+        // A different address for the same service must not remove the
+        // verified route merely because its port differs.
+        emit hostService.found("shared", forgedPhone, QHostAddress("127.0.0.2"), 9);
+        CTEST_CHECK(host.devices().first().toMap().value("verified").toBool());
+        auto forgedHost = hostService.record; forgedHost.insert("name", "Forged host");
+        emit phoneService.found("valid-host", hostService.record, QHostAddress::LocalHost, hostService.port);
+        for (int index = 0; index < 64; ++index) {
+            emit hostService.found(QString("invalid-phone-%1").arg(index), forgedPhone, QHostAddress::LocalHost, 9);
+            // The source tuple matches the genuine invitation, exercising
+            // authenticated selection when its packet is received as well.
+            emit phoneService.found(QString("invalid-host-%1").arg(index), forgedHost, QHostAddress::LocalHost, hostService.port);
+        }
+        CTEST_COMPARE(host.devices().size(), 1);
+        CTEST_CHECK(host.devices().first().toMap().value("verified").toBool());
+        CTEST_COMPARE(phone.devices().size(), 1);
+        CTEST_CHECK(phone.devices().first().toMap().value("verified").toBool());
+        CTEST_COMPARE(host.connectionHints("phone"), QJsonArray({QJsonObject{
+            {"address", "127.0.0.1"}, {"port", phoneService.port}}}));
+        iiWebServer::LanPeer transport;
+        CTEST_CHECK(transport.startHost("host", "Host", [](const auto &, const auto &) {
+            return QJsonObject{{"ok", true}, {"entries", QJsonArray()}};
+        }, {"127.0.0.1"}, iiWebServer::Address::loopback()));
+        CTEST_CHECK(host.invite("phone", transport.createDeviceOffer("phone"), true));
+        CTEST_WAIT_DEFAULT(phone.hasIncoming());
+        CTEST_CHECK(phone.incomingAutomatic());
+        CTEST_CHECK(!phone.accept().isEmpty());
+        host.complete();
+        emit hostService.lost("shared");
+        CTEST_COMPARE(host.devices().size(), 1);
+        CTEST_CHECK(!host.devices().first().toMap().value("verified").toBool());
+        CTEST_CHECK(host.connectionHints("phone").isEmpty());
+        CTEST_CHECK(!host.invite("phone", transport.createDeviceOffer("phone"), true));
+        // Unverified copies must not exhaust the bounded table and prevent
+        // the real signed endpoint from being observed later.
+        for (int index = 0; index < 64; ++index)
+            emit hostService.found(QString("invalid-fill-%1").arg(index), forgedPhone, QHostAddress::LocalHost, 9);
+        emit hostService.found("rediscovered", validPhone, QHostAddress::LocalHost, phoneService.port);
+        CTEST_COMPARE(host.devices().size(), 1);
+        CTEST_CHECK(host.devices().first().toMap().value("verified").toBool());
+        CTEST_COMPARE(host.connectionHints("phone"), QJsonArray({QJsonObject{
+            {"address", "127.0.0.1"}, {"port", phoneService.port}}}));
     }
 
     void savedHostRoutesReconnectWithoutBonjourAndRequireFreshProof() {
@@ -454,6 +692,92 @@ public:
         CTEST_COMPARE(host.devices().size(), 1);
         restored.clear();
         CTEST_CHECK(restored.connectionHints("host").isEmpty());
+    }
+    void savedDesktopHostRoutesRequireFreshAccountProof() {
+        FakeDiscoveryService hostService, firstService;
+        firstService.publishDepartures = true;
+        NearbyDevices host(&hostService, QHostAddress::LocalHost), first(&firstService, QHostAddress::LocalHost);
+        const QString scope(64, 'a');
+        const auto credentials = localPairingCredentialsFixture(scope);
+        host.setIdentity(scope, "host", "Host", "pc", true);
+        host.setCredentials(credentials, true, "host");
+        first.setIdentity(scope, "desktop", "Desktop", "pc", true);
+        first.setCredentials(credentials, false, "host");
+        hostService.announceTo(firstService);
+        firstService.announceTo(hostService);
+        const auto routes = first.connectionHints("host");
+        CTEST_COMPARE(routes.size(), 1);
+        first.clear();
+        CTEST_CHECK(host.devices().isEmpty());
+
+        FakeDiscoveryService restoredService;
+        NearbyDevices restored(&restoredService, QHostAddress::LocalHost);
+        restored.setIdentity(scope, "desktop", "Desktop", "pc", true);
+        restored.setCredentials(credentials, false, "host");
+        restored.resumeHost("another-host", routes);
+        helper_ctest::processFor(50); CTEST_CHECK(restored.devices().isEmpty());
+        restored.resumeHost("host", routes);
+        CTEST_WAIT_COMPARE(restored.devices().size(), 1);
+        CTEST_WAIT_COMPARE(host.devices().size(), 1);
+        CTEST_CHECK(restored.devices().first().toMap().value("verified").toBool());
+        CTEST_CHECK(host.devices().first().toMap().value("verified").toBool());
+        CTEST_COMPARE(host.connectionHints("desktop"), QJsonArray({QJsonObject{
+            {"address", "127.0.0.1"}, {"port", restoredService.port}}}));
+        CTEST_CHECK(!restored.hasIncoming()); // Discovery alone never grants file access.
+
+        FakeDiscoveryService wrongService, claimantService;
+        NearbyDevices wrong(&wrongService, QHostAddress::LocalHost), claimant(&claimantService, QHostAddress::LocalHost);
+        wrong.setIdentity(scope, "wrong", "Wrong", "pc", true);
+        wrong.setCredentials(localPairingCredentialsFixture(scope, 'f'), false, "host");
+        wrong.resumeHost("host", routes);
+        claimant.setIdentity(scope, "claimant", "Claimant", "pc", true);
+        claimant.setCredentials(credentials, true, "host");
+        claimant.resumeHost("host", routes);
+        helper_ctest::processFor(150);
+        CTEST_CHECK(wrong.devices().isEmpty());
+        CTEST_CHECK(claimant.devices().isEmpty());
+        CTEST_COMPARE(host.devices().size(), 1);
+    }
+    void pendingSavedRouteCannotRestoreReplacedPrimaryHost() {
+        FakeDiscoveryService hostService, firstService, clientService;
+        NearbyDevices host(&hostService, QHostAddress::LocalHost), first(&firstService, QHostAddress::LocalHost);
+        const QString scope(64, 'a');
+        const auto credentials = localPairingCredentialsFixture(scope);
+        host.setIdentity(scope, "old-host", "Old host", "pc", true);
+        host.setCredentials(credentials, true, "old-host");
+        first.setIdentity(scope, "first", "First", "pc", true);
+        first.setCredentials(credentials, false, "old-host");
+        hostService.announceTo(firstService);
+        const auto routes = first.connectionHints("old-host");
+        CTEST_COMPARE(routes.size(), 1);
+        first.clear();
+
+        NearbyDevices client(&clientService, QHostAddress::LocalHost);
+        client.setIdentity(scope, "desktop", "Desktop", "pc", true);
+        client.setCredentials(credentials, false, "old-host");
+        client.resumeHost("old-host", routes);
+        // The request contains a valid old binding, but the account changes
+        // before the host's signed response is delivered to this client.
+        client.setCredentials(credentials, false, "new-host");
+        CTEST_WAIT_COMPARE(host.devices().size(), 1);
+        helper_ctest::processFor(150);
+        CTEST_CHECK(client.devices().isEmpty());
+
+        // Rejecting the obsolete response must not prevent the replacement
+        // host from completing its own fresh challenge on a known route.
+        FakeDiscoveryService replacementService, routeService;
+        NearbyDevices replacement(&replacementService, QHostAddress::LocalHost), route(&routeService, QHostAddress::LocalHost);
+        replacement.setIdentity(scope, "new-host", "New host", "pc", true);
+        replacement.setCredentials(credentials, true, "new-host");
+        route.setIdentity(scope, "route-reader", "Route reader", "pc", true);
+        route.setCredentials(credentials, false, "new-host");
+        replacementService.announceTo(routeService);
+        const auto replacementRoutes = route.connectionHints("new-host");
+        CTEST_COMPARE(replacementRoutes.size(), 1);
+        client.resumeHost("new-host", replacementRoutes);
+        CTEST_WAIT_COMPARE(client.devices().size(), 1);
+        CTEST_COMPARE(client.devices().first().toMap().value("id").toString(), QString("new-host"));
+        CTEST_CHECK(client.devices().first().toMap().value("verified").toBool());
     }
     void hostConnectionIsPersistedAndBoundToTheAccountDrive() {
         AccountServer authority; CTEST_CHECK(authority.server.listen(QHostAddress::LocalHost));
@@ -564,6 +888,159 @@ public:
         CTEST_CHECK(account.pairingCredentials().isEmpty());
         for (const auto &request : authority.requests) CTEST_CHECK(request.value("intent") != "pairing");
     }
+    // A proof returned by the account server in this run already includes the
+    // relay advertisement. Starting discovery must not fetch it twice; after
+    // discovery stops, a subsequent start must still discover changed routes.
+    void freshPairingProofAvoidsRedundantManagedRelayDiscovery() {
+        AccountServer authority; CTEST_CHECK(authority.server.listen(QHostAddress::LocalHost));
+        authority.relayPath = "/Account/SocietyRelay";
+        MemorySessionStore state; AccountSession account(authority.url(), &state, nullptr);
+        CTEST_CHECK(account.login("builder@example.com", "FixtureOnly1!"));
+        CTEST_WAIT_DEFAULT(account.signedIn() && !account.busy());
+        account.requestPairingCredentials();
+        CTEST_WAIT_DEFAULT(!account.pairingCredentials().isEmpty());
+        CTEST_COMPARE(account.pairingCredentials().value("relayEndpoint").toString(), authority.relayPath);
+        helper_ctest::processFor(150);
+        const auto relevant = [&] {
+            int count = 0;
+            for (const auto &request : authority.requests)
+                if (request.value("intent") == "pairing" || request.value("intent") == "refresh") ++count;
+            return count;
+        };
+        const auto before = relevant();
+        account.setManagedRelayDiscoveryEnabled(true);
+        auto *timer = account.findChild<QTimer *>(QStringLiteral("AccountSession.managedRelayDiscovery"));
+        helper_ctest::processFor(200);
+        CTEST_COMPARE(relevant(), before);
+        CTEST_CHECK(timer && timer->isActive());
+        CTEST_CHECK(timer->interval() > 0 && timer->interval() <= 900000);
+        timer->start(1); CTEST_WAIT_VERIFY(relevant() == before + 1, 4000);
+        CTEST_WAIT_VERIFY(timer->isActive() && timer->interval() == 900000, 4000);
+        account.setManagedRelayDiscoveryEnabled(false); CTEST_CHECK(!timer->isActive());
+        authority.relayPath = "/Account/ReplacementRelay";
+        account.setManagedRelayDiscoveryEnabled(true);
+        CTEST_WAIT_VERIFY(account.pairingCredentials().value("relayEndpoint").toString() == authority.relayPath, 4000);
+        CTEST_COMPARE(relevant(), before + 2);
+        account.setManagedRelayDiscoveryEnabled(false);
+    }
+    // A restored account may obtain a new proof before its owning runtime
+    // enables the relay. It must still verify the account, then keep the
+    // remaining normal discovery interval instead of scheduling a retry.
+    void restoredAccountRetainsFreshDiscoveryAfterVerification() {
+        AccountServer authority; CTEST_CHECK(authority.server.listen(QHostAddress::LocalHost));
+        authority.relayPath = "/Account/SocietyRelay";
+        MemorySessionStore state;
+        {
+            AccountSession original(authority.url(), &state, nullptr);
+            CTEST_CHECK(original.login("builder@example.com", "FixtureOnly1!"));
+            CTEST_WAIT_DEFAULT(original.signedIn() && !original.busy());
+            helper_ctest::processFor(150);
+        }
+        AccountSession restored(authority.url(), &state, nullptr);
+        CTEST_WAIT_DEFAULT(restored.signedIn() && !restored.busy());
+        authority.requests.clear();
+        restored.requestPairingCredentials();
+        CTEST_WAIT_DEFAULT(!restored.pairingCredentials().isEmpty());
+        const auto pairings = [&] {
+            int count = 0;
+            for (const auto &request : authority.requests) if (request.value("intent") == "pairing") ++count;
+            return count;
+        };
+        CTEST_COMPARE(pairings(), 1);
+        restored.setManagedRelayDiscoveryEnabled(true);
+        auto *timer = restored.findChild<QTimer *>(QStringLiteral("AccountSession.managedRelayDiscovery"));
+        CTEST_WAIT_VERIFY(([&] {
+            for (const auto &request : authority.requests) if (request.value("intent") == "refresh") return true;
+            return false;
+        })() && !restored.busy(), 4000);
+        CTEST_CHECK(timer && timer->isActive());
+        CTEST_CHECK(timer->interval() > 60000 && timer->interval() <= 900000);
+        CTEST_COMPARE(pairings(), 1);
+        restored.setManagedRelayDiscoveryEnabled(false);
+    }
+    // A response without a relay is valid for LAN pairing, but it cannot tell
+    // whether the account server has since made a WAN route available.
+    void missingRelayAdvertisementIsRediscoveredOnEnable() {
+        AccountServer authority; CTEST_CHECK(authority.server.listen(QHostAddress::LocalHost));
+        MemorySessionStore state; AccountSession account(authority.url(), &state, nullptr);
+        CTEST_CHECK(account.login("builder@example.com", "FixtureOnly1!"));
+        CTEST_WAIT_DEFAULT(account.signedIn() && !account.busy());
+        account.requestPairingCredentials();
+        CTEST_WAIT_DEFAULT(!account.pairingCredentials().isEmpty());
+        CTEST_CHECK(!account.pairingCredentials().contains("relayEndpoint"));
+        authority.relayPath = "/Account/SocietyRelay";
+        account.setManagedRelayDiscoveryEnabled(true);
+        CTEST_WAIT_VERIFY(account.pairingCredentials().value("relayEndpoint").toString() == authority.relayPath, 4000);
+        account.setManagedRelayDiscoveryEnabled(false);
+    }
+    // A cached account snapshot is usable offline but is not a fresh server
+    // verification. Enabling the managed relay must verify it once and then
+    // obtain the account's current endpoint without requiring another login.
+    void restoredAccountVerifiesBeforeManagedRelayDiscovery() {
+        AccountServer authority; CTEST_CHECK(authority.server.listen(QHostAddress::LocalHost));
+        MemorySessionStore state;
+        {
+            AccountSession original(authority.url(), &state, nullptr);
+            CTEST_CHECK(original.login("builder@example.com", "FixtureOnly1!"));
+            CTEST_WAIT_DEFAULT(original.signedIn() && !original.busy());
+            original.requestPairingCredentials();
+            CTEST_WAIT_DEFAULT(!original.pairingCredentials().isEmpty());
+            CTEST_CHECK(!original.pairingCredentials().contains("relayEndpoint"));
+            helper_ctest::processFor(100);
+        }
+        authority.requests.clear();
+        AccountSession restored(authority.url(), &state, nullptr);
+        CTEST_WAIT_DEFAULT(restored.signedIn() && !restored.busy());
+        CTEST_WAIT_DEFAULT(!restored.pairingCredentials().isEmpty());
+        CTEST_CHECK(!restored.pairingCredentials().contains("relayEndpoint"));
+        authority.requests.clear(); helper_ctest::processFor(150);
+        for (const auto &request : authority.requests) CTEST_CHECK(request.value("intent") != "refresh");
+        authority.requests.clear(); authority.relayPath = "/Account/SocietyRelay";
+        restored.setManagedRelayDiscoveryEnabled(true);
+        CTEST_WAIT_VERIFY(restored.pairingCredentials().value("relayEndpoint").toString() == authority.relayPath, 4000);
+        int refreshes = 0, pairings = 0;
+        for (const auto &request : authority.requests) {
+            if (request.value("intent") == "refresh") ++refreshes;
+            if (request.value("intent") == "pairing") ++pairings;
+        }
+        CTEST_COMPARE(refreshes, 1); CTEST_COMPARE(pairings, 1);
+        restored.setManagedRelayDiscoveryEnabled(false);
+    }
+    // An unavailable authority must retain the offline proof, retry only at
+    // the bounded deadline, and stop retrying when the runtime is suspended.
+    void restoredAccountRetriesManagedRelayVerification() {
+        AccountServer authority; CTEST_CHECK(authority.server.listen(QHostAddress::LocalHost));
+        MemorySessionStore state;
+        {
+            AccountSession original(authority.url(), &state, nullptr);
+            CTEST_CHECK(original.login("builder@example.com", "FixtureOnly1!"));
+            CTEST_WAIT_DEFAULT(original.signedIn() && !original.busy());
+            original.requestPairingCredentials(); CTEST_WAIT_DEFAULT(!original.pairingCredentials().isEmpty());
+            helper_ctest::processFor(100);
+        }
+        authority.requests.clear(); authority.status = 503; authority.relayPath = "/Account/SocietyRelay";
+        AccountSession restored(authority.url(), &state, nullptr);
+        restored.setManagedRelayDiscoveryEnabled(true); // Also cover enablement during restore.
+        const auto refreshes = [&] {
+            int count = 0;
+            for (const auto &request : authority.requests) if (request.value("intent") == "refresh") ++count;
+            return count;
+        };
+        CTEST_WAIT_DEFAULT(refreshes() == 1 && !restored.busy());
+        CTEST_CHECK(restored.signedIn());
+        CTEST_WAIT_DEFAULT(!restored.pairingCredentials().isEmpty());
+        CTEST_CHECK(!restored.pairingCredentials().contains("relayEndpoint"));
+        auto *timer = restored.findChild<QTimer *>(QStringLiteral("AccountSession.managedRelayDiscovery"));
+        CTEST_CHECK(timer && timer->isActive()); CTEST_COMPARE(timer->interval(), 60000);
+        helper_ctest::processFor(150); CTEST_COMPARE(refreshes(), 1);
+        authority.status = 200; timer->start(1);
+        CTEST_WAIT_VERIFY(restored.pairingCredentials().value("relayEndpoint").toString() == authority.relayPath, 4000);
+        CTEST_COMPARE(refreshes(), 2);
+        CTEST_COMPARE(timer->interval(), 900000);
+        restored.setManagedRelayDiscoveryEnabled(false); CTEST_CHECK(!timer->isActive());
+        const auto requestCount = authority.requests.size();
+        timer->start(1); helper_ctest::processFor(100); CTEST_COMPARE(authority.requests.size(), requestCount);
+    }
     void accountProofRejectsTamperingExpiryAndCrossAccount() {
         AccountServer authority; CTEST_CHECK(authority.server.listen(QHostAddress::LocalHost));
         MemorySessionStore state; AccountSession account(authority.url(), &state, nullptr);
@@ -607,7 +1084,8 @@ public:
         CTEST_CHECK(account.manager()->account()->societyContainerDrive().isEmpty());
     }
 
-    void downloadsAndUploadsWithoutASocietyApplicationProcess(bool useRelay, bool verifyDirect) {
+    void downloadsAndUploadsWithoutASocietyApplicationProcess(bool useRelay, bool verifyDirect, bool catalogOnly = false,
+                                                               bool readOnly = false, bool listOnly = false) {
         AccountServer authority; CTEST_CHECK(authority.server.listen(QHostAddress::LocalHost)); CTEST_CHECK(!authority.profile.isEmpty());
         MemorySessionStore state; AccountSession account(authority.url(), &state, nullptr);
         auto device = account.manager()->deviceInfo(); device["id"] = QString(64, '2');
@@ -616,13 +1094,33 @@ public:
         CTEST_WAIT_DEFAULT(!account.busy());
         QTemporaryDir hostRoot((society_test::root(QString::fromUtf8(CLIENT_TEST_DIRECTORY)) + QStringLiteral("/host-XXXXXX.societycontainer"))), phoneRoot((society_test::root(QString::fromUtf8(CLIENT_TEST_DIRECTORY)) + QStringLiteral("/phone-XXXXXX.societycontainer")));
         CTEST_CHECK(iiSocietyContainer::SocietyDrive::create(hostRoot.path())); CTEST_CHECK(iiSocietyContainer::SocietyDrive::create(phoneRoot.path()));
-        QFile model(hostRoot.filePath("Models/model.safetensors")); CTEST_CHECK(model.open(QIODevice::WriteOnly)); model.write(QByteArray(800123, 'm')); model.close();
+        const bool compact = catalogOnly || readOnly || listOnly;
+        const qint64 modelSize = catalogOnly || listOnly ? 8 : readOnly ? iiSocietyHelper::Sync::Replica::ChunkBytes + 3 : 800123;
+        QFile model(hostRoot.filePath("Models/model.safetensors")); CTEST_CHECK(model.open(QIODevice::WriteOnly)); model.write(QByteArray(modelSize, 'm')); model.close();
+        if (compact) { QFile empty(hostRoot.filePath("Files/empty.txt")); CTEST_CHECK(empty.open(QIODevice::WriteOnly)); }
+        if (catalogOnly) {
+            // UTF-8 order differs from UTF-16 order for these two names.
+            const auto privateUse = QString(QChar(0xe000)), emoji = QString::fromUtf8("\xf0\x9f\x98\x80");
+            for (const auto &name : {privateUse, emoji}) {
+                QFile file(hostRoot.filePath("Files/" + name + ".txt")); CTEST_CHECK(file.open(QIODevice::WriteOnly));
+                CTEST_COMPARE(file.write("x"), qint64(1));
+            }
+        }
+        if (listOnly) {
+            CTEST_CHECK(QDir().mkpath(hostRoot.filePath("Files/list-fixture")));
+            CTEST_CHECK(QDir().mkpath(hostRoot.filePath("Files/empty-directory")));
+            const auto privateUse = QString(QChar(0xe000)), emoji = QString::fromUtf8("\xf0\x9f\x98\x80");
+            for (const auto &name : {QString("a"), QString("b"), emoji, privateUse}) {
+                QFile file(hostRoot.filePath("Files/list-fixture/" + name)); CTEST_CHECK(file.open(QIODevice::WriteOnly));
+                CTEST_COMPARE(file.write("x"), qint64(1));
+            }
+        }
         CTEST_CHECK(QDir().mkpath(hostRoot.filePath("Files/nested % #")));
         const QMap<QString, QByteArray> downloadFiles{{"Files/nested % #/document.iisc", QByteArray(600123, 'f')},
             {"Generation History/download.png", QByteArray(700123, 'h')}, {"Files/cancel.bin", QByteArray(900123, 'c')},
             {"Files/corrupt.bin", QByteArray(900123, 'o')}, {"Files/switch.bin", QByteArray(900123, 's')},
             {"Files/legacy.bin", QByteArray(300123, 'l')}};
-        for (auto it = downloadFiles.cbegin(); it != downloadFiles.cend(); ++it) {
+        if (!compact) for (auto it = downloadFiles.cbegin(); it != downloadFiles.cend(); ++it) {
             QFile file(hostRoot.filePath(it.key())); CTEST_CHECK(file.open(QIODevice::WriteOnly)); CTEST_COMPARE(file.write(it.value()), it.value().size());
         }
         const auto hostId = QString(64, '1'); const auto phoneId = device.value("id").toString(); const auto scope = authority.scope();
@@ -634,7 +1132,11 @@ public:
         CTEST_WAIT_COMPARE(account.manager()->account()->societyContainerDrive().value("hostDeviceId").toString(), hostId);
         // Fixture for the one-time Society setup: bind to the authenticated
         // host and receive its storage map, without downloading its payload.
-        {
+        if (compact) {
+            // Direct browsing does not need a second initialized replica or
+            // multi-megabyte transfer fixtures to exercise catalog pages.
+            iiSocietyHelper::Sync::Replica host; CTEST_CHECK(host.open(hostRoot.path(), scope)); CTEST_CHECK(host.scan());
+        } else {
             iiSocietyHelper::Sync::Replica host, phone;
             CTEST_CHECK(host.open(hostRoot.path(), scope)); CTEST_CHECK(phone.open(phoneRoot.path(), scope));
             iiSocietyHelper::Sync::Synchronizer initial(&phone); initial.setContentPolicy(iiSocietyHelper::Sync::Synchronizer::ContentPolicy::MetadataFirst);
@@ -652,7 +1154,8 @@ public:
         hosting.setPeers({phoneId}, {});
         QSet<QString> authorizedSessions{phoneId};
         iiWebServer::Peer host;
-        int inspectionFaults = 0, injectedFaults = 0;
+        int inspectionFaults = 0, injectedFaults = 0, readFault = 0, catalogFault = 0, catalogContinuations = 0, listFault = 0;
+        DirectListRetryProbe listRetry;
         const auto handle = [&](const QString &peer, const QJsonObject &payload) {
             if (payload.value("op") == "society.generation")
                 return QJsonObject{{"ok", true}, {"peer", peer}, {"echo", payload}};
@@ -666,7 +1169,92 @@ public:
             // authenticated account peer. Direct clients need not advertise a
             // hosted file service in the relay's host directory.
             authorizedSessions.insert(peer); hosting.setPeers(authorizedSessions.values(), {});
-            return hosting.handle(peer, payload);
+            if (listRetry.enabled && message.value("action") == "drive.list") {
+                listRetry.envelopes.append(payload);
+                if (listRetry.remaining > 0) {
+                    --listRetry.remaining;
+                    return QJsonObject{{"ok", true}, {"result", QJsonObject{{"ok", false}, {"error", "drive_directory_changed"}}}};
+                }
+                return QJsonObject{{"ok", true}, {"result", listRetry.success}};
+            }
+            auto response = hosting.handle(peer, payload);
+            auto result = response.value("result").toObject();
+            if (listFault && message.value("action") == "drive.list" && !response.value("pending").toBool()
+                && (!response.value("ok").toBool() || !result.value("ok").toBool()))
+                qWarning().noquote() << "direct-list host rejection:" << QJsonDocument(response).toJson(QJsonDocument::Compact);
+            if (message.value("action") == "drive.catalog" && !message.value("cursor").toString().isEmpty()
+                && result.value("ok").toBool()) ++catalogContinuations;
+            if (readFault && message.value("action") == "drive.read" && result.value("ok").toBool()) {
+                switch (readFault) {
+                case 1: result.insert("path", "models/other.safetensors"); break;
+                case 2: result.insert("offset", "1"); break;
+                case 3: result.insert("version", "different-version"); break;
+                case 4: result.insert("size", "1"); break;
+                case 5: result.insert("eof", true); break;
+                case 6: result.remove("data"); break;
+                case 7: result.insert("data", "?"); break;
+                case 8: result.insert("data", ""); break;
+                case 9: result.insert("kind", "directory"); break;
+                case 10: result.insert("size", "9007199254740992"); break;
+                case 11: result.insert("eof", "false"); break;
+                }
+                readFault = 0; response.insert("result", result);
+            }
+            if (listFault == 18 && message.value("action") == "drive.list" && result.value("ok").toBool()) {
+                listFault = 0;
+                response.insert("result", QJsonObject{{"ok", false}, {"error", "unsupported_or_unavailable_entry"}});
+                return response;
+            }
+            if (listFault && message.value("action") == "drive.list" && result.value("ok").toBool()) {
+                auto entries = result.value("entries").toArray();
+                auto first = entries.isEmpty() ? QJsonObject{} : entries.first().toObject();
+                switch (listFault) {
+                case 1: result.remove("entries"); break;
+                case 2: result.remove("nextCursor"); break;
+                case 3: result.insert("nextCursor", 1); break;
+                case 4: result.insert("version", 1); break;
+                case 5: first.insert("path", "files/outside"); entries[0] = first; break;
+                case 6: first.insert("name", "different"); entries[0] = first; break;
+                case 7: first.insert("kind", "socket"); entries[0] = first; break;
+                case 8: first.insert("size", "-1"); entries[0] = first; break;
+                case 9: first.remove("version"); entries[0] = first; break;
+                case 10: entries[1] = entries[0]; break;
+                case 11: { const QJsonValue previous = entries[0]; entries[0] = entries[1]; entries[1] = previous; break; }
+                case 12: result.insert("nextCursor", "skipped"); break;
+                case 13: entries = {}; result.insert("nextCursor", "skipped"); break;
+                case 14: result.insert("version", "different-version"); break;
+                case 15: while (entries.size() > 2) entries.removeLast(); result.insert("nextCursor", entries.last().toObject().value("name")); break;
+                case 16: first.insert("name", message.value("cursor"));
+                         first.insert("path", message.value("path").toString() + '/' + message.value("cursor").toString()); entries[0] = first; break;
+                case 17: first.insert("name", "a/nested");
+                         first.insert("path", message.value("path").toString() + "/a/nested"); entries[0] = first; break;
+                case 20: entries.removeLast(); break;
+                case 21: entries[1] = entries[0]; break;
+                case 22: result.insert("nextCursor", "files"); break;
+                case 23: result.insert("version", "different-container"); break;
+                }
+                if (listFault != 1) result.insert("entries", entries);
+                listFault = 0; response.insert("result", result);
+            }
+            if (catalogFault && message.value("action") == "drive.catalog" && result.value("ok").toBool()) {
+                auto entries = result.value("entries").toArray();
+                const auto last = entries.isEmpty() ? QString() : entries.last().toObject().value("path").toString();
+                qsizetype remove = -1;
+                for (qsizetype i = 0; i < entries.size(); ++i)
+                    if (entries[i].toObject().value("kind") == "file") { remove = i; break; }
+                if (remove >= 0 && entries.size() >= 3 && !last.isEmpty()) {
+                    if (catalogFault == 3) {
+                        while (entries.size() > 2) entries.removeLast();
+                        result.insert("nextCursor", entries.last().toObject().value("path"));
+                    } else {
+                        entries.removeAt(remove);
+                        if (catalogFault == 1) result.insert("nextCursor", last + "z");
+                        else { const QJsonValue first = entries[0]; entries[0] = entries[1]; entries[1] = first; }
+                    }
+                    result.insert("entries", entries); catalogFault = 0; response.insert("result", result);
+                }
+            }
+            return response;
         };
         iiWebServer::PeerOptions options; options.relayUrl = endpoint; options.credential = "fixture";
         options.peerId = hostId; options.name = "Society host"; options.service = "com.iisacc.society.files"; options.localEnabled = false;
@@ -699,7 +1287,9 @@ public:
             announcements.start(50);
         }
         if (verifyDirect) {
-            verifyDirectHostAccess(account, discovery, hostRoot, inspectionFaults, injectedFaults);
+            verifyDirectHostAccess(account, discovery, hostRoot, inspectionFaults, injectedFaults, readFault, catalogFault,
+                                   catalogContinuations, listFault, listRetry, catalogOnly, readOnly, listOnly);
+            if (compact) { hosting.closeAndWait(); host.stop(); relay.stop(); return; }
         }
         verifyNativeFileDownloads(account, discovery, hostDiscovery, hostRoot, phoneRoot);
         QTemporaryDir localRoot((society_test::root(QString::fromUtf8(CLIENT_TEST_DIRECTORY)) + QStringLiteral("/local-generation-XXXXXX"))); CTEST_CHECK(localRoot.isValid());
@@ -755,17 +1345,34 @@ int main(int argc, char** argv)
     runner.run("sessionRecordRevisionTracksReplacementAndRevocation", [&] { FlushDeferredDeletes cleanup; tests.sessionRecordRevisionTracksReplacementAndRevocation(); });
     runner.run("stateRemovalAcceptsMissingLegacyEntry", [&] { FlushDeferredDeletes cleanup; tests.stateRemovalAcceptsMissingLegacyEntry(); });
     runner.run("stateRemovalReportsTombstoneFailure", [&] { FlushDeferredDeletes cleanup; tests.stateRemovalReportsTombstoneFailure(); });
+    runner.run("verifiedDiscoveryOutranksInvalidCopies", [&] { FlushDeferredDeletes cleanup; tests.verifiedDiscoveryOutranksInvalidCopies(); });
     runner.run("savedHostRoutesReconnectWithoutBonjourAndRequireFreshProof", [&] { FlushDeferredDeletes cleanup; tests.savedHostRoutesReconnectWithoutBonjourAndRequireFreshProof(); });
+    runner.run("savedDesktopHostRoutesRequireFreshAccountProof", [&] { FlushDeferredDeletes cleanup; tests.savedDesktopHostRoutesRequireFreshAccountProof(); });
+    runner.run("pendingSavedRouteCannotRestoreReplacedPrimaryHost", [&] { FlushDeferredDeletes cleanup; tests.pendingSavedRouteCannotRestoreReplacedPrimaryHost(); });
     runner.run("hostConnectionIsPersistedAndBoundToTheAccountDrive", [&] { FlushDeferredDeletes cleanup; tests.hostConnectionIsPersistedAndBoundToTheAccountDrive(); });
     runner.run("nativeDiscoveryLifecycleWithoutNetwork", [&] { FlushDeferredDeletes cleanup; tests.nativeDiscoveryLifecycleWithoutNetwork(); });
     runner.run("localServiceEnforcesDeviceAndCurrentEntitlement", [&] { FlushDeferredDeletes cleanup; tests.localServiceEnforcesDeviceAndCurrentEntitlement(); });
     runner.run("pairingRequestedDuringRestoreIsRetriedAfterRestore", [&] { FlushDeferredDeletes cleanup; tests.pairingRequestedDuringRestoreIsRetriedAfterRestore(); });
     runner.run("pairingRequestedDuringRestoreIsDiscardedOnLogout", [&] { FlushDeferredDeletes cleanup; tests.pairingRequestedDuringRestoreIsDiscardedOnLogout(); });
+    runner.run("freshPairingProofAvoidsRedundantManagedRelayDiscovery", [&] { FlushDeferredDeletes cleanup; tests.freshPairingProofAvoidsRedundantManagedRelayDiscovery(); });
+    runner.run("restoredAccountRetainsFreshDiscoveryAfterVerification", [&] { FlushDeferredDeletes cleanup; tests.restoredAccountRetainsFreshDiscoveryAfterVerification(); });
+    runner.run("missingRelayAdvertisementIsRediscoveredOnEnable", [&] { FlushDeferredDeletes cleanup; tests.missingRelayAdvertisementIsRediscoveredOnEnable(); });
+    runner.run("restoredAccountVerifiesBeforeManagedRelayDiscovery", [&] { FlushDeferredDeletes cleanup; tests.restoredAccountVerifiesBeforeManagedRelayDiscovery(); });
+    runner.run("restoredAccountRetriesManagedRelayVerification", [&] { FlushDeferredDeletes cleanup; tests.restoredAccountRetriesManagedRelayVerification(); });
     runner.run("accountProofRejectsTamperingExpiryAndCrossAccount", [&] { FlushDeferredDeletes cleanup; tests.accountProofRejectsTamperingExpiryAndCrossAccount(); });
     runner.run("accountSessionAutomaticallyFetchesItsDriveLocation", [&] { FlushDeferredDeletes cleanup; tests.accountSessionAutomaticallyFetchesItsDriveLocation(); });
     runner.run("downloadsAndUploadsWithoutASocietyApplicationProcess:saved-server", [&] { FlushDeferredDeletes cleanup; tests.downloadsAndUploadsWithoutASocietyApplicationProcess(true, true); });
     runner.run("downloadsAndUploadsWithoutASocietyApplicationProcess:automatic-local-network", [&] { FlushDeferredDeletes cleanup; tests.downloadsAndUploadsWithoutASocietyApplicationProcess(false, true); });
     runner.run("downloadsAndUploadsWithoutASocietyApplicationProcess:gateway-relay", [&] { FlushDeferredDeletes cleanup; tests.downloadsAndUploadsWithoutASocietyApplicationProcess(true, false); });
     runner.run("downloadsAndUploadsWithoutASocietyApplicationProcess:gateway-lan", [&] { FlushDeferredDeletes cleanup; tests.downloadsAndUploadsWithoutASocietyApplicationProcess(false, false); });
+    // Keep these focused fixtures independently selectable without extending
+    // the existing full session's 29-case timing budget.
+    if (argc == 2) {
+        runner.run("directHostRejectsMalformedCatalog", [&] { FlushDeferredDeletes cleanup; tests.downloadsAndUploadsWithoutASocietyApplicationProcess(true, true, true); });
+        runner.run("directHostRejectsMalformedReads:relay", [&] { FlushDeferredDeletes cleanup; tests.downloadsAndUploadsWithoutASocietyApplicationProcess(true, true, false, true); });
+        runner.run("directHostRejectsMalformedReads:lan", [&] { FlushDeferredDeletes cleanup; tests.downloadsAndUploadsWithoutASocietyApplicationProcess(false, true, false, true); });
+        runner.run("directHostRejectsMalformedLists:relay", [&] { FlushDeferredDeletes cleanup; tests.downloadsAndUploadsWithoutASocietyApplicationProcess(true, true, false, false, true); });
+        runner.run("directHostRejectsMalformedLists:lan", [&] { FlushDeferredDeletes cleanup; tests.downloadsAndUploadsWithoutASocietyApplicationProcess(false, true, false, false, true); });
+    }
     return runner.result();
 }

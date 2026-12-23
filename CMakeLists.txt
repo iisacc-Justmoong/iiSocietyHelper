@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.24)
-project(iiSocietyHelper VERSION 0.12.0 LANGUAGES CXX)
+project(iiSocietyHelper VERSION 0.13.0 LANGUAGES CXX)
 include(./cmake/ModuleImports.cmake)
 if(EMSCRIPTEN)
     set_property(GLOBAL PROPERTY TARGET_SUPPORTS_SHARED_LIBS TRUE)
@@ -143,6 +143,11 @@ endforeach()
 if(BUILD_TESTING)
     add_test(NAME iiSocietyHelper.SourceLayout COMMAND ${CMAKE_COMMAND}
         "-DSOURCE_ROOT=${CMAKE_CURRENT_SOURCE_DIR}" -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/source_layout.cmake")
+    add_executable(iiSocietyHelper_atomic_lease_tests tests/client/atomic_lease.cpp)
+    target_compile_features(iiSocietyHelper_atomic_lease_tests PRIVATE cxx_std_23)
+    target_link_libraries(iiSocietyHelper_atomic_lease_tests PRIVATE Threads::Threads)
+    add_test(NAME iiSocietyHelper.AtomicLease COMMAND iiSocietyHelper_atomic_lease_tests)
+    set_tests_properties(iiSocietyHelper.AtomicLease PROPERTIES TIMEOUT 20)
     if(UNIX AND NOT CMAKE_CROSSCOMPILING)
         add_executable(iiSocietyHelper_resident_native_tests tests/client/resident_native.cpp)
         target_link_libraries(iiSocietyHelper_resident_native_tests PRIVATE iiSocietyHelperNative::ResidentClient Threads::Threads)
@@ -162,6 +167,12 @@ if(NOT IISOCIETYHELPER_BUILD_CORE)
 endif()
 find_package(iiWebServer 0.6.0 CONFIG REQUIRED)
 find_package(iiFileProviderTemporary CONFIG REQUIRED)
+find_package(iiFileProviderCatalog 0.8 CONFIG REQUIRED)
+get_target_property(_iisociety_catalog_definitions iiFileProvider::Catalog INTERFACE_COMPILE_DEFINITIONS)
+if(NOT "IISDK_IMPORT_IIFILEPROVIDER_DIRECTORY_METADATA=1" IN_LIST _iisociety_catalog_definitions OR
+   NOT "IISDK_IMPORT_IIFILEPROVIDER_REPLICA_BINDING=1" IN_LIST _iisociety_catalog_definitions)
+    message(FATAL_ERROR "iiSocietyHelper requires iiFileProvider replica metadata binding support")
+endif()
 find_package(Qt6 6.8.3 EXACT REQUIRED COMPONENTS Core Gui Sql Network)
 if(BUILD_TESTING AND NOT CMAKE_CROSSCOMPILING)
     add_executable(iiSocietyHelperWorkspacePathTests tests/workspace_path.cpp)
@@ -199,9 +210,25 @@ iisociety_check_provider_runtime_collision(iiWebServer::iiWebServer
 set(CMAKE_AUTOMOC ON)
 
 set(helper_library_type SHARED)
-add_library(iiSocietyHelper ${helper_library_type} src/Core/iiSocietyHelper.cpp src/Core/iiSocietyHelper.h src/Core/Helper.cpp src/Files/FileSystem.cpp src/Storage/Managed/ManagedStorage.cpp src/Storage/Managed/ManagedFileOperation_p.h src/Storage/Canvas/CanvasStorage.cpp src/Storage/Generation/GenerationStorage.cpp src/Media/MediaExport.cpp src/Delivery/DeliveryStore.cpp src/Delivery/DeliveryStore.h src/Objects/ObjectCodec.cpp src/Delivery/LocalDirectory.cpp src/Delivery/LocalDirectory.h)
+# Static iOS Qt must be linked into the application only once: a dynamic
+# helper would give its account and storage objects a separate Qt runtime.
 if(CMAKE_SYSTEM_NAME STREQUAL "iOS")
-    set_target_properties(iiSocietyHelper PROPERTIES FRAMEWORK TRUE)
+    set(helper_library_type STATIC)
+endif()
+if(BUILD_TESTING AND CMAKE_SYSTEM_NAME STREQUAL "iOS")
+    add_test(NAME iiSocietyHelper.IosQtAdapterStatic COMMAND "${CMAKE_COMMAND}"
+        "-DTARGET_TYPE=$<TARGET_PROPERTY:iiSocietyHelper,TYPE>"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/ios_qt_target_type.cmake")
+endif()
+add_library(iiSocietyHelper ${helper_library_type} src/Core/iiSocietyHelper.cpp src/Core/iiSocietyHelper.h src/Core/Helper.cpp src/Files/FileSystem.cpp src/Storage/Managed/ManagedStorage.cpp src/Storage/Managed/ManagedFileOperation_p.h src/Storage/Canvas/CanvasStorage.cpp src/Storage/Generation/GenerationStorage.cpp src/Media/MediaExport.cpp src/Delivery/DeliveryStore.cpp src/Delivery/DeliveryStore.h src/Objects/ObjectCodec.cpp src/Delivery/LocalDirectory.cpp src/Delivery/LocalDirectory.h)
+if(CMAKE_SYSTEM_NAME STREQUAL "iOS" AND helper_library_type STREQUAL "SHARED")
+    set_target_properties(iiSocietyHelper PROPERTIES FRAMEWORK TRUE
+        MACOSX_FRAMEWORK_IDENTIFIER "com.iisacc.iiSocietyHelper")
+    if(BUILD_TESTING)
+        add_test(NAME iiSocietyHelper.ios_framework_identifier COMMAND "${CMAKE_COMMAND}"
+            "-DBUNDLE=$<TARGET_BUNDLE_DIR:iiSocietyHelper>" "-DEXPECTED=com.iisacc.iiSocietyHelper"
+            -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/ios_framework_identifier.cmake")
+    endif()
 elseif(EMSCRIPTEN)
     target_compile_options(iiSocietyHelper PRIVATE -fPIC)
     target_link_options(iiSocietyHelper PRIVATE -sSIDE_MODULE=1)
@@ -213,17 +240,19 @@ target_sources(iiSocietyHelper PRIVATE
     src/Client/ResidentClient.h src/Client/ResidentClient.cpp
     src/Account/AccountSession.h src/Account/AccountSession.cpp src/Discovery/DeviceInfo.h src/Discovery/DeviceInfo.cpp
     src/Discovery/DiscoveryService.h src/Discovery/NearbyDevices.h src/Discovery/NearbyDevices.cpp src/Discovery/AutomaticPairing.h src/Discovery/AutomaticPairing.cpp
-    src/Storage/PairingCredentials.h src/Storage/PairingCredentials.cpp src/Discovery/HybridDiscoveryService.cpp
+    src/Storage/PairingCredentials.h src/Storage/PairingCredentials.cpp
+    src/Discovery/HybridDiscoveryService.h src/Discovery/HybridDiscoveryService.cpp src/Discovery/DiscoveryFactory.cpp
+    src/Discovery/LanBeaconDiscovery.h src/Discovery/LanBeaconDiscovery.cpp
     src/Storage/GroupSessionStore.h src/Storage/GroupSessionStore.cpp src/Storage/StateCrypto.h src/Storage/StateCrypto.cpp src/Core/Export.h)
 add_library(iiSocietyHelper::iiSocietyHelper ALIAS iiSocietyHelper)
 target_compile_features(iiSocietyHelper PUBLIC cxx_std_23)
-target_compile_definitions(iiSocietyHelper PRIVATE IISOCIETYHELPER_BUILDING_LIBRARY SOCIETY_APP_VERSION="${PROJECT_VERSION}")
+target_compile_definitions(iiSocietyHelper PRIVATE IISOCIETYHELPER_BUILDING_LIBRARY)
 if(helper_library_type STREQUAL "STATIC")
     target_compile_definitions(iiSocietyHelper PUBLIC IISOCIETYHELPER_STATIC)
 endif()
 target_link_libraries(iiSocietyHelper PUBLIC Qt6::Core Qt6::Sql
     iiSocietyContainer::iiSocietyContainer iiSharedCanvas::Core iiAccountManager::iiAccountManager Qt6::Network Qt6::Gui iiWebServer::iiWebServer)
-target_link_libraries(iiSocietyHelper PRIVATE iiFileProvider::iiFileProvider iiSocietyHelper::Monitoring iiFileProvider::Temporary)
+target_link_libraries(iiSocietyHelper PRIVATE iiFileProvider::iiFileProvider iiSocietyHelper::Monitoring iiFileProvider::Temporary iiFileProvider::Catalog)
 target_link_libraries(iiSocietyHelper PRIVATE Threads::Threads)
 if(WIN32)
     target_link_libraries(iiSocietyHelper PRIVATE advapi32)
@@ -241,6 +270,13 @@ set_target_properties(iiSocietyHelper PROPERTIES
     CXX_VISIBILITY_PRESET hidden
     VISIBILITY_INLINES_HIDDEN YES
     INSTALL_RPATH_USE_LINK_PATH TRUE)
+# Windows does not encode SOVERSION in a DLL's loader name. The public
+# NearbyDevices layout changed in ABI 0.13, so make old and new consumers
+# request different DLLs just as they do via SOVERSION on Unix-like systems.
+if(WIN32 AND helper_library_type STREQUAL "SHARED")
+    set_target_properties(iiSocietyHelper PROPERTIES
+        OUTPUT_NAME "iiSocietyHelper-${PROJECT_VERSION_MAJOR}.${PROJECT_VERSION_MINOR}")
+endif()
 
 include(cmake/Monitoring.cmake)
 include(cmake/Sync.cmake)
@@ -280,6 +316,11 @@ if(IOS)
     target_compile_options(iiSocietyHelperCrypto PRIVATE "$<$<COMPILE_LANGUAGE:Swift>:-parse-as-library>")
     target_link_libraries(iiSocietyHelperCrypto PRIVATE "-framework CryptoKit" "-framework Foundation")
     target_link_libraries(iiSocietyHelper PRIVATE iiSocietyHelperCrypto "-framework UIKit")
+    if(helper_library_type STREQUAL "STATIC")
+        # Consumers of the static helper also need its Swift implementation.
+        install(TARGETS iiSocietyHelperCrypto EXPORT iiSocietyHelperTargets
+            ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR})
+    endif()
 elseif(ANDROID)
     set(SOCIETY_ANDROID_OPENSSL_DIR "" CACHE PATH "OpenSSL runtime directory")
     target_include_directories(iiSocietyHelper PRIVATE "${SOCIETY_ANDROID_OPENSSL_DIR}/../include")
@@ -292,9 +333,10 @@ if(ANDROID)
     target_sources(iiSocietyHelper PRIVATE src/Discovery/AndroidDiscoveryService.cpp)
 else()
     find_path(IISOCIETYHELPER_DNSSD_INCLUDE dns_sd.h PATH_SUFFIXES avahi-compat-libdns_sd REQUIRED)
-    target_sources(iiSocietyHelper PRIVATE src/Discovery/DnsSdDiscoveryService.cpp)
+    target_sources(iiSocietyHelper PRIVATE src/Discovery/DnsSdDiscoveryService.cpp
+        src/Discovery/DnsSdDiscoveryService.h src/Discovery/DnsSdFunctions.cpp src/Discovery/DnsSdFunctions.h)
     target_include_directories(iiSocietyHelper PRIVATE "${IISOCIETYHELPER_DNSSD_INCLUDE}")
-    if(NOT APPLE)
+    if(NOT APPLE AND NOT WIN32)
         find_library(IISOCIETYHELPER_DNSSD_LIBRARY NAMES dns_sd dnssd REQUIRED)
         target_link_libraries(iiSocietyHelper PRIVATE "${IISOCIETYHELPER_DNSSD_LIBRARY}")
     endif()
@@ -334,6 +376,35 @@ if(BUILD_TESTING)
     target_link_libraries(iiSocietyHelper_merged_api_tests PRIVATE iiSocietyHelper::iiSocietyHelper)
     target_compile_definitions(iiSocietyHelper_merged_api_tests PRIVATE HELPER_TEST_DIRECTORY="${CMAKE_CURRENT_SOURCE_DIR}/resources")
     iisociety_fixture_test(iiSocietyHelper.merged_api iiSocietyHelper_merged_api_tests)
+    if(NOT IOS AND NOT ANDROID AND NOT EMSCRIPTEN)
+        add_executable(iiSocietyHelper_dnssd_functions_tests tests/discovery/dnssd_functions.cpp
+            src/Discovery/DnsSdDiscoveryService.cpp src/Discovery/DnsSdDiscoveryService.h
+            src/Discovery/DnsSdFunctions.cpp src/Discovery/DnsSdFunctions.h
+            src/Discovery/HybridDiscoveryService.cpp src/Discovery/HybridDiscoveryService.h
+            src/Discovery/LanBeaconDiscovery.cpp src/Discovery/LanBeaconDiscovery.h)
+        target_include_directories(iiSocietyHelper_dnssd_functions_tests PRIVATE "${IISOCIETYHELPER_DNSSD_INCLUDE}")
+        target_compile_definitions(iiSocietyHelper_dnssd_functions_tests PRIVATE IISOCIETYHELPER_DNSSD_TEST_WITHOUT_PUBLIC_FACTORY)
+        target_link_libraries(iiSocietyHelper_dnssd_functions_tests PRIVATE iiSocietyHelper::iiSocietyHelper
+            iiWebServer::iiWebServer Qt6::Core Qt6::Network)
+        if(NOT APPLE AND NOT WIN32)
+            target_link_libraries(iiSocietyHelper_dnssd_functions_tests PRIVATE "${IISOCIETYHELPER_DNSSD_LIBRARY}")
+        endif()
+        iisociety_fixture_test(iiSocietyHelper.DnsSdFunctions iiSocietyHelper_dnssd_functions_tests symbols-and-lease)
+        iisociety_fixture_test(iiSocietyHelper.DnsSdUnavailable iiSocietyHelper_dnssd_functions_tests unavailable-service)
+        iisociety_fixture_test(iiSocietyHelper.DnsSdFallback iiSocietyHelper_dnssd_functions_tests unavailable-beacon)
+        if(UNIX)
+            iisociety_fixture_test(iiSocietyHelper.DnsSdCallbackRestart iiSocietyHelper_dnssd_functions_tests callback-restart)
+            iisociety_fixture_test(iiSocietyHelper.DnsSdCallbackDestruction iiSocietyHelper_dnssd_functions_tests callback-destruction)
+            set_tests_properties(iiSocietyHelper.DnsSdCallbackRestart iiSocietyHelper.DnsSdCallbackDestruction PROPERTIES TIMEOUT 30)
+        endif()
+        set_tests_properties(iiSocietyHelper.DnsSdFallback PROPERTIES TIMEOUT 30 SKIP_RETURN_CODE 77)
+        if(WIN32)
+            # This host-side PE inspection remains runnable during a cross build.
+            add_test(NAME iiSocietyHelper.WindowsDnsSdOptional
+                COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/discovery/windows_dnssd_import.py"
+                    "$<TARGET_FILE:iiSocietyHelper>")
+        endif()
+    endif()
     if(NOT CMAKE_CROSSCOMPILING)
         add_executable(iiSocietyHelper_resident_client_tests tests/client/resident_client.cpp src/Client/LocalFrame.cpp)
         target_link_libraries(iiSocietyHelper_resident_client_tests PRIVATE iiSocietyHelper::iiSocietyHelper)
@@ -357,9 +428,89 @@ if(BUILD_TESTING)
         target_compile_definitions(iiSocietyHelper_session_tests PRIVATE
             SOCIETY_ACCOUNT_FIXTURE="${CMAKE_CURRENT_SOURCE_DIR}/tests/client/account.json"
             CLIENT_TEST_DIRECTORY="${CMAKE_CURRENT_SOURCE_DIR}/resources")
+        # Exercise native-length names using isolated account and transport fixtures.
+        add_executable(iiSocietyHelper_client_long_names_tests tests/client/long_names.cpp)
+        target_link_libraries(iiSocietyHelper_client_long_names_tests PRIVATE iiSocietyHelper::iiSocietyHelper)
+        target_compile_definitions(iiSocietyHelper_client_long_names_tests PRIVATE
+            SOCIETY_ACCOUNT_FIXTURE="${CMAKE_CURRENT_SOURCE_DIR}/tests/client/account.json"
+            CLIENT_TEST_DIRECTORY="${CMAKE_CURRENT_SOURCE_DIR}/resources")
+        iisociety_fixture_test(iiSocietyHelper.Client.LongNames.Relay iiSocietyHelper_client_long_names_tests authenticatedClientListsAndReadsLongNames:relay)
+        iisociety_fixture_test(iiSocietyHelper.Client.LongNames.Lan iiSocietyHelper_client_long_names_tests authenticatedClientListsAndReadsLongNames:lan)
+        iisociety_fixture_test(iiSocietyHelper.Client.LongNames.Validation iiSocietyHelper_client_long_names_tests clientAcceptsNativeLengthRequests)
+        set_tests_properties(iiSocietyHelper.Client.LongNames.Relay iiSocietyHelper.Client.LongNames.Lan iiSocietyHelper.Client.LongNames.Validation
+            PROPERTIES TIMEOUT 120 ENVIRONMENT "SOCIETY_DISABLE_SESSION_RESTORE=1;IISOCIETYSYNC_DISABLE_BLE=1")
+        # Keep lifecycle reentrancy isolated from the fixed legacy session
+        # case registry and from physical discovery or persisted user sessions.
+        add_executable(iiSocietyHelper_client_lifecycle_tests tests/client/lifecycle.cpp)
+        target_link_libraries(iiSocietyHelper_client_lifecycle_tests PRIVATE iiSocietyHelper::iiSocietyHelper)
+        target_compile_definitions(iiSocietyHelper_client_lifecycle_tests PRIVATE
+            CLIENT_TEST_DIRECTORY="${CMAKE_CURRENT_SOURCE_DIR}/resources")
+        iisociety_fixture_test(iiSocietyHelper.ClientLifecycle iiSocietyHelper_client_lifecycle_tests)
+        set_tests_properties(iiSocietyHelper.ClientLifecycle PROPERTIES TIMEOUT 30 ENVIRONMENT "SOCIETY_DISABLE_SESSION_RESTORE=1")
         iisociety_fixture_test(iiSocietyHelper.session iiSocietyHelper_session_tests)
         iisociety_fixture_test(iiSocietyHelper.session.offline iiSocietyHelper_session_tests stateRemovalReportsLegacyFailure)
         set_tests_properties(iiSocietyHelper.session.offline PROPERTIES TIMEOUT 30 ENVIRONMENT "SOCIETY_DISABLE_SESSION_RESTORE=1")
+        # These use a synthetic account, isolated containers and loopback only.
+        # Keep direct-host response validation independently selectable.
+        iisociety_fixture_test(iiSocietyHelper.session.direct_catalog iiSocietyHelper_session_tests directHostRejectsMalformedCatalog)
+        iisociety_fixture_test(iiSocietyHelper.session.direct_read_relay iiSocietyHelper_session_tests directHostRejectsMalformedReads:relay)
+        iisociety_fixture_test(iiSocietyHelper.session.direct_read_lan iiSocietyHelper_session_tests directHostRejectsMalformedReads:lan)
+        iisociety_fixture_test(iiSocietyHelper.session.direct_list_relay iiSocietyHelper_session_tests directHostRejectsMalformedLists:relay)
+        iisociety_fixture_test(iiSocietyHelper.session.direct_list_lan iiSocietyHelper_session_tests directHostRejectsMalformedLists:lan)
+        set_tests_properties(iiSocietyHelper.session.direct_catalog iiSocietyHelper.session.direct_read_relay iiSocietyHelper.session.direct_read_lan
+            iiSocietyHelper.session.direct_list_relay iiSocietyHelper.session.direct_list_lan
+            PROPERTIES TIMEOUT 300 ENVIRONMENT "SOCIETY_DISABLE_SESSION_RESTORE=1;IISOCIETYSYNC_DISABLE_BLE=1")
+        iisociety_fixture_test(iiSocietyHelper.session.fresh_relay iiSocietyHelper_session_tests freshPairingProofAvoidsRedundantManagedRelayDiscovery)
+        iisociety_fixture_test(iiSocietyHelper.session.restored_fresh_relay iiSocietyHelper_session_tests restoredAccountRetainsFreshDiscoveryAfterVerification)
+        iisociety_fixture_test(iiSocietyHelper.session.missing_relay iiSocietyHelper_session_tests missingRelayAdvertisementIsRediscoveredOnEnable)
+        iisociety_fixture_test(iiSocietyHelper.session.restored_relay iiSocietyHelper_session_tests restoredAccountVerifiesBeforeManagedRelayDiscovery)
+        iisociety_fixture_test(iiSocietyHelper.session.restored_relay_retry iiSocietyHelper_session_tests restoredAccountRetriesManagedRelayVerification)
+        iisociety_fixture_test(iiSocietyHelper.session.record_revision iiSocietyHelper_session_tests sessionRecordRevisionTracksReplacementAndRevocation)
+        # Injected discovery and loopback keep account-replacement regression
+        # tests independent of the user's physical network and session.
+        add_executable(iiSocietyHelper_nearby_lifecycle_tests tests/discovery/nearby_lifecycle.cpp)
+        target_link_libraries(iiSocietyHelper_nearby_lifecycle_tests PRIVATE iiSocietyHelper::iiSocietyHelper Qt6::Network)
+        iisociety_fixture_test(iiSocietyHelper.nearby_lifecycle iiSocietyHelper_nearby_lifecycle_tests)
+        set_tests_properties(iiSocietyHelper.nearby_lifecycle PROPERTIES TIMEOUT 30)
+        if(APPLE AND NOT IOS)
+            # Check actual loader identities and the consumer's import, so a
+            # new object layout cannot replace the old ABI under its name.
+            add_test(NAME iiSocietyHelper.nearby_abi_identity COMMAND "${Python3_EXECUTABLE}" -B
+                "${CMAKE_CURRENT_SOURCE_DIR}/tests/discovery/abi_identity.py" --platform macos
+                --abi 0.13 --image "$<TARGET_FILE:iiSocietyHelper>"
+                --consumer "$<TARGET_FILE:iiSocietyHelper_nearby_lifecycle_tests>")
+        endif()
+        add_executable(iiSocietyHelper_managed_relay_client_tests tests/client/managed_relay_client.cpp)
+        target_link_libraries(iiSocietyHelper_managed_relay_client_tests PRIVATE iiSocietyHelper::iiSocietyHelper)
+        target_compile_definitions(iiSocietyHelper_managed_relay_client_tests PRIVATE
+            SOCIETY_ACCOUNT_FIXTURE="${CMAKE_CURRENT_SOURCE_DIR}/tests/client/account.json"
+            CLIENT_TEST_DIRECTORY="${CMAKE_CURRENT_SOURCE_DIR}/resources")
+        iisociety_fixture_test(iiSocietyHelper.session.managed_direct_clients iiSocietyHelper_managed_relay_client_tests independentClientsDiscoverTheDeviceBoundRelay)
+        iisociety_fixture_test(iiSocietyHelper.session.managed_discovery_owners iiSocietyHelper_managed_relay_client_tests managedRelayDiscoveryTracksIndependentOwners)
+        iisociety_fixture_test(iiSocietyHelper.session.managed_relay_url iiSocietyHelper_managed_relay_client_tests managedRelayUrlRejectsAmbiguousAdvertisements)
+        iisociety_fixture_test(iiSocietyHelper.session.managed_account_lifetime iiSocietyHelper_managed_relay_client_tests accountDestructionStopsBorrowedClientsAndCancelsRequests)
+        iisociety_fixture_test(iiSocietyHelper.session.lan_account_lifetime iiSocietyHelper_managed_relay_client_tests accountDestructionStopsTheLanConnection)
+        set_tests_properties(iiSocietyHelper.session.managed_direct_clients iiSocietyHelper.session.managed_discovery_owners iiSocietyHelper.session.managed_relay_url iiSocietyHelper.session.managed_account_lifetime iiSocietyHelper.session.lan_account_lifetime
+            PROPERTIES TIMEOUT 60 ENVIRONMENT "SOCIETY_DISABLE_SESSION_RESTORE=1")
+        set_tests_properties(iiSocietyHelper.session.fresh_relay iiSocietyHelper.session.restored_fresh_relay iiSocietyHelper.session.missing_relay iiSocietyHelper.session.restored_relay iiSocietyHelper.session.restored_relay_retry iiSocietyHelper.session.record_revision
+            PROPERTIES TIMEOUT 30 ENVIRONMENT "SOCIETY_DISABLE_SESSION_RESTORE=1")
+        if(NOT IOS AND NOT ANDROID AND NOT EMSCRIPTEN)
+            # This opt-in integration test publishes isolated synthetic DNS-SD
+            # records; the default offline suite must not touch the network.
+            add_executable(iiSocietyHelper_network_discovery_tests tests/discovery/network.cpp)
+            target_link_libraries(iiSocietyHelper_network_discovery_tests PRIVATE iiSocietyHelper::iiSocietyHelper Qt6::Network)
+            iisociety_fixture_test(iiSocietyHelper.NetworkDiscovery iiSocietyHelper_network_discovery_tests)
+            set_tests_properties(iiSocietyHelper.NetworkDiscovery PROPERTIES TIMEOUT 45 SKIP_RETURN_CODE 77)
+            add_executable(iiSocietyHelper_lan_beacon_tests tests/discovery/beacon.cpp
+                src/Discovery/LanBeaconDiscovery.cpp src/Discovery/HybridDiscoveryService.cpp)
+            target_link_libraries(iiSocietyHelper_lan_beacon_tests PRIVATE iiSocietyHelper::iiSocietyHelper Qt6::Network)
+            iisociety_fixture_test(iiSocietyHelper.LanBeaconCodec iiSocietyHelper_lan_beacon_tests codec)
+            iisociety_fixture_test(iiSocietyHelper.LanBeaconNetwork iiSocietyHelper_lan_beacon_tests network)
+            iisociety_fixture_test(iiSocietyHelper.LanBeaconProcesses iiSocietyHelper_lan_beacon_tests process)
+            iisociety_fixture_test(iiSocietyHelper.LanBeaconBonjourFailure iiSocietyHelper_lan_beacon_tests bonjour-failure)
+            set_tests_properties(iiSocietyHelper.LanBeaconNetwork iiSocietyHelper.LanBeaconProcesses
+                iiSocietyHelper.LanBeaconBonjourFailure PROPERTIES TIMEOUT 30 SKIP_RETURN_CODE 77)
+        endif()
         add_test(NAME iiSocietyHelper.session_ctest_contract
             COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_ctest_session.py")
         add_test(NAME iiSocietyHelper.automatic_pairing_idle COMMAND iiSocietyHelper_session_tests automaticPairingIdleDoesNotPoll)

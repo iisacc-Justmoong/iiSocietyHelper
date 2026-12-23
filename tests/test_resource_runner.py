@@ -1,5 +1,6 @@
 """Contract tests use unique, disposable resource workspaces."""
 import importlib.util
+import os
 from pathlib import Path
 import subprocess
 import shutil
@@ -14,6 +15,21 @@ runner = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(runner)
 
 class WorkspaceRunnerTest(unittest.TestCase):
+    def test_inherited_user_container_selection_is_isolated(self):
+        def execute(args, **kwargs):
+            workspace = Path(kwargs["cwd"])
+            environment = kwargs["env"]
+            self.assertFalse("SOCIETY_CONTAINER_PATH" in environment)
+            self.assertEqual(environment["SOCIETY_STORAGE_SETTINGS_PATH"], str(workspace / "storage.json"))
+            self.assertEqual(environment["IISACC_SHARED_STORAGE_ROOT"], str(workspace))
+            return subprocess.CompletedProcess(args, 0)
+
+        inherited = {"SOCIETY_CONTAINER_PATH": "/user/container.societycontainer",
+                     "SOCIETY_STORAGE_SETTINGS_PATH": "/user/storage.json",
+                     "IISACC_SHARED_STORAGE_ROOT": "/user/group"}
+        with patch.dict(os.environ, inherited):
+            self.assertEqual(runner.run(ROOT / "resources", ["test"], execute=execute), 0)
+
     def test_symlink_resource_root_is_rejected(self):
         state = ROOT / "resources/t"
         provider.mkdir(state, parents=True, exist_ok=True)

@@ -7,7 +7,10 @@ CASES = (
     "transientOperationLockKeepsTheOriginalRequestPending",
     "hostSelectionRetriesTheLocalOperationLockWithoutBlockingTheCaller",
     "failedStartupCanRetryTheSameContainer",
+    "remoteBrowseReportsFailureAndRetainsRetryPosition",
     "remoteDownloadsOpenWriteAndCommitAsynchronously",
+    "remoteDownloadRejectsMalformedChunksAndPreservesDestination",
+    "exclusiveRemoteDownloadPreservesConcurrentDestination",
     "inspectionsAreQueuedReadOnlyAndDiscardSupersededContainers",
     "asynchronousShutdownDoesNotWaitForAnActiveScan",
     "processHandoffDrainsAnActiveFileScan",
@@ -35,6 +38,10 @@ class ControllerCTestContract(unittest.TestCase):
         self.assertIsNotNone(link)
         self.assertNotIn("Qt6::Test", link.group(1))
         self.assertIn("iiSocietyHelper.Sync.Controller.Offline", cmake)
+        self.assertIn("iiSocietyHelper.Sync.Controller.AsyncDownload", cmake)
+        self.assertIn("iiSocietyHelper.Sync.Controller.DownloadIntegrity", cmake)
+        self.assertIn("iiSocietyHelper.Sync.Controller.ExclusiveDownload", cmake)
+        self.assertIn("iiSocietyHelper.Sync.Controller.RemoteBrowse", cmake)
         self.assertIn("iiSocietyHelper.Sync.Controller.ctest_contract", cmake)
         self.assertIn("iiSocietyHelper.qt_warning_capture", cmake)
 

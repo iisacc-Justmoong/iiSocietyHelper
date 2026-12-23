@@ -32,6 +32,11 @@ if(BUILD_TESTING)
     target_compile_definitions(iiSocietyHelper_sync_host_drive_tests PRIVATE SYNC_TEST_DIRECTORY="${CMAKE_CURRENT_SOURCE_DIR}/resources")
     iisociety_fixture_test(iiSocietyHelper.Sync.HostDrive iiSocietyHelper_sync_host_drive_tests)
     iisociety_fixture_test(iiSocietyHelper.Sync.HostDrive.Offline iiSocietyHelper_sync_host_drive_tests pinnedReadsDoNotContendWithTheMutationLock)
+    if(UNIX)
+        iisociety_fixture_test(iiSocietyHelper.Sync.HostDrive.Overlong
+            iiSocietyHelper_sync_host_drive_tests overlongPublicChildCannotProduceAnIncompleteSuccessfulListing)
+        set_tests_properties(iiSocietyHelper.Sync.HostDrive.Overlong PROPERTIES TIMEOUT 60)
+    endif()
     set_tests_properties(iiSocietyHelper.Sync.HostDrive iiSocietyHelper.Sync.HostDrive.Offline PROPERTIES TIMEOUT 60)
     add_test(NAME iiSocietyHelper.Sync.HostDrive.ctest_contract COMMAND "${Python3_EXECUTABLE}" -B
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_ctest_host_drive.py")
@@ -39,7 +44,25 @@ if(BUILD_TESTING)
     target_link_libraries(iiSocietyHelper_sync_remote_upload_tests PRIVATE iiSocietyHelper::iiSocietyHelper)
     target_compile_definitions(iiSocietyHelper_sync_remote_upload_tests PRIVATE SYNC_TEST_DIRECTORY="${CMAKE_CURRENT_SOURCE_DIR}/resources")
     iisociety_fixture_test(iiSocietyHelper.Sync.RemoteUpload iiSocietyHelper_sync_remote_upload_tests)
+    iisociety_fixture_test(iiSocietyHelper.Sync.RemoteUpload.ControlBoundary
+        iiSocietyHelper_sync_remote_upload_tests rejectsControlNamesRegardlessOfCase)
+    iisociety_fixture_test(iiSocietyHelper.Sync.RemoteFiles.ControlBoundary
+        iiSocietyHelper_sync_remote_upload_tests filesHandlerFiltersControlNamesWithoutLosingPagination)
     set_tests_properties(iiSocietyHelper.Sync.RemoteUpload PROPERTIES TIMEOUT 60)
+    set_tests_properties(iiSocietyHelper.Sync.RemoteUpload.ControlBoundary iiSocietyHelper.Sync.RemoteFiles.ControlBoundary PROPERTIES TIMEOUT 60)
+    iisociety_fixture_test(iiSocietyHelper.Sync.RemoteUpload.IdleExpiry
+        iiSocietyHelper_sync_remote_upload_tests abandonedSessionExpiresWithoutAnotherRequest)
+    set_tests_properties(iiSocietyHelper.Sync.RemoteUpload.IdleExpiry PROPERTIES TIMEOUT 160)
+    if(WIN32)
+        # Keep the parent-handle result visible even if creating a native
+        # symbolic link requires Developer Mode or elevated privilege.
+        iisociety_fixture_test(iiSocietyHelper.Sync.RemoteUpload.WindowsPinnedParent
+            iiSocietyHelper_sync_remote_upload_tests windowsUploadPinsParentUntilAbort)
+        iisociety_fixture_test(iiSocietyHelper.Sync.RemoteUpload.WindowsReparse
+            iiSocietyHelper_sync_remote_upload_tests windowsUploadRejectsReparsePoints)
+        set_tests_properties(iiSocietyHelper.Sync.RemoteUpload.WindowsPinnedParent PROPERTIES TIMEOUT 60)
+        set_tests_properties(iiSocietyHelper.Sync.RemoteUpload.WindowsReparse PROPERTIES TIMEOUT 60 SKIP_RETURN_CODE 77)
+    endif()
     set(IISOCIETYHELPER_SYNC_TEST_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/resources" CACHE STRING "Test data directory as seen by the target runtime")
     add_executable(iiSocietyHelper_sync_indexing_tests tests/sync/indexing.cpp)
     target_link_libraries(iiSocietyHelper_sync_indexing_tests PRIVATE iiSocietyHelper::iiSocietyHelper)
@@ -56,12 +79,20 @@ if(BUILD_TESTING)
     set_tests_properties(iiSocietyHelper.Sync.OnDemand iiSocietyHelper.Sync.OnDemand.Offline PROPERTIES TIMEOUT 600)
     add_test(NAME iiSocietyHelper.Sync.OnDemand.ctest_contract COMMAND "${Python3_EXECUTABLE}" -B
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_ctest_on_demand.py")
+    # Resident updates have a separate fixture so existing on-demand cases
+    # and their selection contract stay intact.
+    add_executable(iiSocietyHelper_sync_resident_update_tests tests/sync/resident_update.cpp)
+    target_link_libraries(iiSocietyHelper_sync_resident_update_tests PRIVATE iiSocietyHelper::iiSocietyHelper)
+    target_compile_definitions(iiSocietyHelper_sync_resident_update_tests PRIVATE SYNC_TEST_DIRECTORY="${IISOCIETYHELPER_SYNC_TEST_DIRECTORY}")
+    iisociety_fixture_test(iiSocietyHelper.Sync.ResidentUpdate iiSocietyHelper_sync_resident_update_tests)
+    set_tests_properties(iiSocietyHelper.Sync.ResidentUpdate PROPERTIES TIMEOUT 180)
     add_executable(iiSocietyHelper_sync_namespace_tests tests/sync/namespace.cpp)
     target_link_libraries(iiSocietyHelper_sync_namespace_tests PRIVATE iiSocietyHelper::iiSocietyHelper)
     target_compile_definitions(iiSocietyHelper_sync_namespace_tests PRIVATE SYNC_TEST_DIRECTORY="${IISOCIETYHELPER_SYNC_TEST_DIRECTORY}")
     iisociety_fixture_test(iiSocietyHelper.Sync.Namespace iiSocietyHelper_sync_namespace_tests)
     iisociety_fixture_test(iiSocietyHelper.Sync.Namespace.Offline iiSocietyHelper_sync_namespace_tests authorityKeepsHistoryAndStableBoundedSnapshotsOffline)
-    set_tests_properties(iiSocietyHelper.Sync.Namespace iiSocietyHelper.Sync.Namespace.Offline PROPERTIES TIMEOUT 600 SKIP_RETURN_CODE 77)
+    iisociety_fixture_test(iiSocietyHelper.Sync.Namespace.LegacyPrivate iiSocietyHelper_sync_namespace_tests legacyPrivateRevisionsRemainVerifiableButAreNotMaterialized)
+    set_tests_properties(iiSocietyHelper.Sync.Namespace iiSocietyHelper.Sync.Namespace.Offline iiSocietyHelper.Sync.Namespace.LegacyPrivate PROPERTIES TIMEOUT 600 SKIP_RETURN_CODE 77)
     add_test(NAME iiSocietyHelper.Sync.Namespace.ctest_contract COMMAND "${Python3_EXECUTABLE}" -B
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_ctest_namespace.py")
     add_executable(iiSocietyHelper_sync_bootstrap_tests tests/sync/bootstrap.cpp)
@@ -93,12 +124,47 @@ if(BUILD_TESTING)
     target_compile_definitions(iiSocietyHelper_sync_files_tests PRIVATE SYNC_TEST_DIRECTORY="${IISOCIETYHELPER_SYNC_TEST_DIRECTORY}")
     iisociety_fixture_test(iiSocietyHelper.Sync.ConfinedFiles iiSocietyHelper_sync_files_tests)
     set_tests_properties(iiSocietyHelper.Sync.ConfinedFiles PROPERTIES TIMEOUT 60)
+    if(WIN32)
+        # This native fixture checks that removal archives the already-opened
+        # file even if an editor changes the public name before archiving.
+        add_executable(iiSocietyHelper_sync_windows_pinned_recovery_tests
+            tests/sync/windows_pinned_recovery.cpp src/Sync/ConfinedFiles.cpp src/Sync/ConfinedFiles_win.cpp)
+        target_compile_features(iiSocietyHelper_sync_windows_pinned_recovery_tests PRIVATE cxx_std_23)
+        target_include_directories(iiSocietyHelper_sync_windows_pinned_recovery_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src/Sync")
+        target_link_libraries(iiSocietyHelper_sync_windows_pinned_recovery_tests PRIVATE
+            Qt6::Core iiSocietyContainer::iiSocietyContainer iiFileProvider::Temporary ntdll)
+        target_compile_definitions(iiSocietyHelper_sync_windows_pinned_recovery_tests PRIVATE SYNC_TEST_DIRECTORY="${IISOCIETYHELPER_SYNC_TEST_DIRECTORY}")
+        iisociety_fixture_test(iiSocietyHelper.Sync.WindowsPinnedRecovery iiSocietyHelper_sync_windows_pinned_recovery_tests)
+        set_tests_properties(iiSocietyHelper.Sync.WindowsPinnedRecovery PROPERTIES TIMEOUT 60)
+    endif()
+    if(UNIX)
+        # Exercise native publication races independently of the existing
+        # confined-file case registry and without a real account or container.
+        add_executable(iiSocietyHelper_sync_publication_atomicity_tests tests/sync/publication_atomicity.cpp src/Sync/ConfinedFiles.cpp)
+        target_compile_features(iiSocietyHelper_sync_publication_atomicity_tests PRIVATE cxx_std_23)
+        target_include_directories(iiSocietyHelper_sync_publication_atomicity_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src/Sync")
+        target_link_libraries(iiSocietyHelper_sync_publication_atomicity_tests PRIVATE iiSocietyHelper::iiSocietyHelper Qt6::Core iiSocietyContainer::iiSocietyContainer iiFileProvider::Temporary)
+        target_compile_definitions(iiSocietyHelper_sync_publication_atomicity_tests PRIVATE SYNC_TEST_DIRECTORY="${IISOCIETYHELPER_SYNC_TEST_DIRECTORY}")
+        iisociety_fixture_test(iiSocietyHelper.Sync.PublicationAtomicity iiSocietyHelper_sync_publication_atomicity_tests)
+        set_tests_properties(iiSocietyHelper.Sync.PublicationAtomicity PROPERTIES TIMEOUT 60)
+        # Deletion has its own recovery boundary and must not weaken the
+        # established publication fixture or existing case selection.
+        add_executable(iiSocietyHelper_sync_removal_atomicity_tests tests/sync/removal_atomicity.cpp src/Sync/ConfinedFiles.cpp)
+        target_compile_features(iiSocietyHelper_sync_removal_atomicity_tests PRIVATE cxx_std_23)
+        target_include_directories(iiSocietyHelper_sync_removal_atomicity_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src/Sync")
+        target_link_libraries(iiSocietyHelper_sync_removal_atomicity_tests PRIVATE iiSocietyHelper::iiSocietyHelper Qt6::Core iiSocietyContainer::iiSocietyContainer iiFileProvider::Temporary)
+        target_compile_definitions(iiSocietyHelper_sync_removal_atomicity_tests PRIVATE SYNC_TEST_DIRECTORY="${IISOCIETYHELPER_SYNC_TEST_DIRECTORY}")
+        iisociety_fixture_test(iiSocietyHelper.Sync.RemovalAtomicity iiSocietyHelper_sync_removal_atomicity_tests)
+        set_tests_properties(iiSocietyHelper.Sync.RemovalAtomicity PROPERTIES TIMEOUT 60)
+    endif()
     add_executable(iiSocietyHelper_sync_replica_tests tests/sync/replica.cpp)
     target_link_libraries(iiSocietyHelper_sync_replica_tests PRIVATE iiSocietyHelper::iiSocietyHelper iiSocietyContainer::Maintenance iiFileProvider::Temporary)
     target_compile_definitions(iiSocietyHelper_sync_replica_tests PRIVATE SYNC_TEST_DIRECTORY="${IISOCIETYHELPER_SYNC_TEST_DIRECTORY}")
     iisociety_fixture_test(iiSocietyHelper.Sync.Replica iiSocietyHelper_sync_replica_tests)
+    iisociety_fixture_test(iiSocietyHelper.Sync.Replica.ControlBoundary
+        iiSocietyHelper_sync_replica_tests receivedRecordsRespectTheScannerControlBoundary)
     iisociety_fixture_test(iiSocietyHelper.Sync.Replica.Offline iiSocietyHelper_sync_replica_tests unchangedHostBindingPreservesItsDurableFile)
-    set_tests_properties(iiSocietyHelper.Sync.Replica iiSocietyHelper.Sync.Replica.Offline PROPERTIES TIMEOUT 60 SKIP_RETURN_CODE 77)
+    set_tests_properties(iiSocietyHelper.Sync.Replica iiSocietyHelper.Sync.Replica.Offline iiSocietyHelper.Sync.Replica.ControlBoundary PROPERTIES TIMEOUT 60 SKIP_RETURN_CODE 77)
     add_test(NAME iiSocietyHelper.Sync.Replica.ctest_contract COMMAND "${Python3_EXECUTABLE}" -B
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_ctest_replica.py")
     add_executable(iiSocietyHelper_sync_sync_tests tests/sync/synchronizer.cpp)
@@ -109,16 +175,63 @@ if(BUILD_TESTING)
     set_tests_properties(iiSocietyHelper.Sync.Synchronizer iiSocietyHelper.Sync.Synchronizer.Offline PROPERTIES TIMEOUT 600)
     add_test(NAME iiSocietyHelper.Sync.Synchronizer.ctest_contract COMMAND "${Python3_EXECUTABLE}" -B
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_ctest_synchronizer.py")
+    # Long native names and their provider documents use independent fixtures,
+    # leaving the established synchronizer case registry and timing intact.
+    add_executable(iiSocietyHelper_sync_long_names_tests tests/sync/long_names.cpp)
+    target_link_libraries(iiSocietyHelper_sync_long_names_tests PRIVATE iiSocietyHelper::iiSocietyHelper)
+    target_compile_definitions(iiSocietyHelper_sync_long_names_tests PRIVATE SYNC_TEST_DIRECTORY="${IISOCIETYHELPER_SYNC_TEST_DIRECTORY}")
+    iisociety_fixture_test(iiSocietyHelper.Sync.LongNames iiSocietyHelper_sync_long_names_tests)
+    set_tests_properties(iiSocietyHelper.Sync.LongNames PROPERTIES TIMEOUT 180)
+    # Classification has its own ownership and recovery contract. Keep the
+    # original synchronizer case registry intact while running these cases.
+    add_executable(iiSocietyHelper_sync_classification_tests tests/sync/classification.cpp)
+    target_link_libraries(iiSocietyHelper_sync_classification_tests PRIVATE iiSocietyHelper::iiSocietyHelper)
+    target_compile_definitions(iiSocietyHelper_sync_classification_tests PRIVATE SYNC_TEST_DIRECTORY="${IISOCIETYHELPER_SYNC_TEST_DIRECTORY}")
+    iisociety_fixture_test(iiSocietyHelper.Sync.Classification iiSocietyHelper_sync_classification_tests)
+    iisociety_fixture_test(iiSocietyHelper.Sync.Classification.Pending iiSocietyHelper_sync_classification_tests pendingHostClassificationIsNotScannedOrServed)
+    iisociety_fixture_test(iiSocietyHelper.Sync.Classification.DeleteGuard iiSocietyHelper_sync_classification_tests hostTombstonePreservesBoundAssetAndPendingDraft)
+    iisociety_fixture_test(iiSocietyHelper.Sync.Classification.Uncoordinated iiSocietyHelper_sync_classification_tests genericUploadCannotOverwriteHostClassification)
+    iisociety_fixture_test(iiSocietyHelper.Sync.Classification.DownloadGuard iiSocietyHelper_sync_classification_tests genericDownloadCannotOverwriteBoundClassification)
+    iisociety_fixture_test(iiSocietyHelper.Sync.Classification.ReceiverRecovery iiSocietyHelper_sync_classification_tests interruptedClassificationRebindResumesBeforeScanning)
+    iisociety_fixture_test(iiSocietyHelper.Sync.Classification.HostRecovery iiSocietyHelper_sync_classification_tests interruptedHostClassificationProposalRecoversIdempotently)
+    iisociety_fixture_test(iiSocietyHelper.Sync.Classification.Conflict iiSocietyHelper_sync_classification_tests concurrentClassificationDraftsPreserveTheLosingEdit)
+    iisociety_fixture_test(iiSocietyHelper.Sync.Classification.FrameBounds iiSocietyHelper_sync_classification_tests classificationProposalFitsTransportBounds)
+    set_tests_properties(iiSocietyHelper.Sync.Classification PROPERTIES TIMEOUT 600)
+    set_tests_properties(iiSocietyHelper.Sync.Classification.Pending iiSocietyHelper.Sync.Classification.DeleteGuard iiSocietyHelper.Sync.Classification.Uncoordinated
+        iiSocietyHelper.Sync.Classification.DownloadGuard iiSocietyHelper.Sync.Classification.ReceiverRecovery
+        iiSocietyHelper.Sync.Classification.HostRecovery iiSocietyHelper.Sync.Classification.Conflict
+        iiSocietyHelper.Sync.Classification.FrameBounds PROPERTIES TIMEOUT 60)
     add_executable(iiSocietyHelper_sync_controller_tests tests/sync/controller.cpp example/ManualStatusExecutor.cpp)
     target_link_libraries(iiSocietyHelper_sync_controller_tests PRIVATE iiSocietyHelper::iiSocietyHelper)
     target_compile_definitions(iiSocietyHelper_sync_controller_tests PRIVATE SYNC_TEST_DIRECTORY="${IISOCIETYHELPER_SYNC_TEST_DIRECTORY}")
     iisociety_fixture_test(iiSocietyHelper.Sync.Controller iiSocietyHelper_sync_controller_tests)
     iisociety_fixture_test(iiSocietyHelper.Sync.Controller.Offline iiSocietyHelper_sync_controller_tests failedStartupCanRetryTheSameContainer)
+    iisociety_fixture_test(iiSocietyHelper.Sync.Controller.AsyncDownload iiSocietyHelper_sync_controller_tests remoteDownloadsOpenWriteAndCommitAsynchronously)
+    iisociety_fixture_test(iiSocietyHelper.Sync.Controller.DownloadIntegrity iiSocietyHelper_sync_controller_tests remoteDownloadRejectsMalformedChunksAndPreservesDestination)
+    iisociety_fixture_test(iiSocietyHelper.Sync.Controller.ExclusiveDownload iiSocietyHelper_sync_controller_tests exclusiveRemoteDownloadPreservesConcurrentDestination)
+    iisociety_fixture_test(iiSocietyHelper.Sync.Controller.RemoteBrowse iiSocietyHelper_sync_controller_tests remoteBrowseReportsFailureAndRetainsRetryPosition)
     # Includes a separate durable, delayed Provider intake case. Individual TLS
     # file-event deadlines remain 1.8 / 5 seconds.
-    set_tests_properties(iiSocietyHelper.Sync.Controller iiSocietyHelper.Sync.Controller.Offline PROPERTIES TIMEOUT 120)
+    set_tests_properties(iiSocietyHelper.Sync.Controller iiSocietyHelper.Sync.Controller.Offline iiSocietyHelper.Sync.Controller.AsyncDownload iiSocietyHelper.Sync.Controller.DownloadIntegrity iiSocietyHelper.Sync.Controller.ExclusiveDownload iiSocietyHelper.Sync.Controller.RemoteBrowse PROPERTIES TIMEOUT 120)
     add_test(NAME iiSocietyHelper.Sync.Controller.ctest_contract COMMAND "${Python3_EXECUTABLE}" -B
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_ctest_controller.py")
+    add_executable(iiSocietyHelper_sync_peer_revocation_tests tests/sync/peer_revocation.cpp)
+    target_link_libraries(iiSocietyHelper_sync_peer_revocation_tests PRIVATE iiSocietyHelper::iiSocietyHelper)
+    target_compile_definitions(iiSocietyHelper_sync_peer_revocation_tests PRIVATE SYNC_TEST_DIRECTORY="${IISOCIETYHELPER_SYNC_TEST_DIRECTORY}")
+    iisociety_fixture_test(iiSocietyHelper.Sync.Controller.PeerRevocation iiSocietyHelper_sync_peer_revocation_tests)
+    iisociety_fixture_test(iiSocietyHelper.Sync.Controller.PeerRevocationStatus
+        iiSocietyHelper_sync_peer_revocation_tests revokedRequestCannotFinishTheReconnectedPeersSnapshot)
+    set_tests_properties(iiSocietyHelper.Sync.Controller.PeerRevocation iiSocietyHelper.Sync.Controller.PeerRevocationStatus PROPERTIES TIMEOUT 60)
+    add_executable(iiSocietyHelper_sync_snapshot_status_tests tests/sync/snapshot_status.cpp)
+    target_link_libraries(iiSocietyHelper_sync_snapshot_status_tests PRIVATE iiSocietyHelper::iiSocietyHelper)
+    target_compile_definitions(iiSocietyHelper_sync_snapshot_status_tests PRIVATE SYNC_TEST_DIRECTORY="${IISOCIETYHELPER_SYNC_TEST_DIRECTORY}")
+    iisociety_fixture_test(iiSocietyHelper.Sync.Controller.SnapshotStatus iiSocietyHelper_sync_snapshot_status_tests)
+    iisociety_fixture_test(iiSocietyHelper.Sync.Controller.SnapshotStatus.Unrelated
+        iiSocietyHelper_sync_snapshot_status_tests unrelatedFileFailureKeepsTheSnapshotInProgress)
+    iisociety_fixture_test(iiSocietyHelper.Sync.Controller.SnapshotStatus.Superseded
+        iiSocietyHelper_sync_snapshot_status_tests olderSnapshotResultDoesNotEndTheNewerSnapshot)
+    set_tests_properties(iiSocietyHelper.Sync.Controller.SnapshotStatus iiSocietyHelper.Sync.Controller.SnapshotStatus.Unrelated
+        iiSocietyHelper.Sync.Controller.SnapshotStatus.Superseded PROPERTIES TIMEOUT 60)
     add_executable(iiSocietyHelperQtWarningCaptureTests tests/qt_warning_capture.cpp)
     target_compile_features(iiSocietyHelperQtWarningCaptureTests PRIVATE cxx_std_23)
     target_link_libraries(iiSocietyHelperQtWarningCaptureTests PRIVATE Qt6::Core)

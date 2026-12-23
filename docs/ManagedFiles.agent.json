@@ -10,9 +10,9 @@
   },
   "source": {
     "path": "docs/ManagedFiles.md",
-    "sha256": "a454ac60d8b9fd81cc3f1a281d559823b52aa2ef2867e04d3158fab7e0b43cae",
-    "bytes": 5345,
-    "line_count": 50,
+    "sha256": "54ea2c099e448f526f9e741fe905c231f6d23dd6cad1a5c0508cf97582b3421b",
+    "bytes": 9369,
+    "line_count": 94,
     "encoding": "utf-8",
     "language": "ko"
   },
@@ -23,13 +23,13 @@
   },
   "blocks": [
     {
-      "level": 1,
-      "title": "관리 파일 저장·검색",
       "id": "b000001",
       "kind": "heading",
       "start_line": 1,
       "end_line": 1,
-      "raw": "# 관리 파일 저장·검색\n"
+      "raw": "# 관리 파일 저장·검색\n",
+      "level": 1,
+      "title": "관리 파일 저장·검색"
     },
     {
       "id": "b000002",
@@ -53,13 +53,13 @@
       "raw": "\n"
     },
     {
-      "level": 2,
-      "title": "경로 메타데이터 전환 계약",
       "id": "b000005",
       "kind": "heading",
       "start_line": 7,
       "end_line": 7,
-      "raw": "## 경로 메타데이터 전환 계약\n"
+      "raw": "## 경로 메타데이터 전환 계약\n",
+      "level": 2,
+      "title": "경로 메타데이터 전환 계약"
     },
     {
       "id": "b000006",
@@ -143,7 +143,7 @@
       "kind": "paragraph",
       "start_line": 31,
       "end_line": 31,
-      "raw": "호스트의 외부 수집은 마지막 파일 이벤트 이후 2초 동안 잠잠해지고 현재 인덱싱·전송이 끝난 뒤 낮은 우선순위 작업자에서 시작한다. 전송 중에는 다시 예약하며, 앱의 직접 저장·발행 기록은 이 지연을 사용하지 않는다. 내부 분류 DB·WAL·프리뷰는 파일 감시와 복제 색인에서 제외하여 자기 갱신이 다시 수집을 유발하지 않도록 한다. 사용자 분류 동반 문서는 기존 복제 계약을 유지한다.\n"
+      "raw": "호스트의 레거시 기록 재조정은 마지막 파일 이벤트 이후 2초 동안 잠잠해지고 현재 인덱싱·전송이 끝난 뒤 낮은 우선순위 작업자에서 시작한다. 전송 중에는 다시 예약하며, 앱의 직접 저장·발행 기록은 이 지연을 사용하지 않는다. 재조정은 새 외부 파일에 레거시 RAW·세션 이력을 생성하지 않는다. 내부 분류 DB·WAL·프리뷰는 파일 감시와 복제 색인에서 제외하여 자기 갱신이 다시 수집을 유발하지 않도록 한다. 공개 섹션의 인접 분류 문서는 복제 색인 대상이지만 수신 기기에서 로컬 색인과 파일 식별자가 복구되는지는 이 사실만으로 보장하지 않는다. `.society-runtime/classifications`의 비공개 분류 문서는 기존 복제 범위 밖에 있다.\n"
     },
     {
       "id": "b000018",
@@ -157,7 +157,7 @@
       "kind": "paragraph",
       "start_line": 33,
       "end_line": 33,
-      "raw": "서버 내부 상태의 `.iiwebserver-*` 접두사도 파일 감시와 복제 색인에서 제외한다. `Sync.WatchPaths`는 이 디렉터리와 Provider 상태를 제외하면서 사용자 숨김 파일과 분류 문서를 유지하는 계약을 검증한다.\n"
+      "raw": "서버 내부 상태의 `.iiwebserver-*` 접두사도 파일 감시와 복제 색인에서 제외한다. `Sync.WatchPaths`는 이 디렉터리와 Provider 상태를 제외하면서 사용자 숨김 파일과 인접 분류 문서를 감시 후보로 남기는 계약을 검증한다.\n"
     },
     {
       "id": "b000020",
@@ -181,6 +181,10 @@
       "raw": "\n"
     },
     {
+      "kind": "list",
+      "start_line": 37,
+      "end_line": 42,
+      "raw": "- `searchFiles(request)`: 제목·키워드·등급·색상·컬렉션 또는 온톨로지 클래스·타입 조건·가상 폴더를 Provider 인덱스로 검색한다. 결과의 `path`는 논리 경로이다.\n- `setFileMetadata(section, relativePath, metadata)`: 제목·설명·키워드·등급·색상·사용자 필드·컬렉션을 해당 파일의 디렉터리 문서에서 교체한다. 이전 객체는 검증된 기존 경로를 사용한다.\n- `fileMetadataHistory(section, relativePath, afterRevision, limit)`: 현재 파일의 확인된 메타데이터 문서 판본을 순서대로 조회한다. 결과의 판본과 당시 경로, 메타데이터를 반환하며 파일 본문이나 과거 파일 내용은 포함하지 않는다. 이력 DB가 생기기 전 판본이나 다른 기기의 전체 이력은 보장하지 않는다.\n- `fileJournal(afterSequence, limit, objectKey)`: 레거시 객체 저장소의 지속 sequence를 기준으로 바이트·메타데이터·이동·삭제 이벤트를 가져온다. RAW 메타데이터 이벤트는 RAW 키에 속한다. 새 디렉터리 메타데이터 등록만으로 이 저널에 이벤트가 생성되지는 않는다.\n- `workSessions(afterSequence, limit)`: 레거시 객체 저장소의 앱 이름·버전·프로젝트·문서와 세션 시작/종료 정보를 조회한다. 디렉터리 메타데이터 등록이 새 세션을 만든다는 뜻은 아니다.\n- C++ `applyOntology(changes, expectedRevision)`: Provider의 명시적 클래스·관계·가상 폴더 편집을 동일 세션과 CAS 계약으로 수행한다.\n",
       "items": [
         {
           "marker": "-",
@@ -194,12 +198,17 @@
         },
         {
           "marker": "-",
-          "text": "`fileJournal(afterSequence, limit, objectKey)`: 지속 sequence를 기준으로 바이트·메타데이터·이동·삭제 이벤트를 가져온다. RAW 메타데이터 이벤트는 RAW 키에 속한다.",
+          "text": "`fileMetadataHistory(section, relativePath, afterRevision, limit)`: 현재 파일의 확인된 메타데이터 문서 판본을 순서대로 조회한다. 결과의 판본과 당시 경로, 메타데이터를 반환하며 파일 본문이나 과거 파일 내용은 포함하지 않는다. 이력 DB가 생기기 전 판본이나 다른 기기의 전체 이력은 보장하지 않는다.",
           "checked": null
         },
         {
           "marker": "-",
-          "text": "`workSessions(afterSequence, limit)`: 앱 이름·버전·프로젝트·문서와 세션 시작/종료 정보를 조회한다.",
+          "text": "`fileJournal(afterSequence, limit, objectKey)`: 레거시 객체 저장소의 지속 sequence를 기준으로 바이트·메타데이터·이동·삭제 이벤트를 가져온다. RAW 메타데이터 이벤트는 RAW 키에 속한다. 새 디렉터리 메타데이터 등록만으로 이 저널에 이벤트가 생성되지는 않는다.",
+          "checked": null
+        },
+        {
+          "marker": "-",
+          "text": "`workSessions(afterSequence, limit)`: 레거시 객체 저장소의 앱 이름·버전·프로젝트·문서와 세션 시작/종료 정보를 조회한다. 디렉터리 메타데이터 등록이 새 세션을 만든다는 뜻은 아니다.",
           "checked": null
         },
         {
@@ -208,67 +217,305 @@
           "checked": null
         }
       ],
-      "id": "b000023",
-      "kind": "list",
-      "start_line": 37,
-      "end_line": 41,
-      "raw": "- `searchFiles(request)`: 제목·키워드·등급·색상·컬렉션 또는 온톨로지 클래스·타입 조건·가상 폴더를 Provider 인덱스로 검색한다. 결과의 `path`는 논리 경로이다.\n- `setFileMetadata(section, relativePath, metadata)`: 제목·설명·키워드·등급·색상·사용자 필드·컬렉션을 해당 파일의 디렉터리 문서에서 교체한다. 이전 객체는 검증된 기존 경로를 사용한다.\n- `fileJournal(afterSequence, limit, objectKey)`: 지속 sequence를 기준으로 바이트·메타데이터·이동·삭제 이벤트를 가져온다. RAW 메타데이터 이벤트는 RAW 키에 속한다.\n- `workSessions(afterSequence, limit)`: 앱 이름·버전·프로젝트·문서와 세션 시작/종료 정보를 조회한다.\n- C++ `applyOntology(changes, expectedRevision)`: Provider의 명시적 클래스·관계·가상 폴더 편집을 동일 세션과 CAS 계약으로 수행한다.\n"
+      "id": "b000023"
     },
     {
       "id": "b000024",
       "kind": "blank",
-      "start_line": 42,
-      "end_line": 42,
+      "start_line": 43,
+      "end_line": 43,
       "raw": "\n"
     },
     {
       "id": "b000025",
       "kind": "paragraph",
-      "start_line": 43,
-      "end_line": 43,
+      "start_line": 44,
+      "end_line": 44,
       "raw": "위 API는 블로킹 I/O이다. UI는 I/O 소유자 또는 기존 비동기 앱 어댑터를 사용한다. `fileInformation().managed`는 새 파일의 메타데이터 ID와 현재 해시 상태 또는 기존 객체의 RAW·세션 정보를 반환한다. 조회는 관리 DB를 새로 만들지 않는다.\n"
     },
     {
       "id": "b000026",
       "kind": "blank",
-      "start_line": 44,
-      "end_line": 44,
+      "start_line": 45,
+      "end_line": 45,
       "raw": "\n"
     },
     {
       "id": "b000027",
       "kind": "paragraph",
-      "start_line": 45,
-      "end_line": 46,
+      "start_line": 46,
+      "end_line": 47,
       "raw": "로그인 사용자나 원작자 인증은 추정하지 않는다. 과거에 보관된 이력은 보존하며\n새 디렉터리 메타데이터 등록은 보관된 원본이나 이전 판본의 존재를 뜻하지 않는다.\n"
     },
     {
       "id": "b000028",
       "kind": "blank",
-      "start_line": 47,
-      "end_line": 47,
+      "start_line": 48,
+      "end_line": 48,
       "raw": "\n"
     },
     {
       "id": "b000029",
       "kind": "paragraph",
-      "start_line": 48,
-      "end_line": 48,
+      "start_line": 49,
+      "end_line": 49,
       "raw": "실제 저장·검색 계약과 오류 복구 규칙은 iiSocietyContainer의 `docs/ManagedFiles.md`를 따른다. `tests/managed_storage.cpp`는 실제 저장·원자 교체·분류 검색·휴지통·최종 삭제와 레거시 이력 보존을 검증한다.\n"
     },
     {
       "id": "b000030",
       "kind": "blank",
-      "start_line": 49,
-      "end_line": 49,
+      "start_line": 50,
+      "end_line": 50,
       "raw": "\n"
     },
     {
       "id": "b000031",
       "kind": "paragraph",
-      "start_line": 50,
-      "end_line": 50,
+      "start_line": 51,
+      "end_line": 51,
       "raw": "파일 시스템 전체 회귀 검사는 여러 저장소의 내구 쓰기와 종료 시 수집 작업 취소·정리까지 포함하여 프로세스 제한을 300초로 둔다. 개별 GUI 요청 100 ms 및 저장소 전환 10초 검증은 유지한다. 동기화 컨트롤러 역시 파일 이벤트 반영 1.8초·5초 검증과 별도의 지연 수집 완료 검증을 함께 수행한다.\n"
+    },
+    {
+      "id": "b000032",
+      "kind": "blank",
+      "start_line": 52,
+      "end_line": 52,
+      "raw": "\n"
+    },
+    {
+      "id": "b000033",
+      "kind": "paragraph",
+      "start_line": 53,
+      "end_line": 53,
+      "raw": "2026-12-16 현재 의존성으로 재실행한 `application_storage`는 새 생성 이미지의 `fileJournal()`이 비어 있어 4개 사례 중 1개가 실패했다. `Sync.Controller`도 새 외부 파일의 추적 준비를 기다리는 사례에서 12개 중 1개가 실패했다. 후자는 RAW·세션 키까지 요구한다. 위 구현 설명은 실패를 해결했다는 뜻이 아니며, 새 파일 이력과 기존 회귀 계약의 차이는 남아 있다. [시험 로그](../build/consistency-storage-controller-tests-20261216.log)를 보존한다.\n"
+    },
+    {
+      "id": "b000034",
+      "kind": "blank",
+      "start_line": 54,
+      "end_line": 54,
+      "raw": "\n"
+    },
+    {
+      "id": "b000035",
+      "kind": "blank",
+      "start_line": 55,
+      "end_line": 55,
+      "raw": "\n"
+    },
+    {
+      "id": "b000036",
+      "kind": "paragraph",
+      "start_line": 56,
+      "end_line": 65,
+      "raw": "2026-12-16 후속 재검사에서는 제품이 선택한 Helper와 최신 iiWebServer를\n실제로 불러온 상태에서도 `application_storage` 4개 사례 중 저널을 요구하는\n1개와 `anIdleHostArchivesExternalFilesAfterPublishingItsNamespace` 개별\n사례가 각각 실패했다. 후자는 `ready`를 기다리다 종료되며 이후 RAW·세션 키도\n요구한다. 새 파일에 레거시 이력을 생성하지 않는 계약과의 차이는 미해결이다.\n최초 시도는 시험 본문에 들어가기 전 오래된 라이브러리의 심볼 오류로, 다음\n시도는 시험 작업 디렉터리에서 유효하지 않은 상대 실행 경로로 실패했다.\n선택된 라이브러리와 절대 경로를 지정한 결과와 두 준비 실패는\n[재검사 증거](../build/binding-policy-storage-contract-recheck-evidence-20261216.json)에\n구분하여 남긴다. 시험의 기존 판정 조건은 변경하지 않았다.\n"
+    },
+    {
+      "id": "b000037",
+      "kind": "blank",
+      "start_line": 66,
+      "end_line": 66,
+      "raw": "\n"
+    },
+    {
+      "id": "b000038",
+      "kind": "paragraph",
+      "start_line": 67,
+      "end_line": 70,
+      "raw": "같은 라이브러리 조합의 별도 컨트롤러 시험은 합성 기기 권한과 격리 저장소에서\n로컬 TLS 양방향 파일 전송 및 양쪽 수정을 통과했다. 이는 위 이력 회귀의 해결,\n실제 계정 서비스 또는 물리 기기 시험을 뜻하지 않는다.\n[전송 증거](../build/binding-policy-controller-file-transfer-evidence-20261216.json)를 보존한다.\n"
+    },
+    {
+      "id": "b000039",
+      "kind": "blank",
+      "start_line": 71,
+      "end_line": 71,
+      "raw": "\n"
+    },
+    {
+      "id": "b000040",
+      "kind": "thematic_break",
+      "start_line": 72,
+      "end_line": 72,
+      "raw": "---\n"
+    },
+    {
+      "id": "b000041",
+      "kind": "paragraph",
+      "start_line": 73,
+      "end_line": 73,
+      "raw": "수정: Codex (GPT-6) · 2026-12-16 00:24 KST · 레거시 파일 이력 조회의 범위와 현재 실패하는 저장·동기화 회귀를 명시한다.\n"
+    },
+    {
+      "id": "b000042",
+      "kind": "blank",
+      "start_line": 74,
+      "end_line": 74,
+      "raw": "\n"
+    },
+    {
+      "id": "b000043",
+      "kind": "paragraph",
+      "start_line": 75,
+      "end_line": 75,
+      "raw": "수정: Codex (GPT-6) · 2026-12-16 22:44 KST · 현재 라이브러리의 저장 이력 실패와 로컬 전송 결과 기록\n"
+    },
+    {
+      "id": "b000044",
+      "kind": "blank",
+      "start_line": 76,
+      "end_line": 76,
+      "raw": "\n"
+    },
+    {
+      "id": "b000045",
+      "kind": "heading",
+      "start_line": 77,
+      "end_line": 77,
+      "raw": "## 작성·변경 기록\n",
+      "level": 2,
+      "title": "작성·변경 기록"
+    },
+    {
+      "id": "b000046",
+      "kind": "blank",
+      "start_line": 78,
+      "end_line": 78,
+      "raw": "\n"
+    },
+    {
+      "id": "b000047",
+      "kind": "list",
+      "start_line": 79,
+      "end_line": 80,
+      "raw": "- 변경: Codex | 2026-12-16T00:24:50+09:00 | 레거시 저널과 새 디렉터리 메타데이터의 차이 및 재검증 결과를 기록한다.\n- 변경: Codex | 2026-12-16T22:44:39+09:00 | 현재 라이브러리의 저장 이력 실패와 로컬 전송 결과 기록.\n",
+      "items": [
+        {
+          "marker": "-",
+          "text": "변경: Codex | 2026-12-16T00:24:50+09:00 | 레거시 저널과 새 디렉터리 메타데이터의 차이 및 재검증 결과를 기록한다.",
+          "checked": null
+        },
+        {
+          "marker": "-",
+          "text": "변경: Codex | 2026-12-16T22:44:39+09:00 | 현재 라이브러리의 저장 이력 실패와 로컬 전송 결과 기록.",
+          "checked": null
+        }
+      ]
+    },
+    {
+      "id": "b000048",
+      "kind": "blank",
+      "start_line": 81,
+      "end_line": 81,
+      "raw": "\n"
+    },
+    {
+      "id": "b000049",
+      "kind": "thematic_break",
+      "start_line": 82,
+      "end_line": 82,
+      "raw": "---\n"
+    },
+    {
+      "id": "b000050",
+      "kind": "paragraph",
+      "start_line": 83,
+      "end_line": 83,
+      "raw": "수정: Codex (GPT-6) · 2026-12-17 05:02 KST · 분류 문서의 복제 색인과 수신 기기 검증 범위를 구분한다.\n"
+    },
+    {
+      "id": "b000051",
+      "kind": "blank",
+      "start_line": 84,
+      "end_line": 84,
+      "raw": "\n"
+    },
+    {
+      "id": "b000052",
+      "kind": "heading",
+      "start_line": 85,
+      "end_line": 85,
+      "raw": "## 작성·변경 기록\n",
+      "level": 2,
+      "title": "작성·변경 기록"
+    },
+    {
+      "id": "b000053",
+      "kind": "blank",
+      "start_line": 86,
+      "end_line": 86,
+      "raw": "\n"
+    },
+    {
+      "id": "b000054",
+      "kind": "list",
+      "start_line": 87,
+      "end_line": 87,
+      "raw": "- 변경: Codex | 2026-12-17T05:02:00+09:00 | 인접 문서와 비공개 분류의 복제 경계 및 미검증 범위를 기록한다.\n",
+      "items": [
+        {
+          "marker": "-",
+          "text": "변경: Codex | 2026-12-17T05:02:00+09:00 | 인접 문서와 비공개 분류의 복제 경계 및 미검증 범위를 기록한다.",
+          "checked": null
+        }
+      ]
+    },
+    {
+      "id": "b000055",
+      "kind": "blank",
+      "start_line": 88,
+      "end_line": 88,
+      "raw": "\n"
+    },
+    {
+      "id": "b000056",
+      "kind": "thematic_break",
+      "start_line": 89,
+      "end_line": 89,
+      "raw": "---\n"
+    },
+    {
+      "kind": "paragraph",
+      "start_line": 90,
+      "end_line": 90,
+      "raw": "수정: Codex (GPT-6) · 2026-12-21 13:40 KST · 파일 메타데이터 이력 조회 경계를 추가한다.\n",
+      "id": "b000057"
+    },
+    {
+      "id": "b000058",
+      "kind": "blank",
+      "start_line": 91,
+      "end_line": 91,
+      "raw": "\n"
+    },
+    {
+      "id": "b000059",
+      "kind": "heading",
+      "start_line": 92,
+      "end_line": 92,
+      "raw": "## 작성·변경 기록\n",
+      "level": 2,
+      "title": "작성·변경 기록"
+    },
+    {
+      "id": "b000060",
+      "kind": "blank",
+      "start_line": 93,
+      "end_line": 93,
+      "raw": "\n"
+    },
+    {
+      "kind": "list",
+      "start_line": 94,
+      "end_line": 94,
+      "raw": "- 변경: Codex | 2026-12-21T13:40:00+09:00 | 메타데이터 판본 API와 본문·복제 제한을 기록한다.\n",
+      "items": [
+        {
+          "marker": "-",
+          "text": "변경: Codex | 2026-12-21T13:40:00+09:00 | 메타데이터 판본 API와 본문·복제 제한을 기록한다.",
+          "checked": null
+        }
+      ],
+      "id": "b000061"
     }
   ],
   "outline": [
@@ -287,6 +534,30 @@
       "title": "경로 메타데이터 전환 계약",
       "anchor": "경로-메타데이터-전환-계약",
       "start_line": 7
+    },
+    {
+      "block_id": "b000045",
+      "parent_id": "b000001",
+      "level": 2,
+      "title": "작성·변경 기록",
+      "anchor": "작성변경-기록-1",
+      "start_line": 77
+    },
+    {
+      "block_id": "b000052",
+      "parent_id": "b000001",
+      "level": 2,
+      "title": "작성·변경 기록",
+      "anchor": "작성변경-기록-1-1",
+      "start_line": 85
+    },
+    {
+      "block_id": "b000059",
+      "parent_id": "b000001",
+      "level": 2,
+      "title": "작성·변경 기록",
+      "anchor": "작성변경-기록-1-2",
+      "start_line": 92
     }
   ],
   "indexes": {
@@ -313,13 +584,6 @@
         "context": "paragraph"
       },
       {
-        "block_id": "b000013",
-        "line": 25,
-        "text": "Apple 파일 선택기의 NFC/NFD 표기 차이는 네이티브 경로 검증과 실제 파일 철자로 정리한다. 분해형 한글 이름으로 저장한 파일을 같은 인자로 다시 편집해도 동일한 관리 경로를 사용한다. 다른 플랫폼의 서로 다른 파일 이름은 합치지 않는다.",
-        "basis": "lexical_match",
-        "context": "paragraph"
-      },
-      {
         "block_id": "b000015",
         "line": 28,
         "text": "새 파일 본문을 수집하지 않는다. 새 파일의 자동 SHA-256 관찰은 Society 데몬이",
@@ -336,39 +600,96 @@
       {
         "block_id": "b000017",
         "line": 31,
-        "text": "호스트의 외부 수집은 마지막 파일 이벤트 이후 2초 동안 잠잠해지고 현재 인덱싱·전송이 끝난 뒤 낮은 우선순위 작업자에서 시작한다. 전송 중에는 다시 예약하며, 앱의 직접 저장·발행 기록은 이 지연을 사용하지 않는다. 내부 분류 DB·WAL·프리뷰는 파일 감시와 복제 색인에서 제외하여 자기 갱신이 다시 수집을 유발하지 않도록 한다. 사용자 분류 동반 문서는 기존 복제 계약을 유지한다.",
+        "text": "호스트의 레거시 기록 재조정은 마지막 파일 이벤트 이후 2초 동안 잠잠해지고 현재 인덱싱·전송이 끝난 뒤 낮은 우선순위 작업자에서 시작한다. 전송 중에는 다시 예약하며, 앱의 직접 저장·발행 기록은 이 지연을 사용하지 않는다. 재조정은 새 외부 파일에 레거시 RAW·세션 이력을 생성하지 않는다. 내부 분류 DB·WAL·프리뷰는 파일 감시와 복제 색인에서 제외하여 자기 갱신이 다시 수집을 유발하지 않도록 한다. 공개 섹션의 인접 분류 문서는 복제 색인 대상이지만 수신 기기에서 로컬 색인과 파일 식별자가 복구되는지는 이 사실만으로 보장하지 않는다. `.society-runtime/classifications`의 비공개 분류 문서는 기존 복제 범위 밖에 있다.",
         "basis": "lexical_match",
         "context": "paragraph"
       },
       {
-        "block_id": "b000025",
-        "line": 43,
-        "text": "위 API는 블로킹 I/O이다. UI는 I/O 소유자 또는 기존 비동기 앱 어댑터를 사용한다. `fileInformation().managed`는 새 파일의 메타데이터 ID와 현재 해시 상태 또는 기존 객체의 RAW·세션 정보를 반환한다. 조회는 관리 DB를 새로 만들지 않는다.",
+        "block_id": "b000019",
+        "line": 33,
+        "text": "서버 내부 상태의 `.iiwebserver-*` 접두사도 파일 감시와 복제 색인에서 제외한다. `Sync.WatchPaths`는 이 디렉터리와 Provider 상태를 제외하면서 사용자 숨김 파일과 인접 분류 문서를 감시 후보로 남기는 계약을 검증한다.",
         "basis": "lexical_match",
         "context": "paragraph"
+      },
+      {
+        "block_id": "b000023",
+        "line": 39,
+        "text": "- `fileMetadataHistory(section, relativePath, afterRevision, limit)`: 현재 파일의 확인된 메타데이터 문서 판본을 순서대로 조회한다. 결과의 판본과 당시 경로, 메타데이터를 반환하며 파일 본문이나 과거 파일 내용은 포함하지 않는다. 이력 DB가 생기기 전 판본이나 다른 기기의 전체 이력은 보장하지 않는다.",
+        "basis": "lexical_match",
+        "context": "list"
       },
       {
         "block_id": "b000027",
-        "line": 45,
+        "line": 46,
         "text": "로그인 사용자나 원작자 인증은 추정하지 않는다. 과거에 보관된 이력은 보존하며",
         "basis": "lexical_match",
         "context": "paragraph"
       },
       {
         "block_id": "b000027",
-        "line": 46,
+        "line": 47,
         "text": "새 디렉터리 메타데이터 등록은 보관된 원본이나 이전 판본의 존재를 뜻하지 않는다.",
+        "basis": "lexical_match",
+        "context": "paragraph"
+      },
+      {
+        "block_id": "b000029",
+        "line": 49,
+        "text": "실제 저장·검색 계약과 오류 복구 규칙은 iiSocietyContainer의 `docs/ManagedFiles.md`를 따른다. `tests/managed_storage.cpp`는 실제 저장·원자 교체·분류 검색·휴지통·최종 삭제와 레거시 이력 보존을 검증한다.",
+        "basis": "lexical_match",
+        "context": "paragraph"
+      },
+      {
+        "block_id": "b000033",
+        "line": 53,
+        "text": "2026-12-16 현재 의존성으로 재실행한 `application_storage`는 새 생성 이미지의 `fileJournal()`이 비어 있어 4개 사례 중 1개가 실패했다. `Sync.Controller`도 새 외부 파일의 추적 준비를 기다리는 사례에서 12개 중 1개가 실패했다. 후자는 RAW·세션 키까지 요구한다. 위 구현 설명은 실패를 해결했다는 뜻이 아니며, 새 파일 이력과 기존 회귀 계약의 차이는 남아 있다. [시험 로그](../build/consistency-storage-controller-tests-20261216.log)를 보존한다.",
+        "basis": "lexical_match",
+        "context": "paragraph"
+      },
+      {
+        "block_id": "b000038",
+        "line": 69,
+        "text": "실제 계정 서비스 또는 물리 기기 시험을 뜻하지 않는다.",
+        "basis": "lexical_match",
+        "context": "paragraph"
+      },
+      {
+        "block_id": "b000038",
+        "line": 70,
+        "text": "[전송 증거](../build/binding-policy-controller-file-transfer-evidence-20261216.json)를 보존한다.",
         "basis": "lexical_match",
         "context": "paragraph"
       }
     ],
     "commands": [],
-    "links": [],
+    "links": [
+      {
+        "block_id": "b000033",
+        "label": "시험 로그",
+        "target": "../build/consistency-storage-controller-tests-20261216.log",
+        "kind": "relative",
+        "line": 53
+      },
+      {
+        "block_id": "b000036",
+        "label": "재검사 증거",
+        "target": "../build/binding-policy-storage-contract-recheck-evidence-20261216.json",
+        "kind": "relative",
+        "line": 64
+      },
+      {
+        "block_id": "b000038",
+        "label": "전송 증거",
+        "target": "../build/binding-policy-controller-file-transfer-evidence-20261216.json",
+        "kind": "relative",
+        "line": 70
+      }
+    ],
     "tables": []
   },
   "provenance": {
-    "generator": "workspace-docs",
-    "version": "1.0.0+manual-sync",
+    "generator": "codex-document-projection",
+    "version": "1.0.0",
     "profile": "lossless-blocks-v1",
     "derived": true
   }

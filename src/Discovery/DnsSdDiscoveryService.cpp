@@ -1,11 +1,16 @@
+#if defined(_WIN32)
+// Bonjour's socket type is a Winsock SOCKET. Include it before any header
+// that might otherwise introduce the older Winsock declarations.
+#include <winsock2.h>
+#endif
 #include <iiSocietyHelper/DiscoveryService.h>
 #include <iiWebServer.h>
+#include "DnsSdDiscoveryService.h"
 #include <QHostInfo>
 #include <QPointer>
 #include <QSocketNotifier>
 #include <QTimer>
 #include <QtEndian>
-#include <dns_sd.h>
 #include <QDebug>
 #ifdef Q_OS_DARWIN
 #include <netinet/in.h>
@@ -20,23 +25,40 @@ class DnsSdService final : public DiscoveryService {
     struct Operation : QObject {
         DNSServiceRef ref = nullptr;
         QSocketNotifier *notifier = nullptr;
-        DnsSdService *owner;
+        QPointer<DnsSdService> owner;
+        std::shared_ptr<const DnsSdFunctions> functions;
         QString key;
         QJsonObject record;
         quint16 port = 0;
-        explicit Operation(DnsSdService *service) : QObject(service), owner(service) {}
-        ~Operation() override { if (ref) DNSServiceRefDeallocate(ref); }
+        quint64 generation = 0;
+        bool processing = false, retired = false;
+        explicit Operation(DnsSdService *service, std::shared_ptr<const DnsSdFunctions> api, quint64 current)
+            : QObject(service), owner(service), functions(std::move(api)), generation(current) {}
+        ~Operation() override { if (ref) functions->deallocate(ref); }
     };
     struct Service { QByteArray name, type, domain; uint32_t interfaceIndex; QPointer<Operation> resolving; };
     QHash<QString, Service> services;
     QList<Operation *> operations;
     QTimer refresh;
     QJsonObject identity;
+    DnsSdLoader loader;
+    std::shared_ptr<const DnsSdFunctions> functions;
     quint64 generation = 0;
-    Operation *make() { auto *op = new Operation(this); operations.append(op); return op; }
+    Operation *make() { auto *op = new Operation(this, functions, generation); operations.append(op); return op; }
+    // Native callbacks can outlive a stop/restart while DNSServiceProcessResult
+    // is still unwinding. They must not publish into the replacement session.
+    static DnsSdService *live(Operation *op) {
+        auto *service = op->owner.data();
+        return service && !op->retired && op->generation == service->generation ? service : nullptr;
+    }
     void retire(Operation *op) {
+        if (op->retired) return;
+        op->retired = true;
         if (op->notifier) op->notifier->setEnabled(false);
-        operations.removeAll(op); op->deleteLater();
+        operations.removeAll(op);
+        // A direct observer can stop or destroy the owner from a DNS callback.
+        // Retain the context, native ref and DLL until the native call returns.
+        if (!op->processing) op->deleteLater();
     }
     void error(DNSServiceErrorType code) {
 #ifdef Q_OS_DARWIN
@@ -48,46 +70,64 @@ class DnsSdService final : public DiscoveryService {
 #else
         const auto message = tr("Local device discovery is unavailable (%1). Retrying…").arg(code);
 #endif
-        QTimer::singleShot(0, this, [this, message] { emit failed(message); });
+        const auto current = generation;
+        QTimer::singleShot(0, this, [this, message, current] { if (generation == current) emit failed(message); });
     }
     bool watch(Operation *op, DNSServiceErrorType code) {
         if (code != kDNSServiceErr_NoError) { error(code); retire(op); return false; }
-        const auto fd = DNSServiceRefSockFD(op->ref);
-        if (fd < 0) { error(kDNSServiceErr_Unknown); retire(op); return false; }
+        const auto fd = op->functions->socket(op->ref);
+        // DNS-SD returns -1 on failure. On Windows its socket type can be
+        // unsigned, so a signed less-than-zero check does not detect it.
+        if (fd == static_cast<decltype(fd)>(-1)) { error(kDNSServiceErr_Unknown); retire(op); return false; }
         op->notifier = new QSocketNotifier(fd, QSocketNotifier::Read, op);
         connect(op->notifier, &QSocketNotifier::activated, this, [this, op] {
-            const auto result = DNSServiceProcessResult(op->ref);
-            if (result != kDNSServiceErr_NoError) { error(result); retire(op); }
+            const QPointer<DnsSdService> service(this);
+            op->processing = true;
+            op->notifier->setEnabled(false);
+            // The owner may be destroyed by a synchronous found/lost observer.
+            // Detach only for the native call; retire() marks it without
+            // destroying its callback context or deallocating its DNS ref.
+            op->setParent(nullptr);
+            const auto result = op->functions->process(op->ref);
+            op->processing = false;
+            if (service) op->setParent(service.data());
+            if (!service || op->retired || op->generation != service->generation) {
+                op->deleteLater(); return;
+            }
+            if (result != kDNSServiceErr_NoError) { service->error(result); service->retire(op); }
+            else op->notifier->setEnabled(true);
         });
         return true;
     }
     void resolve(const QString &key) {
         if (!services.contains(key) || services.value(key).resolving) return;
         auto &service = services[key]; auto *op = make(); op->key = key; service.resolving = op;
-        const auto result = DNSServiceResolve(&op->ref, 0, service.interfaceIndex, service.name.constData(), service.type.constData(),
+        const auto result = op->functions->resolve(&op->ref, 0, service.interfaceIndex, service.name.constData(), service.type.constData(),
             service.domain.constData(), [](DNSServiceRef, DNSServiceFlags, uint32_t interfaceIndex, DNSServiceErrorType code,
                                          const char *, const char *hostname, uint16_t port, uint16_t length,
                                          const unsigned char *txt, void *context) {
-                auto *operation = static_cast<Operation *>(context); auto *self = operation->owner;
+                auto *operation = static_cast<Operation *>(context); auto *self = live(operation);
+                if (!self) return;
                 const auto key = operation->key; const auto current = self->generation;
                 trace(QStringLiteral("resolve result %1, TXT bytes %2").arg(code).arg(length));
                 if (code == kDNSServiceErr_NoError && length <= 1024) {
                     QJsonObject record;
                     for (const auto *field : {"v", "scope", "id", "name", "kind", "host", "nonce", "epoch", "proof", "autoHost", "primary"}) {
-                        uint8_t size = 0; const auto *value = TXTRecordGetValuePtr(length, txt, field, &size);
+                        uint8_t size = 0; const auto *value = operation->functions->txtValue(length, txt, field, &size);
                         if (value) record.insert(field, QString::fromUtf8(static_cast<const char *>(value), size));
                     }
                     const auto host = QString::fromUtf8(hostname);
                     trace(QStringLiteral("same account scope %1, local hostname %2").arg(record.value("scope") == self->identity.value("scope")).arg(host.endsWith(".local.", Qt::CaseInsensitive)));
                     if (record.value("scope") == self->identity.value("scope") && record.value("id") != self->identity.value("id")
                         && host.endsWith(".local.", Qt::CaseInsensitive) && host.size() <= 255) {
-#ifdef Q_OS_DARWIN
+#if defined(Q_OS_DARWIN) || defined(Q_OS_WIN)
                         auto *addressOp = self->make(); addressOp->key = key; addressOp->record = record; addressOp->port = qFromBigEndian(port);
                         if (self->services.contains(key)) self->services[key].resolving = addressOp;
-                        const auto result = DNSServiceGetAddrInfo(&addressOp->ref, 0, interfaceIndex, kDNSServiceProtocol_IPv4, hostname,
+                        const auto result = addressOp->functions->addressInfo(&addressOp->ref, 0, interfaceIndex, kDNSServiceProtocol_IPv4, hostname,
                             [](DNSServiceRef, DNSServiceFlags flags, uint32_t, DNSServiceErrorType error, const char *,
                                const struct sockaddr *address, uint32_t, void *context) {
-                                auto *op = static_cast<Operation *>(context); auto *owner = op->owner;
+                                auto *op = static_cast<Operation *>(context); auto *owner = live(op);
+                                if (!owner) return;
                                 trace(QStringLiteral("IPv4 result %1").arg(error));
                                 if (!error && (flags & kDNSServiceFlagsAdd) && address && address->sa_family == AF_INET) {
                                     const auto *ipv4 = reinterpret_cast<const sockaddr_in *>(address);
@@ -95,6 +135,7 @@ class DnsSdService final : public DiscoveryService {
                                     if (owner->services.contains(op->key) && iiWebServer::LanLink::localAddress(ip.toString()) && !ip.isLoopback())
                                         emit owner->found(op->key, op->record, ip, op->port);
                                 }
+                                if (!live(op)) return;
                                 // Keep the bounded query alive: additional A
                                 // records can arrive in a later DNS batch.
                                 if (error) {
@@ -102,7 +143,8 @@ class DnsSdService final : public DiscoveryService {
                                     owner->retire(op);
                                 }
                             }, addressOp);
-                        if (self->watch(addressOp, result)) QTimer::singleShot(8000, addressOp, [self, addressOp] {
+                        if (self->watch(addressOp, result)) QTimer::singleShot(8000, addressOp, [addressOp] {
+                            auto *self = live(addressOp); if (!self) return;
                             if (self->services.contains(addressOp->key) && self->services[addressOp->key].resolving == addressOp)
                                 self->services[addressOp->key].resolving = nullptr;
                             self->retire(addressOp);
@@ -111,9 +153,11 @@ class DnsSdService final : public DiscoveryService {
                         QHostInfo::lookupHost(host, self, [self, current, key, record, port](const QHostInfo &info) {
                             trace(QStringLiteral("address result %1, addresses %2").arg(info.error()).arg(info.addresses().size()));
                             if (current != self->generation || !self->services.contains(key)) return;
+                            const QPointer<DnsSdService> alive(self);
                             for (const auto &address : info.addresses()) {
                                 if (iiWebServer::LanLink::localAddress(address.toString()) && !address.isLoopback()) {
                                     emit self->found(key, record, address, qFromBigEndian(port));
+                                    if (!alive || current != alive->generation) return;
                                 }
                             }
                         });
@@ -124,40 +168,49 @@ class DnsSdService final : public DiscoveryService {
                 self->retire(operation);
             }, op);
         if (!watch(op, result)) service.resolving = nullptr;
-        else QTimer::singleShot(8000, op, [this, op, key] {
-            if (services.contains(key) && services[key].resolving == op) services[key].resolving = nullptr;
-            retire(op);
+        else QTimer::singleShot(8000, op, [op, key] {
+            auto *self = live(op); if (!self) return;
+            if (self->services.contains(key) && self->services[key].resolving == op) self->services[key].resolving = nullptr;
+            self->retire(op);
         });
     }
 public:
-    explicit DnsSdService(QObject *parent) : DiscoveryService(parent) {
+    explicit DnsSdService(DnsSdLoader load, QObject *parent) : DiscoveryService(parent), loader(std::move(load)) {
         refresh.setInterval(6000);
         connect(&refresh, &QTimer::timeout, this, [this] { for (const auto &key : services.keys()) resolve(key); });
     }
     ~DnsSdService() override { stop(); }
     void start(const QJsonObject &record, quint16 port) override {
         stop(); identity = record;
-        TXTRecordRef txt; TXTRecordCreate(&txt, 0, nullptr);
+        if (!functions || !dnsSdFunctionsAvailable(*functions))
+            functions = std::make_shared<DnsSdFunctions>(loader ? loader() : DnsSdFunctions{});
+        if (!dnsSdFunctionsAvailable(*functions)) {
+            // A partial DLL cannot service any operation. Release it before
+            // retrying so a replaced runtime is not held open indefinitely.
+            functions.reset(); error(kDNSServiceErr_ServiceNotRunning); return;
+        }
+        const auto api = functions;
+        TXTRecordRef txt; api->txtCreate(&txt, 0, nullptr);
         for (auto it = record.begin(); it != record.end(); ++it) {
             const auto value = it.value().toString().toUtf8();
-            if (value.size() > 255 || TXTRecordSetValue(&txt, it.key().toUtf8().constData(), uint8_t(value.size()), value.constData()) != kDNSServiceErr_NoError) {
-                TXTRecordDeallocate(&txt); error(kDNSServiceErr_BadParam); return;
+            if (value.size() > 255 || api->txtSetValue(&txt, it.key().toUtf8().constData(), uint8_t(value.size()), value.constData()) != kDNSServiceErr_NoError) {
+                api->txtDeallocate(&txt); error(kDNSServiceErr_BadParam); return;
             }
         }
         auto *registration = make();
         const auto name = ("Society-" + record.value("nonce").toString().left(12)).toUtf8();
-        const auto code = DNSServiceRegister(&registration->ref, 0, 0, name.constData(), serviceType, "local.", nullptr,
-            qToBigEndian(port), TXTRecordGetLength(&txt), TXTRecordGetBytesPtr(&txt),
+        const auto code = api->registerService(&registration->ref, 0, 0, name.constData(), serviceType, "local.", nullptr,
+            qToBigEndian(port), api->txtLength(&txt), api->txtBytes(&txt),
             [](DNSServiceRef, DNSServiceFlags, DNSServiceErrorType result, const char *, const char *, const char *, void *context) {
-                if (result != kDNSServiceErr_NoError) static_cast<Operation *>(context)->owner->error(result);
+                if (auto *self = live(static_cast<Operation *>(context)); self && result != kDNSServiceErr_NoError) self->error(result);
             }, registration);
-        TXTRecordDeallocate(&txt);
+        api->txtDeallocate(&txt);
         if (!watch(registration, code)) return;
         auto *browse = make();
-        if (!watch(browse, DNSServiceBrowse(&browse->ref, 0, 0, serviceType, "local.",
+        if (!watch(browse, api->browse(&browse->ref, 0, 0, serviceType, "local.",
             [](DNSServiceRef, DNSServiceFlags flags, uint32_t interfaceIndex, DNSServiceErrorType result,
                const char *name, const char *type, const char *domain, void *context) {
-                auto *self = static_cast<Operation *>(context)->owner;
+                auto *self = live(static_cast<Operation *>(context)); if (!self) return;
                 trace(QStringLiteral("browse result %1, added %2").arg(result).arg(bool(flags & kDNSServiceFlagsAdd)));
                 if (result != kDNSServiceErr_NoError) { self->error(result); return; }
                 const auto key = QString::number(interfaceIndex) + ':' + QString::fromUtf8(name);
@@ -177,4 +230,11 @@ public:
     }
 };
 }
-DiscoveryService *DiscoveryService::createNetwork(QObject *parent) { return new DnsSdService(parent); }
+DiscoveryService *createDnsSdDiscovery(DnsSdLoader loader, QObject *parent) {
+    return new DnsSdService(std::move(loader), parent);
+}
+#ifndef IISOCIETYHELPER_DNSSD_TEST_WITHOUT_PUBLIC_FACTORY
+DiscoveryService *DiscoveryService::createNetwork(QObject *parent) {
+    return createDnsSdDiscovery(loadDnsSdFunctions, parent);
+}
+#endif

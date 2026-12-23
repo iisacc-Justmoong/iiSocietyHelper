@@ -10,12 +10,38 @@
 #include "../CTestSupport.h"
 #include <SocietyDrive.h>
 #include <QScopeGuard>
+#include <cstdio>
+#include <filesystem>
 
 using iiSocietyHelper::Sync::detail::ConfinedFiles;
 using iiSocietyHelper::Sync::detail::FileState;
 
 class ConfinedFilesTests final {
 public:
+    // A transfer may claim provenance only for the exact pinned source that
+    // was installed. A stale source or a later replacement must be visible.
+    void verifiedInstallPinsSourceAndReportsInstalledState() {
+        QTemporaryDir dir((society_test::root(QString::fromUtf8(SYNC_TEST_DIRECTORY)) + QStringLiteral("/verified-install-XXXXXX")));
+        CTEST_CHECK(dir.isValid()); ConfinedFiles files; CTEST_CHECK(files.open(dir.path()));
+        CTEST_CHECK(files.mkdir("Files")); CTEST_CHECK(files.mkdir(".society-sync/transfers"));
+        CTEST_CHECK(files.append("Files/original.txt", 0, "preserved destination"));
+        CTEST_CHECK(files.append(".society-sync/transfers/part", 0, "new"));
+        FileState oldSource; CTEST_CHECK(files.state(".society-sync/transfers/part", &oldSource));
+        CTEST_CHECK(files.append(".society-sync/transfers/part", 3, " bytes"));
+        FileState installed;
+        CTEST_CHECK(!files.install(".society-sync/transfers/part", "Files/original.txt", oldSource.stamp, &installed));
+        CTEST_COMPARE(files.read("Files/original.txt", 0, 100), QByteArray("preserved destination"));
+        CTEST_COMPARE(files.read(".society-sync/transfers/part", 0, 100), QByteArray("new bytes"));
+        FileState current; CTEST_CHECK(files.state(".society-sync/transfers/part", &current));
+        CTEST_CHECK_MESSAGE(files.install(".society-sync/transfers/part", "Files/original.txt", current.stamp, &installed), qPrintable(files.error));
+        FileState named; CTEST_CHECK(files.state("Files/original.txt", &named));
+        CTEST_COMPARE(installed.kind, QString("file")); CTEST_COMPARE(installed.stamp, named.stamp);
+        CTEST_CHECK(!installed.identity.isEmpty()); CTEST_COMPARE(installed.identity, named.identity);
+        CTEST_CHECK(QFile::rename(dir.filePath("Files/original.txt"), dir.filePath("Files/held.txt")));
+        CTEST_CHECK(files.append("Files/original.txt", 0, "new bytes")); CTEST_CHECK(files.state("Files/original.txt", &named));
+        CTEST_CHECK(named.stamp != installed.stamp); CTEST_CHECK(named.identity != installed.identity);
+        CTEST_COMPARE(files.read("Files/held.txt", 0, 100), QByteArray("new bytes"));
+    }
     void previewPublicationPreservesPinnedStamp() {
         QTemporaryDir directory((society_test::root(QString::fromUtf8(SYNC_TEST_DIRECTORY)) + QStringLiteral("/preview-stamp-XXXXXX")));
         ConfinedFiles files; CTEST_CHECK(files.open(directory.path()));
@@ -194,6 +220,217 @@ public:
         CTEST_CHECK(QDir(dir.path()).rename("drive", "old")); CTEST_CHECK(QDir().mkdir(root));
         CTEST_CHECK(!files.intact()); CTEST_CHECK(!files.append("Files/new", 0, "wrong root"));
     }
+#ifdef Q_OS_MACOS
+    // A separately selected Files root models the disk-image boundary with
+    // disposable directories. No image is created or mounted by this test.
+    // An editor's atomic save must survive while the prior copy is detached.
+    void editorSaveDuringPublicFilesDetach(bool existingCopy) {
+        QTemporaryDir dir(society_test::root(QString::fromUtf8(SYNC_TEST_DIRECTORY))
+                          + QStringLiteral("/public-detach-race-XXXXXX"));
+        CTEST_CHECK(dir.isValid());
+        const auto container = dir.filePath("container"), publicRoot = dir.filePath("public");
+        CTEST_CHECK(QDir().mkpath(container)); CTEST_CHECK(QDir().mkpath(publicRoot));
+        ConfinedFiles files([&](const QString &root) -> std::optional<QString> {
+            return root == container ? std::optional<QString>(publicRoot) : std::nullopt;
+        });
+        CTEST_CHECK_MESSAGE(files.open(container), qPrintable(files.error));
+        CTEST_CHECK(files.mkdir("Files/Documents"));
+        CTEST_CHECK(files.append("Files/Documents/item.txt", 0, "original"));
+        CTEST_CHECK(files.append("Files/Documents/editor.tmp", 0, "editor save"));
+        const QString detached = ".society-sync/detached/test/Files/Documents/item.txt";
+        CTEST_CHECK(files.mkdir(".society-sync/detached/test/Files/Documents"));
+        if (existingCopy) CTEST_CHECK(files.append(detached, 0, "original"));
+        const auto publicName = QFile::encodeName(publicRoot + "/Documents/item.txt");
+        const auto editorName = QFile::encodeName(publicRoot + "/Documents/editor.tmp");
+        bool attempted = false, renamed = false;
+        files.hashProgress = [&](const QString &path, qint64 processed, qint64 total) {
+            if (!attempted && path == detached && total > 0 && processed == total) {
+                attempted = true;
+                renamed = ::rename(editorName.constData(), publicName.constData()) == 0;
+            }
+        };
+        const bool moved = files.detach("Files/Documents/item.txt", detached);
+        files.hashProgress = {};
+        CTEST_CHECK(attempted); CTEST_CHECK(renamed);
+        CTEST_CHECK_MESSAGE(files.read("Files/Documents/item.txt", 0, 100) == QByteArray("editor save"),
+                            "the independent editor save disappeared from the public path");
+        CTEST_COMPARE(files.read(detached, 0, 100), QByteArray("original"));
+        CTEST_CHECK(!moved);
+    }
+    // A matching saved copy is a retry, not a conflict. Both an existing copy
+    // and a newly created one must finish without discarding its bytes.
+    void publicFilesDetachCompletesAndRetries(bool existingCopy) {
+        QTemporaryDir dir(society_test::root(QString::fromUtf8(SYNC_TEST_DIRECTORY))
+                          + QStringLiteral("/public-detach-normal-XXXXXX"));
+        CTEST_CHECK(dir.isValid());
+        const auto container = dir.filePath("container"), publicRoot = dir.filePath("public");
+        CTEST_CHECK(QDir().mkpath(container)); CTEST_CHECK(QDir().mkpath(publicRoot));
+        ConfinedFiles files([&](const QString &root) -> std::optional<QString> {
+            return root == container ? std::optional<QString>(publicRoot) : std::nullopt;
+        });
+        CTEST_CHECK(files.open(container)); CTEST_CHECK(files.mkdir("Files/Documents"));
+        CTEST_CHECK(files.append("Files/Documents/item.txt", 0, "original"));
+        const QString detached = ".society-sync/detached/test/Files/Documents/item.txt";
+        CTEST_CHECK(files.mkdir(".society-sync/detached/test/Files/Documents"));
+        if (existingCopy) CTEST_CHECK(files.append(detached, 0, "original"));
+        CTEST_CHECK_MESSAGE(files.detach("Files/Documents/item.txt", detached), qPrintable(files.error));
+        CTEST_CHECK_MESSAGE(files.detach("Files/Documents/item.txt", detached), qPrintable(files.error));
+        CTEST_COMPARE(files.read(detached, 0, 100), QByteArray("original"));
+        CTEST_CHECK(!QFileInfo::exists(publicRoot + "/Documents/item.txt"));
+    }
+    // An in-place edit with restored mtime is still a different payload. The
+    // saved copy and the newly edited public file must both remain available.
+    void publicFilesDetachDetectsSameIdentityEdit() {
+        QTemporaryDir dir(society_test::root(QString::fromUtf8(SYNC_TEST_DIRECTORY))
+                          + QStringLiteral("/public-detach-inplace-XXXXXX"));
+        CTEST_CHECK(dir.isValid());
+        const auto container = dir.filePath("container"), publicRoot = dir.filePath("public");
+        CTEST_CHECK(QDir().mkpath(container)); CTEST_CHECK(QDir().mkpath(publicRoot));
+        ConfinedFiles files([&](const QString &root) -> std::optional<QString> {
+            return root == container ? std::optional<QString>(publicRoot) : std::nullopt;
+        });
+        CTEST_CHECK(files.open(container)); CTEST_CHECK(files.mkdir("Files/Documents"));
+        CTEST_CHECK(files.append("Files/Documents/item.txt", 0, "original"));
+        const QString detached = ".society-sync/detached/test/Files/Documents/item.txt";
+        CTEST_CHECK(files.mkdir(".society-sync/detached/test/Files/Documents"));
+        CTEST_CHECK(files.append(detached, 0, "original"));
+        const auto publicName = publicRoot + "/Documents/item.txt";
+        const auto native = std::filesystem::path(publicName.toStdU16String());
+        std::error_code ec; const auto mtime = std::filesystem::last_write_time(native, ec);
+        CTEST_CHECK(!ec);
+        bool attempted = false, saved = false, restored = false;
+        files.hashProgress = [&](const QString &path, qint64 processed, qint64 total) {
+            if (!attempted && path == detached && total > 0 && processed == total) {
+                attempted = true;
+                QFile writer(publicName);
+                saved = writer.open(QIODevice::WriteOnly | QIODevice::Truncate) && writer.write("modified") == 8;
+                writer.close();
+                std::filesystem::last_write_time(native, mtime, ec); restored = !ec;
+            }
+        };
+        const bool moved = files.detach("Files/Documents/item.txt", detached);
+        files.hashProgress = {};
+        CTEST_CHECK(attempted); CTEST_CHECK(saved); CTEST_CHECK(restored); CTEST_CHECK(!moved);
+        CTEST_COMPARE(files.read("Files/Documents/item.txt", 0, 100), QByteArray("modified"));
+        CTEST_COMPARE(files.read(detached, 0, 100), QByteArray("original"));
+    }
+    // A new child appearing while a directory is being detached keeps the
+    // directory public until a later retry has preserved that child too.
+    void publicDirectoryDetachRetainsANewChild() {
+        QTemporaryDir dir(society_test::root(QString::fromUtf8(SYNC_TEST_DIRECTORY))
+                          + QStringLiteral("/public-detach-child-XXXXXX"));
+        CTEST_CHECK(dir.isValid());
+        const auto container = dir.filePath("container"), publicRoot = dir.filePath("public");
+        CTEST_CHECK(QDir().mkpath(container)); CTEST_CHECK(QDir().mkpath(publicRoot));
+        ConfinedFiles files([&](const QString &root) -> std::optional<QString> {
+            return root == container ? std::optional<QString>(publicRoot) : std::nullopt;
+        });
+        CTEST_CHECK(files.open(container)); CTEST_CHECK(files.mkdir("Files/Documents"));
+        CTEST_CHECK(files.append("Files/Documents/item.txt", 0, "original"));
+        const QString detached = ".society-sync/detached/test/Files/Documents";
+        bool attempted = false, created = false;
+        files.hashProgress = [&](const QString &path, qint64 processed, qint64 total) {
+            if (!attempted && path == detached + "/item.txt" && total > 0 && processed == total) {
+                attempted = true;
+                QFile child(publicRoot + "/Documents/new.txt");
+                created = child.open(QIODevice::WriteOnly | QIODevice::NewOnly) && child.write("new child") == 9;
+            }
+        };
+        const bool moved = files.detach("Files/Documents", detached);
+        files.hashProgress = {};
+        CTEST_CHECK(attempted); CTEST_CHECK(created); CTEST_CHECK(!moved);
+        CTEST_COMPARE(files.read("Files/Documents/new.txt", 0, 100), QByteArray("new child"));
+        CTEST_COMPARE(files.read(detached + "/item.txt", 0, 100), QByteArray("original"));
+        CTEST_CHECK_MESSAGE(files.detach("Files/Documents", detached), qPrintable(files.error));
+        CTEST_COMPARE(files.read(detached + "/new.txt", 0, 100), QByteArray("new child"));
+        CTEST_CHECK(!QFileInfo::exists(publicRoot + "/Documents"));
+    }
+    // Existing directory cleanup owns an empty temporary lease and must still
+    // complete when the public Files root is separately selected.
+    void publicEmptyLeaseDirectoryCanBeRemoved() {
+        QTemporaryDir dir(society_test::root(QString::fromUtf8(SYNC_TEST_DIRECTORY))
+                          + QStringLiteral("/public-detach-lease-XXXXXX"));
+        CTEST_CHECK(dir.isValid());
+        const auto container = dir.filePath("container"), publicRoot = dir.filePath("public");
+        CTEST_CHECK(QDir().mkpath(container)); CTEST_CHECK(QDir().mkpath(publicRoot));
+        ConfinedFiles files([&](const QString &root) -> std::optional<QString> {
+            return root == container ? std::optional<QString>(publicRoot) : std::nullopt;
+        });
+        CTEST_CHECK(files.open(container)); CTEST_CHECK(files.mkdir("Files/Empty"));
+        CTEST_CHECK(files.append("Files/Empty/.iisacc-temporary.lock", 0, {}));
+        CTEST_CHECK_MESSAGE(files.remove("Files/Empty"), qPrintable(files.error));
+        CTEST_CHECK(!QFileInfo::exists(publicRoot + "/Empty"));
+    }
+    // A derived companion can sort after its owner. Detaching the owner must
+    // not erase a companion already included in the directory's move plan.
+    void publicDirectoryDetachKeepsOwnedCompanion() {
+        QTemporaryDir dir(society_test::root(QString::fromUtf8(SYNC_TEST_DIRECTORY))
+                          + QStringLiteral("/public-detach-preview-XXXXXX"));
+        CTEST_CHECK(dir.isValid());
+        const auto container = dir.filePath("container"), publicRoot = dir.filePath("public");
+        CTEST_CHECK(QDir().mkpath(container)); CTEST_CHECK(QDir().mkpath(publicRoot));
+        ConfinedFiles files([&](const QString &root) -> std::optional<QString> {
+            return root == container ? std::optional<QString>(publicRoot) : std::nullopt;
+        });
+        CTEST_CHECK(files.open(container)); CTEST_CHECK(files.mkdir("Files/Documents"));
+        CTEST_CHECK(files.append("Files/Documents/!item.txt", 0, "original"));
+        const auto native = std::filesystem::path((publicRoot + "/Documents/!item.txt").toStdU16String());
+        (void)iiFileProvider::native::Presentation::prepare(native);
+        const auto companion = iiFileProvider::native::Presentation::companionPath(native);
+        CTEST_CHECK(std::filesystem::exists(companion));
+        const QString detached = ".society-sync/detached/test/Files/Documents";
+        CTEST_CHECK_MESSAGE(files.detach("Files/Documents", detached), qPrintable(files.error));
+        CTEST_COMPARE(files.read(detached + "/!item.txt", 0, 100), QByteArray("original"));
+        CTEST_CHECK(QFileInfo::exists(container + "/" + detached + "/.!item.txt.iisacc-preview"));
+    }
+    void publicFilesResolverIsRechecked() {
+        QTemporaryDir dir(society_test::root(QString::fromUtf8(SYNC_TEST_DIRECTORY))
+                          + QStringLiteral("/public-detach-resolver-XXXXXX"));
+        CTEST_CHECK(dir.isValid());
+        const auto container = dir.filePath("container");
+        QString selected = dir.filePath("public");
+        CTEST_CHECK(QDir().mkpath(container)); CTEST_CHECK(QDir().mkpath(selected));
+        ConfinedFiles files([&](const QString &root) -> std::optional<QString> {
+            return root == container ? std::optional<QString>(selected) : std::nullopt;
+        });
+        CTEST_CHECK(files.open(container)); CTEST_CHECK(files.append("Files/item", 0, "original"));
+        selected = dir.filePath("different"); CTEST_CHECK(QDir().mkpath(selected));
+        CTEST_CHECK(!files.intact());
+        CTEST_CHECK(!files.detach("Files/item", ".society-sync/detached/test/item"));
+        QFile original(dir.filePath("public/item")); CTEST_CHECK(original.open(QIODevice::ReadOnly));
+        CTEST_COMPARE(original.readAll(), QByteArray("original"));
+    }
+#endif
+#if defined(Q_OS_DARWIN) || defined(Q_OS_LINUX)
+    void recoveryMoveDoesNotOverwriteALateDestination() {
+        QTemporaryDir dir((society_test::root(QString::fromUtf8(SYNC_TEST_DIRECTORY)) + QStringLiteral("/recovery-collision-XXXXXX")));
+        CTEST_CHECK(dir.isValid());
+        ConfinedFiles files; CTEST_CHECK(files.open(dir.path()));
+        CTEST_CHECK(files.append("source", 0, "original"));
+        CTEST_CHECK(files.mkdir(".society-sync/detached/test"));
+        const QString target = ".society-sync/detached/test/source";
+        int checkpoints = 0;
+        bool collisionCreated = false;
+        // Use the existing cancellation checkpoint to place an independent
+        // destination after the occupancy check and just before publication.
+        // Neither the source nor the newly arrived destination may be lost.
+        files.cancelled = [&] {
+            if (++checkpoints == 9) {
+                QFile collision(dir.filePath(target));
+                collisionCreated = collision.open(QIODevice::WriteOnly | QIODevice::NewOnly)
+                    && collision.write("other") == 5;
+            }
+            return false;
+        };
+        const bool moved = files.detach("source", target);
+        files.cancelled = {};
+        CTEST_CHECK(collisionCreated);
+        CTEST_CHECK(!moved);
+        CTEST_COMPARE(files.error, QString("recovery_destination_occupied"));
+        CTEST_COMPARE(files.read("source", 0, 100), QByteArray("original"));
+        CTEST_COMPARE(files.read(target, 0, 100), QByteArray("other"));
+    }
+#endif
 #ifdef Q_OS_WIN
     void windowsAliasesAndOpenWritersFailClosed() {
         QTemporaryDir dir((society_test::root(QString::fromUtf8(SYNC_TEST_DIRECTORY)) + QStringLiteral("/files-win-XXXXXX"))); ConfinedFiles files;
@@ -220,8 +457,9 @@ public:
 int main(int argc, char** argv)
 {
     QCoreApplication application(argc, argv);
-    helper_ctest::CTestRunner runner;
+    helper_ctest::CTestRunner runner(argc == 2 ? argv[1] : "");
     ConfinedFilesTests tests;
+    runner.run("verifiedInstallPinsSourceAndReportsInstalledState", [&] { tests.verifiedInstallPinsSourceAndReportsInstalledState(); });
     runner.run("previewPublicationPreservesPinnedStamp", [&] { tests.previewPublicationPreservesPinnedStamp(); });
     runner.run("ownPreviewAttributesPreservePinnedReadsWhileExternalChangesStillInvalidate", [&] { tests.ownPreviewAttributesPreservePinnedReadsWhileExternalChangesStillInvalidate(); });
     runner.run("directoryPublicFilesRemainConfinedAndSupportPrivateRecovery", [&] { tests.directoryPublicFilesRemainConfinedAndSupportPrivateRecovery(); });
@@ -230,6 +468,20 @@ int main(int argc, char** argv)
     runner.run("chunksResumeAndReplacementKeepsOriginal", [&] { tests.chunksResumeAndReplacementKeepsOriginal(); });
     runner.run("enumerationStampsAndCancellation", [&] { tests.enumerationStampsAndCancellation(); });
     runner.run("pathsCannotEscapeAndLegacyLinksCanBeDetached", [&] { tests.pathsCannotEscapeAndLegacyLinksCanBeDetached(); });
+#ifdef Q_OS_MACOS
+    runner.run("existingPublicCopyDoesNotDeleteEditorSave", [&] { tests.editorSaveDuringPublicFilesDetach(true); });
+    runner.run("freshPublicCopyDoesNotDeleteEditorSave", [&] { tests.editorSaveDuringPublicFilesDetach(false); });
+    runner.run("existingPublicCopyFinishesAndRetries", [&] { tests.publicFilesDetachCompletesAndRetries(true); });
+    runner.run("freshPublicCopyFinishesAndRetries", [&] { tests.publicFilesDetachCompletesAndRetries(false); });
+    runner.run("publicFilesDetachDetectsSameIdentityEdit", [&] { tests.publicFilesDetachDetectsSameIdentityEdit(); });
+    runner.run("publicDirectoryDetachRetainsANewChild", [&] { tests.publicDirectoryDetachRetainsANewChild(); });
+    runner.run("publicEmptyLeaseDirectoryCanBeRemoved", [&] { tests.publicEmptyLeaseDirectoryCanBeRemoved(); });
+    runner.run("publicDirectoryDetachKeepsOwnedCompanion", [&] { tests.publicDirectoryDetachKeepsOwnedCompanion(); });
+    runner.run("publicFilesResolverIsRechecked", [&] { tests.publicFilesResolverIsRechecked(); });
+#endif
+#if defined(Q_OS_DARWIN) || defined(Q_OS_LINUX)
+    runner.run("recoveryMoveDoesNotOverwriteALateDestination", [&] { tests.recoveryMoveDoesNotOverwriteALateDestination(); });
+#endif
 #ifdef Q_OS_WIN
     runner.run("windowsAliasesAndOpenWritersFailClosed", [&] { tests.windowsAliasesAndOpenWritersFailClosed(); });
 #endif

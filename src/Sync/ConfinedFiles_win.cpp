@@ -51,6 +51,7 @@ bool snapshot(HANDLE file, FileState *state) {
         || (basic.FileAttributes & FILE_ATTRIBUTE_REPARSE_POINT)) return false;
     state->kind = standard.Directory ? "directory" : "file";
     state->size = standard.Directory ? 0 : standard.EndOfFile.QuadPart;
+    state->identity = QString("%1:%2").arg(volume).arg(QString::fromLatin1(id.toHex()));
     auto changeToken = QString::number(basic.ChangeTime.QuadPart);
     BY_HANDLE_FILE_INFORMATION nativeInfo{};
     if (GetFileInformationByHandle(file, &nativeInfo)) {
@@ -119,7 +120,8 @@ struct ConfinedFiles::WinPath {
     std::vector<HANDLE> handles;
     ~WinPath() { for (auto i = handles.rbegin(); i != handles.rend(); ++i) CloseHandle(*i); }
     HANDLE get() const { return handles.empty() ? INVALID_HANDLE_VALUE : handles.back(); }
-    bool child(const QString &name, DWORD access, DWORD options, bool create, bool reparse, DWORD share) {
+    bool child(const QString &name, DWORD access, DWORD options, bool create, bool reparse, DWORD share,
+               bool exclusive = false) {
         UNICODE_STRING text{}; text.Buffer = const_cast<PWSTR>(reinterpret_cast<PCWSTR>(name.utf16()));
         text.Length = USHORT(name.size() * sizeof(WCHAR)); text.MaximumLength = text.Length;
         OBJECT_ATTRIBUTES object{}; object.Length = sizeof(object); object.RootDirectory = get();
@@ -127,7 +129,7 @@ struct ConfinedFiles::WinPath {
         HANDLE file = INVALID_HANDLE_VALUE; IO_STATUS_BLOCK status{};
         if (options & FILE_DIRECTORY_FILE) share |= FILE_SHARE_WRITE;
         const auto result = iiFileProvider::native::createFileNt(&file, access | FILE_READ_ATTRIBUTES | SYNCHRONIZE, &object, &status, nullptr,
-            FILE_ATTRIBUTE_NORMAL, share, create ? FILE_OPEN_IF : FILE_OPEN,
+            FILE_ATTRIBUTE_NORMAL, share, exclusive ? FILE_CREATE : create ? FILE_OPEN_IF : FILE_OPEN,
             options | FILE_OPEN_REPARSE_POINT | FILE_SYNCHRONOUS_IO_NONALERT, nullptr, 0);
         if (result < 0) { SetLastError(RtlNtStatusToDosError(result)); return false; }
         DWORD attr = 0;
@@ -207,6 +209,72 @@ std::unique_ptr<ConfinedFiles::WinPath> ConfinedFiles::parentPath(const QString 
     const auto parent = path.contains('/') ? path.left(path.lastIndexOf('/')) : QString();
     if (create && !parent.isEmpty() && !mkdir(parent)) return {};
     return openPath(parent, FILE_LIST_DIRECTORY, FILE_DIRECTORY_FILE);
+}
+
+// Own the opened directory chain and the one temporary file until the session
+// ends. Other processes cannot replace an ancestor or write/delete the file
+// while these handles are held; publication names the opened file itself.
+struct ConfinedFiles::Upload::State {
+    std::unique_ptr<ConfinedFiles::WinPath> path;
+    QString destination, error;
+    bool temporaryPresent = true;
+};
+ConfinedFiles::Upload::Upload(std::unique_ptr<State> state) : m_state(std::move(state)) {}
+ConfinedFiles::Upload::~Upload() {
+    if (m_state && m_state->path && m_state->temporaryPresent) {
+        BOOLEAN remove = TRUE;
+        (void)setInformation(m_state->path->get(), &remove, sizeof(remove), DispositionInformation);
+    }
+}
+QString ConfinedFiles::Upload::error() const { return m_state ? m_state->error : QStringLiteral("write_failed"); }
+bool ConfinedFiles::Upload::append(const QByteArray &bytes) {
+    if (!m_state || !m_state->path || !m_state->temporaryPresent) return false;
+    qsizetype written = 0;
+    while (written < bytes.size()) {
+        DWORD count = 0;
+        if (!WriteFile(m_state->path->get(), bytes.constData() + written,
+                       DWORD(qMin<qsizetype>(bytes.size() - written, 1024 * 1024)), &count, nullptr) || !count) {
+            m_state->error = QStringLiteral("write_failed"); return false;
+        }
+        written += count;
+    }
+    return true;
+}
+bool ConfinedFiles::Upload::publish() {
+    if (!m_state || !m_state->path || !m_state->temporaryPresent) return false;
+    if (!FlushFileBuffers(m_state->path->get())) { m_state->error = QStringLiteral("write_failed"); return false; }
+    const auto &handles = m_state->path->handles;
+    if (handles.size() < 2 || !nameOperation(handles.back(), handles[handles.size() - 2],
+                                              m_state->destination, LinkInformation, false)) {
+        const auto code = GetLastError();
+        m_state->error = code == ERROR_ALREADY_EXISTS || code == ERROR_FILE_EXISTS
+            ? QStringLiteral("exists") : QStringLiteral("write_failed");
+        return false;
+    }
+    BOOLEAN remove = TRUE;
+    // The no-replace link has already published the complete file. Report
+    // that committed result even if removing its private name fails; the
+    // destructor retries that cleanup without claiming the upload failed.
+    if (setInformation(handles.back(), &remove, sizeof(remove), DispositionInformation))
+        m_state->temporaryPresent = false;
+    return true;
+}
+std::unique_ptr<ConfinedFiles::Upload> ConfinedFiles::beginUpload(const QString &path) {
+    error.clear();
+    auto directory = parentPath(path, false);
+    if (!directory) { fail("not_directory"); return {}; }
+    auto existing = openPath(path, FILE_READ_ATTRIBUTES, 0, false, true,
+                             FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE);
+    if (existing || !missing(m_nativeError)) { fail("exists"); return {}; }
+    const auto temporary = QStringLiteral(".iiwebserver-upload-") + QUuid::createUuid().toString(QUuid::WithoutBraces);
+    if (!directory->child(temporary, GENERIC_WRITE | DELETE, FILE_NON_DIRECTORY_FILE | FILE_WRITE_THROUGH,
+                          false, false, FILE_SHARE_READ, true)) {
+        fail("write_failed"); return {};
+    }
+    auto state = std::make_unique<Upload::State>();
+    state->path = std::move(directory);
+    state->destination = path.section('/', -1);
+    return std::unique_ptr<Upload>(new Upload(std::move(state)));
 }
 bool ConfinedFiles::state(const QString &path, FileState *value) {
     *value = {}; auto file = openPath(path, FILE_READ_ATTRIBUTES, 0, false, false, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE);
@@ -301,13 +369,46 @@ bool ConfinedFiles::preserve(const QString &path, const QString &copy) {
     auto destination = parentPath(copy, true); if (!source || !destination) return false;
     return nameOperation(source->get(), destination->get(), copy.section('/', -1), LinkInformation, false) || fail("preserve_failed");
 }
-bool ConfinedFiles::install(const QString &source, const QString &target) {
+bool ConfinedFiles::archiveOpened(const QString &path, void *handle) {
+    // A name can change after remove() opens its DELETE handle. Link that
+    // handle's file itself, so the recovery record cannot silently identify a
+    // different file that an editor published under the old name.
+    if (!handle || handle == INVALID_HANDLE_VALUE) return fail("preserve_failed");
+    const auto copy = ".society-sync/recovery/" + QUuid::createUuid().toString(QUuid::WithoutBraces);
+    auto destination = parentPath(copy, true); if (!destination) return false;
+    if (!nameOperation(static_cast<HANDLE>(handle), destination->get(), copy.section('/', -1), LinkInformation, false))
+        return fail("preserve_failed");
+    return recordArchive(path, copy);
+}
+bool ConfinedFiles::install(const QString &source, const QString &target, const QString &expectedSourceStamp,
+                            FileState *verified, const FileState *expectedTarget) {
+    if (verified) *verified = {};
+    if (verified && expectedSourceStamp.isEmpty()) return fail("verified_install_requires_source_stamp");
     auto from = openPath(source, GENERIC_READ | GENERIC_WRITE | DELETE, FILE_NON_DIRECTORY_FILE | FILE_WRITE_THROUGH);
     auto to = parentPath(target, true); if (!from || !to) return false;
+    FileState sourceState;
+    if (!expectedSourceStamp.isEmpty() && (!snapshot(from->get(), &sourceState) || sourceState.kind != "file"
+        || sourceState.stamp != expectedSourceStamp)) return fail("install_source_changed");
     FileState existing; if (!state(target, &existing)) return false;
+    if (expectedTarget && (existing.kind != expectedTarget->kind
+        || (existing.kind == "file" && existing.stamp != expectedTarget->stamp))) return fail("publication_target_changed");
     if (existing.kind != "deleted" && (existing.kind != "file" || !archive(target))) return fail("target_is_not_file_or_preserve_failed");
+    if (!expectedSourceStamp.isEmpty() && (!snapshot(from->get(), &sourceState) || sourceState.stamp != expectedSourceStamp))
+        return fail("install_source_changed");
     if (!FlushFileBuffers(from->get())) return fail("flush_failed");
-    return nameOperation(from->get(), to->get(), target.section('/', -1), RenameInformation, true) || fail("replace_failed");
+    if (!nameOperation(from->get(), to->get(), target.section('/', -1), RenameInformation, existing.kind == "file")) return fail("replace_failed");
+    if (verified && (!snapshot(from->get(), verified) || verified->kind != "file")) return fail("installed_file_changed");
+    return true;
+}
+bool ConfinedFiles::recoverPendingInstallations() {
+    // A pending record created on another platform may own an uncommitted
+    // destination. Do not interpret or discard it on Windows yet.
+    FileState pending;
+    if (!state(".society-sync/pending-publications", &pending)) return false;
+    if (pending.kind == "deleted") return true;
+    if (pending.kind != "directory") return fail("publication_recovery_required");
+    bool ok = false; const auto names = list(".society-sync/pending-publications", &ok);
+    return (ok && names.isEmpty()) || fail("publication_recovery_required");
 }
 bool ConfinedFiles::detach(const QString &path, const QString &destination) {
     if (!destination.startsWith(".society-sync/detached/")) return fail("invalid_recovery_path");
@@ -322,10 +423,18 @@ bool ConfinedFiles::detach(const QString &path, const QString &destination) {
     if (saved) return fail("recovery_destination_occupied");
     return nameOperation(source->get(), to->get(), destination.section('/', -1), RenameInformation, false) || fail("recovery_move_failed");
 }
-bool ConfinedFiles::remove(const QString &path) {
+bool ConfinedFiles::remove(const QString &path, const FileState *expectedTarget) {
     auto file = openPath(path, DELETE | FILE_READ_ATTRIBUTES, 0, false, false, FILE_SHARE_READ | FILE_SHARE_DELETE);
-    if (!file) { if (missing(m_nativeError)) { error.clear(); return true; } return false; }
+    if (!file) {
+        if (missing(m_nativeError)) {
+            if (expectedTarget && expectedTarget->kind != "deleted") return fail("publication_target_changed");
+            error.clear(); return true;
+        }
+        return false;
+    }
     FileState value; if (!snapshot(file->get(), &value)) return fail("stat_failed");
+    if (expectedTarget && (expectedTarget->kind != value.kind || expectedTarget->stamp != value.stamp))
+        return fail("publication_target_changed");
     if(value.kind == "directory") {
         // Do not reopen a directory for listing while our own DELETE handle
         // denies that open's sharing mode. Re-pin and verify its identity next.
@@ -358,7 +467,7 @@ bool ConfinedFiles::remove(const QString &path) {
                 || fail("delete_failed_or_directory_not_empty");
         }
     }
-    if (value.kind == "file" && !path.startsWith(".society-sync/") && !archive(path)) return false;
+    if (value.kind == "file" && !path.startsWith(".society-sync/") && !archiveOpened(path, file->get())) return false;
     if(value.kind == "file") {
         iiFileProvider::native::Presentation::cancelPending(std::filesystem::path(root.toStdU16String()) / std::filesystem::path(path.toStdU16String()));
         const auto slash = path.lastIndexOf('/');

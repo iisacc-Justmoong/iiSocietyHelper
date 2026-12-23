@@ -30,16 +30,25 @@ public:
     // Permanently cancel this controller and retire its worker without blocking
     // the caller. Desktop ownership handoff must still use closeAndWait().
     void shutdownAsync();
+    // Removing a peer invalidates its queued jobs before their next worker
+    // attempt. A request already executing may finish, and completed token
+    // results remain cached for idempotent retries. Readding a peer creates a
+    // fresh authorization lease without reviving its earlier pending jobs.
     void setPeers(const QStringList &authorizedPeers, const QStringList &remoteHosts, const QString &accountHost = {}, const QString &accountContainer = {});
     // Queue an authenticated host selection on the replica worker. A busy local
     // operation lock is retried; no replication is served until it is durable.
     void claimPrimaryHost(const QString &device);
     bool available() const;
     bool busy() const;
+    // Incoming progress is tied to the active peer authorization and snapshot;
+    // unrelated requests and superseded snapshots cannot finish that status.
     Status &status();
     QString errorString() const;
     void synchronizeNow();
     void setContentPolicy(Synchronizer::ContentPolicy policy);
+    // Set before opening the account replica; transports still authenticate the
+    // expected host and container independently of this file-preservation policy.
+    void setMergeInitialLocalFiles(bool enabled);
     void placeObject(const QString &path, std::shared_ptr<ObjectProvider> provider);
     void restoreObject(const QString &path, std::shared_ptr<ObjectProvider> provider);
     QJsonObject handle(const QString &peer, const QJsonObject &envelope);

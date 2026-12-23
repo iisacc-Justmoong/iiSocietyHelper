@@ -17,6 +17,7 @@
 #include <QUuid>
 #include <atomic>
 #include <limits>
+#include <stop_token>
 #include <utility>
 #ifdef Q_OS_UNIX
 #include <sys/resource.h>
@@ -37,6 +38,9 @@ qsizetype watchPathLimit() {
     return limit;
 }
 }
+// One lease represents a peer's current authorization tenure. The owner
+// thread revokes it; queued worker attempts only read the atomic flag.
+using PeerAuthority = std::shared_ptr<std::atomic<bool>>;
 class ProviderWorker final : public QObject {
     Q_OBJECT
 signals:
@@ -58,6 +62,7 @@ public:
     QString primaryClaim;
     bool pending = false, hostAccess = false;
     Synchronizer::ContentPolicy policy = Synchronizer::ContentPolicy::MetadataFirst;
+    bool mergeInitialLocalFiles = false;
     QElapsedTimer verificationTimer;
     QStringList hosts, queue;
     QJsonObject namespaceSnapshot;
@@ -149,8 +154,15 @@ public:
         if (!store || !store->isOpen() || !Replica::claimPrimaryHost(container, store->accountScope(), primaryClaim)) return false;
         primaryClaim.clear(); return true;
     }
-    void handleJob(quint64 revision, QString key, QString peer, QJsonObject message, qint64 deadline, int delay=1) {
+    void handleJob(quint64 revision, QString key, QString peer, QJsonObject message, qint64 deadline,
+                   PeerAuthority authority, int delay=1) {
         if(generation!=revision||cancellation->load()!=revision)return;
+        // A transient lock retry must not turn an earlier authorization into
+        // permission to start after that peer was removed and reconnected.
+        // Operations already executing may finish; their result stays cached.
+        if(!authority || !authority->load(std::memory_order_acquire)) {
+            emit result(revision,key,{{"ok",false},{"error","sync_peer_not_authorized"}});return;
+        }
         if(QDateTime::currentMSecsSinceEpoch()>=deadline){emit result(revision,key,{{"ok",false},{"error","sync_request_timeout"}});return;}
         const auto response=!pinPrimary()?QJsonObject{{"ok",false},{"error","primary_host_unavailable"}}
             :store->binding().isEmpty()?store->handle(peer,message,false)
@@ -159,11 +171,12 @@ public:
         // the same idempotency token pending rather than caching a transient
         // lock collision and restarting the whole protocol on the next tick.
         if(response.value("error")=="sync_store_busy"&&QDateTime::currentMSecsSinceEpoch()<deadline) {
-            QTimer::singleShot(delay,this,[this,revision,key,peer,message,deadline,delay] {
-                handleJob(revision,key,peer,message,deadline,qMin(50,delay*2));
+            QTimer::singleShot(delay,this,[this,revision,key,peer,message,deadline,authority,delay] {
+                handleJob(revision,key,peer,message,deadline,authority,qMin(50,delay*2));
             });return;
         }
-        if(response.value("ok").toBool()&&(message.value("action")=="drive.write"||message.value("action")=="drive.mkdir")) {
+        if(response.value("ok").toBool()&&(message.value("action")=="drive.write"||message.value("action")=="drive.mkdir"
+            ||message.value("action")=="classification.propose")) {
             store->publishStorageMap();publishNamespace();indexDirty=true;
         }
         emit result(revision,key,response);
@@ -177,6 +190,7 @@ public:
         if (qEnvironmentVariableIntValue("SOCIETY_SYNC_TRACE") == 1)
             qInfo("Society sync: watcher budget=%lld", qlonglong(watchPathLimit()));
         sync->setContentPolicy(policy);
+        sync->setMergeInitialLocalFiles(mergeInitialLocalFiles);
         store->setVerificationProgress([this](const QString &path, qint64 done, qint64 total) {
             if (!done || done == total || !verificationTimer.isValid() || verificationTimer.elapsed() >= 100) {
                 verificationTimer.start();
@@ -208,7 +222,7 @@ public:
         });
         timer->start();
     }
-    void configure(QString path, QString scope, quint64 revision, bool directHost) {
+    void configure(QString path, QString scope, quint64 revision, bool directHost, std::stop_token verificationStop) {
         if (cancellation->load() != revision) return;
         if (!store) initialize();
         stopIndexing();
@@ -220,6 +234,7 @@ public:
         const auto paths = watcher->directories() + watcher->files(); if (!paths.isEmpty()) watcher->removePaths(paths);
         const auto shared = cancellation;
         store->setCancellation([shared, revision] { return shared->load() != revision; });
+        store->setVerificationStopToken(verificationStop);
         if (scope.isEmpty()) { emit status(generation, false, false, {}); return; }
         const bool trace=qEnvironmentVariableIntValue("SOCIETY_SYNC_TRACE")==1;
         QElapsedTimer startup;if(trace)startup.start();
@@ -242,8 +257,10 @@ public:
             emit inspected(revision, path, scope, binding, drive ? drive->identifier() : QString(), primary);
     }
     QString expectedHost, expectedContainer;
-    void setHosts(QStringList values, quint64 revision, QString accountHost, QString accountContainer) {
+    void setHosts(QStringList values, quint64 revision, QString accountHost, QString accountContainer,
+                  std::stop_token verificationStop) {
         if (generation != revision || !store) return;
+        store->setVerificationStopToken(verificationStop);
         values.removeDuplicates(); values.sort();
         if (hosts == values && expectedHost == accountHost && expectedContainer == accountContainer) return;
         expectedHost = accountHost; expectedContainer = accountContainer;
@@ -324,21 +341,37 @@ signals:
 };
 class Controller::Private {
 public:
-    struct Job { QJsonObject request, result; bool finished = false; qint64 created = 0; QString peer; };
+    struct Job {
+        QJsonObject request, result; bool finished = false; qint64 created = 0;
+        QString peer; PeerAuthority authority; quint64 snapshotGeneration = 0;
+    };
+    // Status belongs to a specific received snapshot, not every request from
+    // the same device. A new descriptor receives a new owner-thread epoch.
+    struct IncomingSnapshot { QJsonObject descriptor; qint64 deadline = 0; quint64 generation = 0; };
     Controller *q; RequestSender send; QThread *thread = new QThread; SyncWorker *worker;
     std::shared_ptr<std::atomic<quint64>> cancellation = std::make_shared<std::atomic<quint64>>(0);
     std::shared_ptr<std::atomic<quint64>> inspection = std::make_shared<std::atomic<quint64>>(0);
+    std::stop_source verificationStop;
+    QStringList verificationHosts;
+    QString verificationAccountHost, verificationAccountContainer;
     QMap<QString, Job> jobs; QHash<QString, QString> transportIds; QSet<QString> authorized;
+    QHash<QString, PeerAuthority> peerAuthorities;
     StatusSource syncStatus;
-    QHash<QString, qint64> incomingSnapshots;
+    QHash<QString, IncomingSnapshot> incomingSnapshots;
+    quint64 snapshotGeneration = 0;
     QElapsedTimer snapshotClock;
     QTimer snapshotTimeout;
     QString path, scope, error; bool ready = false, busy = false, opening = false, shutdown = false, hostAccess = false;
     QSet<QThread *> providerThreads;
+    // Invalidate borrowed worker leases before retiring this account binding.
+    void revokePeerAuthorities() {
+        for (const auto &authority : std::as_const(peerAuthorities)) authority->store(false, std::memory_order_release);
+        peerAuthorities.clear();
+    }
     void scheduleSnapshotTimeout() {
         if (incomingSnapshots.isEmpty() || shutdown) { snapshotTimeout.stop(); return; }
         qint64 earliest = (std::numeric_limits<qint64>::max)();
-        for (const auto deadline : std::as_const(incomingSnapshots)) earliest = qMin(earliest, deadline);
+        for (const auto &snapshot : std::as_const(incomingSnapshots)) earliest = qMin(earliest, snapshot.deadline);
         const auto remaining = qBound(qint64(0), earliest - snapshotClock.elapsed(), qint64((std::numeric_limits<int>::max)()));
         snapshotTimeout.start(int(remaining));
     }
@@ -373,7 +406,7 @@ public:
         QObject::connect(&snapshotTimeout, &QTimer::timeout, q, [this] {
             bool expired = false;
             for (auto it = incomingSnapshots.begin(); it != incomingSnapshots.end();) {
-                if (it.value() <= snapshotClock.elapsed()) { it = incomingSnapshots.erase(it); expired = true; }
+                if (it.value().deadline <= snapshotClock.elapsed()) { it = incomingSnapshots.erase(it); expired = true; }
                 else ++it;
             }
             scheduleSnapshotTimeout();
@@ -414,7 +447,16 @@ public:
             jobs[key].result = result; jobs[key].finished = true;
             const auto message = jobs[key].request.value("message").toObject();
             const auto peer = jobs[key].peer;
-            if (incomingSnapshots.contains(peer) && (!result.value("ok").toBool() || message.value("action") == "snapshot.complete")) {
+            const auto authority = jobs[key].authority;
+            const auto snapshotGeneration = jobs[key].snapshotGeneration;
+            const auto snapshot = incomingSnapshots.constFind(peer);
+            // The same peer can reconnect and start another snapshot before
+            // this result reaches the owner thread, or start a newer snapshot
+            // without disconnecting. Retain every result for idempotency, but
+            // never end a different authorization or snapshot's status.
+            if (authority && authority == peerAuthorities.value(peer) && authority->load(std::memory_order_acquire)
+                && snapshotGeneration && snapshot != incomingSnapshots.cend() && snapshot->generation == snapshotGeneration
+                && (!result.value("ok").toBool() || message.value("action") == "snapshot.complete")) {
                 incomingSnapshots.remove(peer);
                 scheduleSnapshotTimeout();
                 if (!busy && incomingSnapshots.isEmpty()) syncStatus.publish(result.value("ok").toBool() ? StatusCode::Complete : StatusCode::Failed);
@@ -434,6 +476,7 @@ public:
         thread->start();
     }
     void stopWorker() {
+        verificationStop.request_stop();
         ++*cancellation;
         ++*inspection;
         QObject::disconnect(worker, nullptr, q, nullptr);
@@ -462,13 +505,19 @@ void Controller::openHostAccess(const QString &container, const QString &account
 void Controller::openInternal(const QString &container, const QString &accountScope, bool hostAccess) {
     if (d->shutdown) return;
     if (d->path == container && d->scope == accountScope && d->hostAccess == hostAccess && !accountScope.isEmpty() && (d->ready || d->opening)) return;
+    d->verificationStop.request_stop(); d->verificationStop = std::stop_source{};
+    const auto verificationStop = d->verificationStop.get_token();
+    d->verificationHosts.clear(); d->verificationAccountHost.clear(); d->verificationAccountContainer.clear();
+    d->revokePeerAuthorities();
     const auto revision = ++*d->cancellation;
     const bool cancelled = container.isEmpty() && (d->busy || !d->incomingSnapshots.isEmpty());
     d->incomingSnapshots.clear(); d->scheduleSnapshotTimeout(); d->syncStatus.publish(cancelled ? StatusCode::Cancelled : StatusCode::Before);
     d->path = container; d->scope = accountScope; d->ready = false; d->busy = false; d->error.clear();
     d->opening = !accountScope.isEmpty(); d->hostAccess = hostAccess;
     d->jobs.clear(); d->transportIds.clear(); d->authorized.clear();
-    QMetaObject::invokeMethod(d->worker, [w = d->worker, container, accountScope, revision, hostAccess] { w->configure(container, accountScope, revision, hostAccess); });
+    QMetaObject::invokeMethod(d->worker, [w = d->worker, container, accountScope, revision, hostAccess, verificationStop] {
+        w->configure(container, accountScope, revision, hostAccess, verificationStop);
+    });
     emit changed();
 }
 void Controller::close() {
@@ -494,13 +543,23 @@ void Controller::shutdownAsync() {
     if (d->busy || !d->incomingSnapshots.isEmpty()) d->syncStatus.publish(StatusCode::Cancelled);
     d->incomingSnapshots.clear(); d->snapshotTimeout.stop();
     d->ready = false; d->busy = false; d->opening = false;
-    d->jobs.clear(); d->transportIds.clear(); d->authorized.clear();
+    d->revokePeerAuthorities(); d->jobs.clear(); d->transportIds.clear(); d->authorized.clear();
     QObject::connect(d->thread, &QThread::finished, d->thread, &QObject::deleteLater);
     d->stopWorker();
 }
 void Controller::setPeers(const QStringList &authorizedPeers, const QStringList &remoteHosts, const QString &accountHost, const QString &accountContainer) {
     if (d->shutdown) return;
-    d->authorized = QSet<QString>(authorizedPeers.begin(), authorizedPeers.end());
+    const auto previous = d->authorized;
+    const QSet<QString> next(authorizedPeers.begin(), authorizedPeers.end());
+    for (auto it = d->peerAuthorities.begin(); it != d->peerAuthorities.end();) {
+        if (!next.contains(it.key())) {
+            it.value()->store(false, std::memory_order_release);
+            it = d->peerAuthorities.erase(it);
+        } else ++it;
+    }
+    for (const auto &peer : next)
+        if (!d->peerAuthorities.contains(peer)) d->peerAuthorities.insert(peer, std::make_shared<std::atomic<bool>>(true));
+    d->authorized = next;
     bool cancelled = false;
     for (auto it = d->incomingSnapshots.begin(); it != d->incomingSnapshots.end();) {
         if (!d->authorized.contains(it.key())) { it = d->incomingSnapshots.erase(it); cancelled = true; }
@@ -509,8 +568,19 @@ void Controller::setPeers(const QStringList &authorizedPeers, const QStringList 
     d->scheduleSnapshotTimeout();
     if (cancelled && d->incomingSnapshots.isEmpty() && !d->busy) d->syncStatus.publish(StatusCode::Cancelled);
     QStringList hosts; for (const auto &host : remoteHosts) if (d->authorized.contains(host)) hosts.append(host);
+    hosts.removeDuplicates(); hosts.sort();
+    if (previous != d->authorized || hosts != d->verificationHosts || accountHost != d->verificationAccountHost
+        || accountContainer != d->verificationAccountContainer) {
+        // Signal from the controller thread so a blocking bounded hash can stop
+        // before the worker processes the queued peer change.
+        d->verificationStop.request_stop(); d->verificationStop = std::stop_source{};
+        d->verificationHosts = hosts; d->verificationAccountHost = accountHost; d->verificationAccountContainer = accountContainer;
+    }
+    const auto verificationStop = d->verificationStop.get_token();
     const auto revision = d->cancellation->load();
-    QMetaObject::invokeMethod(d->worker, [w = d->worker, hosts, revision, accountHost, accountContainer] { w->setHosts(hosts, revision, accountHost, accountContainer); });
+    QMetaObject::invokeMethod(d->worker, [w = d->worker, hosts, revision, accountHost, accountContainer, verificationStop] {
+        w->setHosts(hosts, revision, accountHost, accountContainer, verificationStop);
+    });
 }
 void Controller::synchronizeNow() {
     if (d->shutdown) return;
@@ -524,6 +594,14 @@ void Controller::setContentPolicy(Synchronizer::ContentPolicy policy) {
     QMetaObject::invokeMethod(d->worker, [w = d->worker, policy] {
         w->policy = policy;
         if (w->sync) { w->sync->stop(); w->sync->setContentPolicy(policy); w->tick(); }
+    });
+}
+void Controller::setMergeInitialLocalFiles(bool enabled) {
+    if (d->shutdown) return;
+    QMetaObject::invokeMethod(d->worker, [w = d->worker, enabled] {
+        if (w->mergeInitialLocalFiles == enabled) return;
+        w->mergeInitialLocalFiles = enabled;
+        if (w->sync) { w->sync->stop(); w->sync->setMergeInitialLocalFiles(enabled); w->tick(); }
     });
 }
 void Controller::claimPrimaryHost(const QString &device) {
@@ -544,6 +622,8 @@ void Controller::restoreObject(const QString &path, std::shared_ptr<ObjectProvid
 QJsonObject Controller::handle(const QString &peer, const QJsonObject &envelope) {
     const auto fail = [](const QString &error) { return QJsonObject{{"ok", false}, {"error", error}}; };
     if (!d->authorized.contains(peer) || d->scope.isEmpty() || envelope.value("scope").toString() != d->scope) return fail("sync_peer_not_authorized");
+    const auto authority = d->peerAuthorities.value(peer);
+    if (!authority || !authority->load(std::memory_order_acquire)) return fail("sync_peer_not_authorized");
     if (!d->ready) return fail("sync_container_unavailable");
     if (envelope.value("namespaceVersion") != 1) return fail("namespace_authority_protocol_required");
     const auto token = envelope.value("token").toString();
@@ -575,17 +655,38 @@ QJsonObject Controller::handle(const QString &peer, const QJsonObject &envelope)
         if (oldest == d->jobs.end()) return fail("sync_endpoint_busy");
         d->jobs.erase(oldest);
     }
-    d->jobs.insert(key, {envelope, {}, false, now, peer});
     const auto revision = d->cancellation->load(); const auto message = envelope.value("message").toObject();
-    if (message.value("action") == "manifest" && message.value("snapshot").isObject())
-        d->incomingSnapshots.insert(peer, d->snapshotClock.elapsed() + 120000);
-    if (d->incomingSnapshots.contains(peer)) {
-        d->incomingSnapshots[peer] = d->snapshotClock.elapsed() + 120000;
+    const auto snapshotValue = message.value("snapshot");
+    const bool manifest = action == "manifest" && snapshotValue.isObject();
+    const bool transfer = action == "begin" || action == "chunk" || action == "commit"
+        || action == "apply" || action == "snapshot.complete";
+    const auto descriptor = manifest ? snapshotValue.toObject() : QJsonObject{};
+    const auto snapshotId = manifest ? descriptor.value("id").toString()
+        : transfer && snapshotValue.isString() ? snapshotValue.toString() : QString{};
+    if (manifest && !QUuid(snapshotId).isNull()) {
+        const auto current = d->incomingSnapshots.constFind(peer);
+        // Preserve the existing initial deadline even for a still-unvalidated
+        // manifest. Only a first page can supersede an active descriptor.
+        if (current == d->incomingSnapshots.cend()
+            || (message.value("offset") == "0" && current->descriptor != descriptor)) {
+            if (++d->snapshotGeneration == 0) ++d->snapshotGeneration;
+            d->incomingSnapshots.insert(peer, {descriptor, d->snapshotClock.elapsed() + 120000, d->snapshotGeneration});
+        }
+    }
+    quint64 snapshotGeneration = 0;
+    auto current = d->incomingSnapshots.find(peer);
+    if (current != d->incomingSnapshots.end() && !snapshotId.isEmpty()
+        && current->descriptor.value("id").toString() == snapshotId && (!manifest || current->descriptor == descriptor)) {
+        current->deadline = d->snapshotClock.elapsed() + 120000;
+        snapshotGeneration = current->generation;
+    }
+    d->jobs.insert(key, {envelope, {}, false, now, peer, authority, snapshotGeneration});
+    if (snapshotGeneration) {
         d->scheduleSnapshotTimeout();
         d->syncStatus.publish(StatusCode::InProgress);
     }
-    QMetaObject::invokeMethod(d->worker, [w = d->worker, revision, key, peer, message,deadline=now+120000] {
-        w->handleJob(revision,key,peer,message,deadline);
+    QMetaObject::invokeMethod(d->worker, [w = d->worker, revision, key, peer, message,authority,deadline=now+120000] {
+        w->handleJob(revision,key,peer,message,deadline,authority);
     });
     return {{"ok", true}, {"pending", true}};
 }

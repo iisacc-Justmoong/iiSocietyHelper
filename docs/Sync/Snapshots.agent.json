@@ -10,9 +10,9 @@
   },
   "source": {
     "path": "docs/Sync/Snapshots.md",
-    "sha256": "060bdb9b442e7eab62c7826777af1aec5a925d2612e19f918458776c2529df5e",
-    "bytes": 11445,
-    "line_count": 148,
+    "sha256": "2ee7b0f6434b94028d9293f19e00fcef5ba66158edcaf0752f7f43e92ede0b8a",
+    "bytes": 82073,
+    "line_count": 1123,
     "encoding": "utf-8",
     "language": "ko"
   },
@@ -98,10 +98,10 @@
     },
     {
       "id": "b000011",
+      "kind": "list",
       "start_line": 17,
       "end_line": 21,
       "raw": "- 필드: `schema`; 의미: 스냅샷 형식 버전, 정수 `1`\n- 필드: `id`; 의미: 송신 기기에서 생성한 UUID\n- 필드: `capturedAt`; 의미: 송신 기기의 UTC Unix epoch 밀리초를 십진 문자열로 표현한 시각\n- 필드: `baseSequence`; 의미: 송신 기기가 확인한 호스트 저널의 순번 문자열\n- 필드: `baseRevision`; 의미: 그 순번에 해당하는 호스트 리비전, 초기 상태는 빈 문자열\n",
-      "kind": "list",
       "items": [
         {
           "marker": "-",
@@ -239,10 +239,10 @@
     },
     {
       "id": "b000027",
+      "kind": "list",
       "start_line": 60,
       "end_line": 64,
       "raw": "- 값: `0`; `StatusCode`: `Before`; 의미: 아직 동기화를 시작하지 않았거나 새 컨테이너를 선택한 상태\n- 값: `1`; `StatusCode`: `InProgress`; 의미: 스냅샷 분석·송수신·확정 처리 중\n- 값: `2`; `StatusCode`: `Complete`; 의미: 호스트 영수증 및 로컬 확정 반영까지 성공한 상태\n- 값: `3`; `StatusCode`: `Failed`; 의미: 인증·프로토콜·전송·검증·저장 실패\n- 값: `4`; `StatusCode`: `Cancelled`; 의미: 진행 중인 동기화 취소 또는 컨테이너 종료\n",
-      "kind": "list",
       "items": [
         {
           "marker": "-",
@@ -279,174 +279,188 @@
       "raw": "\n"
     },
     {
-      "id": "b000029",
       "kind": "paragraph",
       "start_line": 66,
-      "end_line": 71,
-      "raw": "상태 조회 응답과 변경 구독의 값은 모두 `int` 하나이다. 진행률이나 객체 전체를\n포함하지 않는다. 같은 상태를 반복 방출하지 않으며, 다음 동기화는 다시 `1`로\n전이한다. 호스트 Controller는 여러 기기의 수신 작업이 남아 있으면 `1`을 유지하고,\n진행 없는 수신은 120초 후 실패로 처리한다. 직접 `drive.*` 접근과 파일 색인은\n컨테이너 간 동기화 완료로 간주하지 않는다. 상세 실패는 송신측의 기존\n`errorString()`·`finished` 결과와 호스트 요청의 오류 응답을 사용한다.\n"
+      "end_line": 75,
+      "raw": "`Complete`는 이 Helper가 처리한 공개 저장 섹션의 해당 동기화 회차와\n영수증에 대한 결과이다. `MetadataFirst`에서는 파일의 목록과 확정 정보가\n반영되어도 선택하지 않은 파일 본문이 호스트에만 남아 있을 수 있으므로,\n이 상태만으로 모든 파일의 오프라인 사본이 준비되었다고 판단하지 않는다.\n현재 이 프로토콜은 컨테이너 내부 ObjectStore의 일반 주소 의미 관계와 객체\n이력을 복제하지 않으며 프로젝트 패키지 전체의 원자적 동기화를 보증하지도\n않는다. 호스트의 완료 상태는 다른 모든 기기가 연결되어 최신 상태라는 증거가\n아니다. 상태 스냅샷의 `revision`은 상태 알림의 순서이며, 파일·그래프 또는\n호스트 스냅샷의 revision이 아니다. 자세한 제품 범위는\n[시멘틱 저장소 계약](../../../../Product/Society/docs/SemanticRelations.md#여러-기기의-저장-범위)을 따른다.\n",
+      "id": "b000029"
     },
     {
       "id": "b000030",
       "kind": "blank",
-      "start_line": 72,
-      "end_line": 72,
+      "start_line": 76,
+      "end_line": 76,
       "raw": "\n"
     },
     {
       "id": "b000031",
       "kind": "paragraph",
-      "start_line": 73,
-      "end_line": 77,
-      "raw": "호스트는 수신 중인 스냅샷이 있을 때만 가장 이른 120초 만료 시각에 단발 알림을\n예약한다. 새 요청은 해당 기기의 만료 시각을 갱신하며, 조기 깨움은 현재 기한을\n다시 예약한다. 완료·실패·권한 철회·컨테이너 종료 시 해당 예약을 갱신하거나\n해제한다. 이 기한은 이벤트 누락을 검출하는 기존 복구 경계이며, 유휴 상태의\n반복적인 스냅샷 전체 검사는 수행하지 않는다.\n"
+      "start_line": 77,
+      "end_line": 82,
+      "raw": "상태 조회 응답과 변경 구독의 값은 모두 `int` 하나이다. 진행률이나 객체 전체를\n포함하지 않는다. 같은 상태를 반복 방출하지 않으며, 다음 동기화는 다시 `1`로\n전이한다. 호스트 Controller는 여러 기기의 수신 작업이 남아 있으면 `1`을 유지하고,\n진행 없는 수신은 120초 후 실패로 처리한다. 직접 `drive.*` 접근과 파일 색인은\n컨테이너 간 동기화 완료로 간주하지 않는다. 상세 실패는 송신측의 기존\n`errorString()`·`finished` 결과와 호스트 요청의 오류 응답을 사용한다.\n"
     },
     {
       "id": "b000032",
-      "kind": "blank",
-      "start_line": 78,
-      "end_line": 78,
-      "raw": "\n"
-    },
-    {
-      "id": "b000033",
-      "kind": "paragraph",
-      "start_line": 79,
-      "end_line": 82,
-      "raw": "송신 요청도 미완료 요청 중 가장 이른 120초 기한에만 단발 타이머를 예약한다.\n기한은 단조 시계로 측정하며, `pending` 응답은 원래의 기한을 연장하지 않는다.\n요청 완료·취소·컨테이너 종료 시 예약을 갱신하거나 해제하고, 일찍 깨워진 경우\n남은 기한을 다시 예약한다.\n"
-    },
-    {
-      "id": "b000034",
       "kind": "blank",
       "start_line": 83,
       "end_line": 83,
       "raw": "\n"
     },
     {
-      "id": "b000035",
-      "kind": "fenced_code",
+      "kind": "paragraph",
       "start_line": 84,
-      "end_line": 96,
+      "end_line": 88,
+      "raw": "호스트는 수신 중인 스냅샷이 있을 때만 가장 이른 120초 만료 시각에 단발 알림을\n예약한다. 해당 수신 스냅샷에 속하는 새 요청만 그 만료 시각을 갱신하며, 조기 깨움은 현재 기한을\n다시 예약한다. 완료·실패·권한 철회·컨테이너 종료 시 해당 예약을 갱신하거나\n해제한다. 이 기한은 이벤트 누락을 검출하는 기존 복구 경계이며, 유휴 상태의\n반복적인 스냅샷 전체 검사는 수행하지 않는다.\n",
+      "id": "b000033"
+    },
+    {
+      "id": "b000034",
+      "kind": "blank",
+      "start_line": 89,
+      "end_line": 89,
+      "raw": "\n"
+    },
+    {
+      "id": "b000035",
+      "kind": "paragraph",
+      "start_line": 90,
+      "end_line": 93,
+      "raw": "송신 요청도 미완료 요청 중 가장 이른 120초 기한에만 단발 타이머를 예약한다.\n기한은 단조 시계로 측정하며, `pending` 응답은 원래의 기한을 연장하지 않는다.\n요청 완료·취소·컨테이너 종료 시 예약을 갱신하거나 해제하고, 일찍 깨워진 경우\n남은 기한을 다시 예약한다.\n"
+    },
+    {
+      "id": "b000036",
+      "kind": "blank",
+      "start_line": 94,
+      "end_line": 94,
+      "raw": "\n"
+    },
+    {
+      "id": "b000037",
+      "kind": "fenced_code",
+      "start_line": 95,
+      "end_line": 107,
       "raw": "```cpp\n#include <iiSocietyHelper/Sync/Controller.h>\n\n// executor는 애플리케이션이 제공하는 StatusExecutor이다.\nauto &status = controller.status(); // Client는 client.synchronizationStatus()\nauto subscription = status.subscribe(executor, [&](auto event) {\n    if (event.gap) consume(status.snapshot()); // 누락 후 최신 상태로 복구\n    else consume(event.value, event.revision);\n});\nif (!subscription) return; // 수신 실행기의 예약 거부\nconst auto current = status.snapshot();\nconsume(current);\n```\n",
       "language": "cpp",
       "code": "#include <iiSocietyHelper/Sync/Controller.h>\n\n// executor는 애플리케이션이 제공하는 StatusExecutor이다.\nauto &status = controller.status(); // Client는 client.synchronizationStatus()\nauto subscription = status.subscribe(executor, [&](auto event) {\n    if (event.gap) consume(status.snapshot()); // 누락 후 최신 상태로 복구\n    else consume(event.value, event.revision);\n});\nif (!subscription) return; // 수신 실행기의 예약 거부\nconst auto current = status.snapshot();\nconsume(current);\n",
       "closed": true
     },
     {
-      "id": "b000036",
-      "kind": "blank",
-      "start_line": 97,
-      "end_line": 97,
-      "raw": "\n"
-    },
-    {
-      "id": "b000037",
-      "kind": "paragraph",
-      "start_line": 98,
-      "end_line": 102,
-      "raw": "`snapshot()`은 값과 단조 증가 revision을 함께 읽으며 다른 스레드에서도 호출할 수\n있다. 먼저 구독하고 현재 스냅샷을 읽은 소비자는 이미 읽은 revision 이하의 늦은\n이벤트를 무시해야 한다. 구독 자체는 이전 상태를 재생하지 않는다. 한 구독의\n대기열은 기본 64개이며 1~4096개로 지정할 수 있다. 넘친 경우 마지막 상태를\n`gap=true`로 전달하므로 소비자는 스냅샷으로 재조정한다.\n"
-    },
-    {
       "id": "b000038",
       "kind": "blank",
-      "start_line": 103,
-      "end_line": 103,
+      "start_line": 108,
+      "end_line": 108,
       "raw": "\n"
     },
     {
       "id": "b000039",
       "kind": "paragraph",
-      "start_line": 104,
-      "end_line": 114,
-      "raw": "실행기의 `reserve()`는 재사용 가능한 전달 슬롯을 제공한다. `signal()`은 어떤\n스레드에서도 호출할 수 있고 콜백 완료를 기다리거나 즉시 실행하지 않고 수신 실행기에 알려야 한다.\n호스트가 살아 있고 신호를 수락한 동안 최종 전달을 보장해야 하며 취소하면 대기 중인\n호스트 큐 항목과 예약 자원도 해제해야 한다. 신호 함수가 다른 스레드에서 이미\n실행 중이면 종료는 그 호출도 기다린다. 일시적인 신호\n거부 시 이벤트는 보존되며, 호스트의 용량 복구 통지에서 `subscription.resume()`을\n호출한다. 타이머로 재시도하지 않는다. `close()`는 대기 콜백을 폐기하고 실행 중인\n다른 스레드의 전달을 기다린다. 여러 스레드가 동시에 닫아도 각각 이 장벽을 넘는다.\n콜백 자신이 닫을 때는 스스로 기다리지 않으며, 이후 외부 종료 호출은 그 콜백의\n완료를 기다리는 멱등 `cancel()` 계약이 필요하다. 생산자 파괴 시 구독이 닫히며 콜백 예외는\n`failure()`로 조회할 수 있다. 수신자가 캡처한 객체의 수명은 소비자가 관리한다.\n"
+      "start_line": 109,
+      "end_line": 113,
+      "raw": "`snapshot()`은 값과 단조 증가 revision을 함께 읽으며 다른 스레드에서도 호출할 수\n있다. 먼저 구독하고 현재 스냅샷을 읽은 소비자는 이미 읽은 revision 이하의 늦은\n이벤트를 무시해야 한다. 구독 자체는 이전 상태를 재생하지 않는다. 한 구독의\n대기열은 기본 64개이며 1~4096개로 지정할 수 있다. 넘친 경우 마지막 상태를\n`gap=true`로 전달하므로 소비자는 스냅샷으로 재조정한다.\n"
     },
     {
       "id": "b000040",
       "kind": "blank",
-      "start_line": 115,
-      "end_line": 115,
+      "start_line": 114,
+      "end_line": 114,
       "raw": "\n"
     },
     {
       "id": "b000041",
       "kind": "paragraph",
-      "start_line": 116,
-      "end_line": 122,
-      "raw": "`example/ManualStatusExecutor`와 `example/sync_status.cpp`는 Qt 이벤트 호스트에\n깨움 함수를 연결한 조합 예제이다. 이 상태 API와 공개 헤더는 iiSDKCore 타입을\n사용하지 않으며 다른 실행기 어댑터도 가능하다. 기존 `query().send()`와\n`changes().subscribe()` 소비자는 새 API로 이전하고 바이너리를 다시 빌드해야 한다.\n공개 ABI 변경으로 Helper 버전과 라이브러리 ABI를 0.12로 분리한다.\n이는 Helper 전체의 독립성을 의미하지 않는다. 별도 Monitoring 구현 및 기존 기능의\n다른 모듈 의존성은 아직 남아 있다.\n"
+      "start_line": 115,
+      "end_line": 125,
+      "raw": "실행기의 `reserve()`는 재사용 가능한 전달 슬롯을 제공한다. `signal()`은 어떤\n스레드에서도 호출할 수 있고 콜백 완료를 기다리거나 즉시 실행하지 않고 수신 실행기에 알려야 한다.\n호스트가 살아 있고 신호를 수락한 동안 최종 전달을 보장해야 하며 취소하면 대기 중인\n호스트 큐 항목과 예약 자원도 해제해야 한다. 신호 함수가 다른 스레드에서 이미\n실행 중이면 종료는 그 호출도 기다린다. 일시적인 신호\n거부 시 이벤트는 보존되며, 호스트의 용량 복구 통지에서 `subscription.resume()`을\n호출한다. 타이머로 재시도하지 않는다. `close()`는 대기 콜백을 폐기하고 실행 중인\n다른 스레드의 전달을 기다린다. 여러 스레드가 동시에 닫아도 각각 이 장벽을 넘는다.\n콜백 자신이 닫을 때는 스스로 기다리지 않으며, 이후 외부 종료 호출은 그 콜백의\n완료를 기다리는 멱등 `cancel()` 계약이 필요하다. 생산자 파괴 시 구독이 닫히며 콜백 예외는\n`failure()`로 조회할 수 있다. 수신자가 캡처한 객체의 수명은 소비자가 관리한다.\n"
     },
     {
       "id": "b000042",
       "kind": "blank",
-      "start_line": 123,
-      "end_line": 123,
+      "start_line": 126,
+      "end_line": 126,
       "raw": "\n"
     },
     {
       "id": "b000043",
+      "kind": "paragraph",
+      "start_line": 127,
+      "end_line": 133,
+      "raw": "`example/ManualStatusExecutor`와 `example/sync_status.cpp`는 Qt 이벤트 호스트에\n깨움 함수를 연결한 조합 예제이다. 이 상태 API와 공개 헤더는 iiSDKCore 타입을\n사용하지 않으며 다른 실행기 어댑터도 가능하다. 기존 `query().send()`와\n`changes().subscribe()` 소비자는 새 API로 이전하고 바이너리를 다시 빌드해야 한다.\n공개 ABI 변경으로 Helper 버전과 라이브러리 ABI를 0.12로 분리한다.\n이는 Helper 전체의 독립성을 의미하지 않는다. 별도 Monitoring 구현 및 기존 기능의\n다른 모듈 의존성은 아직 남아 있다.\n"
+    },
+    {
+      "id": "b000044",
+      "kind": "blank",
+      "start_line": 134,
+      "end_line": 134,
+      "raw": "\n"
+    },
+    {
+      "id": "b000045",
       "kind": "heading",
-      "start_line": 124,
-      "end_line": 124,
+      "start_line": 135,
+      "end_line": 135,
       "raw": "## 검증\n",
       "level": 2,
       "title": "검증"
     },
     {
-      "id": "b000044",
-      "kind": "blank",
-      "start_line": 125,
-      "end_line": 125,
-      "raw": "\n"
-    },
-    {
-      "id": "b000045",
-      "kind": "paragraph",
-      "start_line": 126,
-      "end_line": 129,
-      "raw": "`tests/sync/snapshot.cpp`는 로컬 시각, 호스트 분석 선행, 항목 고정, 불완전 완료\n거부, 시계 오차, 분석 이후 호스트 수정과 충돌 보존, 영수증 재시작 복원,\n정수 쿼리·수신 루프 구독·실패·취소를 검증한다. 기존 Sync 및 실제 LAN TLS/relay\n통합 테스트도 함께 실행한다. `example/sync_status.cpp`는 공개 상태 API의 실행 예제이다.\n"
-    },
-    {
       "id": "b000046",
-      "kind": "blank",
-      "start_line": 130,
-      "end_line": 130,
-      "raw": "\n"
-    },
-    {
-      "id": "b000047",
-      "kind": "fenced_code",
-      "start_line": 131,
-      "end_line": 135,
-      "raw": "```sh\ncmake -S . -B build\ncmake --build build --parallel 4\nctest --test-dir build --output-on-failure\n```\n",
-      "language": "sh",
-      "code": "cmake -S . -B build\ncmake --build build --parallel 4\nctest --test-dir build --output-on-failure\n",
-      "closed": true
-    },
-    {
-      "id": "b000048",
       "kind": "blank",
       "start_line": 136,
       "end_line": 136,
       "raw": "\n"
     },
     {
-      "id": "b000049",
-      "kind": "heading",
+      "id": "b000047",
+      "kind": "paragraph",
       "start_line": 137,
-      "end_line": 137,
+      "end_line": 140,
+      "raw": "`tests/sync/snapshot.cpp`는 로컬 시각, 호스트 분석 선행, 항목 고정, 불완전 완료\n거부, 시계 오차, 분석 이후 호스트 수정과 충돌 보존, 영수증 재시작 복원,\n정수 쿼리·수신 루프 구독·실패·취소를 검증한다. 기존 Sync 및 실제 LAN TLS/relay\n통합 테스트도 함께 실행한다. `example/sync_status.cpp`는 공개 상태 API의 실행 예제이다.\n"
+    },
+    {
+      "id": "b000048",
+      "kind": "blank",
+      "start_line": 141,
+      "end_line": 141,
+      "raw": "\n"
+    },
+    {
+      "id": "b000049",
+      "kind": "fenced_code",
+      "start_line": 142,
+      "end_line": 146,
+      "raw": "```sh\ncmake -S . -B build\ncmake --build build --parallel 4\nctest --test-dir build --output-on-failure\n```\n",
+      "language": "sh",
+      "code": "cmake -S . -B build\ncmake --build build --parallel 4\nctest --test-dir build --output-on-failure\n",
+      "closed": true
+    },
+    {
+      "id": "b000050",
+      "kind": "blank",
+      "start_line": 147,
+      "end_line": 147,
+      "raw": "\n"
+    },
+    {
+      "id": "b000051",
+      "kind": "heading",
+      "start_line": 148,
+      "end_line": 148,
       "raw": "### 2026-10-25 검증 기록\n",
       "level": 3,
       "title": "2026-10-25 검증 기록"
     },
     {
-      "id": "b000050",
+      "id": "b000052",
       "kind": "blank",
-      "start_line": 138,
-      "end_line": 138,
+      "start_line": 149,
+      "end_line": 149,
       "raw": "\n"
     },
     {
-      "id": "b000051",
+      "id": "b000053",
       "kind": "list",
-      "start_line": 139,
-      "end_line": 143,
+      "start_line": 150,
+      "end_line": 154,
       "raw": "- macOS arm64에서 iiSharedCanvas 0.32.0, Qt 6.8.3, iiSDKCore 0.18.1을 선택하여 전체 빌드를 완료하였다.\n- 전체 CTest 31개 중 최초 30개가 통과하였다. TLS 8,388,625바이트 재개 테스트는 설치 소비자 빌드와 겹친 실행에서 30초 기준을 초과하였다. 빌드 종료 후 같은 30초 기준으로 분리 재실행하여 재개 다운로드 16.697초, 업로드 19.026초와 동일 SHA-256을 확인하였다. 제한 시간을 변경하지 않았다.\n- 새 Snapshot QtTest는 초기화·정리를 포함한 10개 항목이 통과하였다. 기존 Controller의 실제 TLS 전송에서도 호스트와 클라이언트의 정수 상태 `1`·`2` 구독 전달을 검증하였다.\n- `build/snapshot-sdk`에 설치하고 `build/snapshot-consumer/build`의 독립 소비자에서 설치본 테스트 6개를 실행하였다. 최초 5개가 통과했고, 기존 직접 다운로드의 LAN 데이터 사례는 첫 바이트 수신 전 35초 대기 제한에 걸렸다. 해당 LAN 사례를 같은 기준으로 분리 재실행하여 통과하였다. 원래 실패와 재실행 결과를 모두 보존하였다.\n- 로더 기록으로 소비자가 staging 설치의 Helper와 선택한 Canvas 0.32.0을 실제 로드한 것을 확인하였다. 검증 대상은 격리된 로컬 복제본·계정 fixture·LAN TLS·relay이며, 물리적인 여러 기기의 제품 배포 증거와 구분한다.\n",
       "items": [
         {
@@ -477,18 +491,3628 @@
       ]
     },
     {
-      "id": "b000052",
+      "id": "b000054",
       "kind": "blank",
-      "start_line": 144,
-      "end_line": 144,
+      "start_line": 155,
+      "end_line": 155,
       "raw": "\n"
     },
     {
-      "id": "b000053",
+      "id": "b000055",
       "kind": "paragraph",
-      "start_line": 145,
-      "end_line": 148,
+      "start_line": 156,
+      "end_line": 159,
       "raw": "재현 환경과 원본 결과는 `build/snapshot-source-environment.json`,\n`build/snapshot-full-tests.xml`, `build/snapshot-tls-retry.xml`,\n`build/snapshot-installed-tests.xml`, `build/snapshot-installed-lan-retry.xml`,\n`build/snapshot-installed-loader.log`, `build/snapshot-validation.json`에 남긴다.\n"
+    },
+    {
+      "id": "b000056",
+      "kind": "blank",
+      "start_line": 160,
+      "end_line": 160,
+      "raw": "\n"
+    },
+    {
+      "id": "b000057",
+      "kind": "heading",
+      "start_line": 161,
+      "end_line": 161,
+      "raw": "## 호스트 변경 목록의 완전성 계약\n",
+      "level": 2,
+      "title": "호스트 변경 목록의 완전성 계약"
+    },
+    {
+      "id": "b000058",
+      "kind": "blank",
+      "start_line": 162,
+      "end_line": 162,
+      "raw": "\n"
+    },
+    {
+      "id": "b000059",
+      "kind": "paragraph",
+      "start_line": 163,
+      "end_line": 175,
+      "raw": "복제본은 호스트의 변경 목록을 적용하거나\n수신 커서를 전진시키기 전에, 해당 구간의 목록 전체를 이미 검증한 호스트 저널의\n같은 구간과 대조한다. 각 경로는 구간 안에서 마지막으로 확정된 판본과 순번이\n목록에 정확히 한 번 있어야 한다. 응답의 페이지 계속 여부는 불리언이어야 하며,\n계속할 때는 커서가 구간 끝보다 앞에서 전진하고 마지막 페이지는 구간 끝에\n도달해야 한다. 목록의 끝은 같은 호스트가 연결 설명에서 이미 알린 이력 끝보다\n이전일 수 없다. 연결 설명의 순번·이력 식별자 형식 또는 필수 스냅샷 기능이\n유효하지 않으면 호스트를 연결하기 전에 거부하여 기존 독립 컨테이너를 보존한다.\n연결 설명의 이력 식별자는 해당 순번의 수신 저널과도 일치해야 한다.\n목록이 누락·변조되거나 페이지가 잘못되면 해당 변경을 적용하거나 수신 커서를\n전진시키기 전에 동기화가 실패한다. 이미 수락한 저널 페이지는 남을 수 있다.\n초기 연결에서 컨테이너 전환이 이미 시작된 경우 기존 독립 파일은 복구 영역에\n보관될 수 있으므로 원래 경로에 그대로 남는다는 보장은 없다.\n"
+    },
+    {
+      "id": "b000060",
+      "kind": "blank",
+      "start_line": 176,
+      "end_line": 176,
+      "raw": "\n"
+    },
+    {
+      "id": "b000061",
+      "kind": "paragraph",
+      "start_line": 177,
+      "end_line": 182,
+      "raw": "대조는 변경 목록을 고정한 시점의 끝 순번을 사용한다. 그 뒤 호스트에 새 저널\n항목이 추가되더라도 앞의 구간에 섞지 않는다. 초기 미러의 준비 여부를 판단할 때\n이미 받은 호스트 저널이 목록의 끝보다 앞서 있다면 새 목록을 받아 따라잡은 뒤에\n준비 완료를 알린다. 이미 준비된 미러는 이후 동기화에서 새 구간을 처리할 수 있다.\n빈 구간은 빈 목록과 일치한다. 이 검사는 호스트와 클라이언트가 같은 잘못된\n이력을 갖는 경우까지 탐지하거나, 별도 기기에서의 실행을 증명하지 않는다.\n"
+    },
+    {
+      "id": "b000062",
+      "kind": "blank",
+      "start_line": 183,
+      "end_line": 183,
+      "raw": "\n"
+    },
+    {
+      "id": "b000063",
+      "kind": "paragraph",
+      "start_line": 184,
+      "end_line": 190,
+      "raw": "2026-12-17에는 격리 저장소를 사용한 선택 동기화 CTest 8개가 통과했다.\n전체 Synchronizer 시험은 47개, OnDemand 시험은 11개 사례를 포함한다.\n이 중 연결 기능 누락에 따른 기존 컨테이너 전환과 이력 식별자 불일치는\n수정 전 실패를 확인한 뒤 수정 후 통과했다. macOS·iOS·Windows용 Helper는\n각각 빌드했으며, iOS·Windows에서는 이 결과만으로 실행을 확인한 것은 아니다.\n[회귀 기록](../../build/host-changes-final-regression-ctest-20261217.log)과\n[연결 기능 수정 전 기록](../../build/host-snapshot-protocol-red-20261217.log)을 보존한다.\n"
+    },
+    {
+      "id": "b000064",
+      "kind": "blank",
+      "start_line": 191,
+      "end_line": 191,
+      "raw": "\n"
+    },
+    {
+      "id": "b000065",
+      "kind": "thematic_break",
+      "start_line": 192,
+      "end_line": 192,
+      "raw": "---\n"
+    },
+    {
+      "id": "b000066",
+      "kind": "paragraph",
+      "start_line": 193,
+      "end_line": 193,
+      "raw": "수정: Codex (GPT-6) · 2026-12-17 05:10 KST · 수신 변경 목록과 호스트 저널의 완전성 계약을 추가한다.\n"
+    },
+    {
+      "id": "b000067",
+      "kind": "blank",
+      "start_line": 194,
+      "end_line": 194,
+      "raw": "\n"
+    },
+    {
+      "id": "b000068",
+      "kind": "heading",
+      "start_line": 195,
+      "end_line": 195,
+      "raw": "## 작성·변경 기록\n",
+      "level": 2,
+      "title": "작성·변경 기록"
+    },
+    {
+      "id": "b000069",
+      "kind": "blank",
+      "start_line": 196,
+      "end_line": 196,
+      "raw": "\n"
+    },
+    {
+      "id": "b000070",
+      "kind": "list",
+      "start_line": 197,
+      "end_line": 197,
+      "raw": "- 변경: Codex | 2026-12-17T05:10:00+09:00 | 변경 목록 누락과 잘못된 페이지의 실패·재시도 계약을 정의한다.\n",
+      "items": [
+        {
+          "marker": "-",
+          "text": "변경: Codex | 2026-12-17T05:10:00+09:00 | 변경 목록 누락과 잘못된 페이지의 실패·재시도 계약을 정의한다.",
+          "checked": null
+        }
+      ]
+    },
+    {
+      "id": "b000071",
+      "kind": "blank",
+      "start_line": 198,
+      "end_line": 198,
+      "raw": "\n"
+    },
+    {
+      "id": "b000072",
+      "kind": "thematic_break",
+      "start_line": 199,
+      "end_line": 199,
+      "raw": "---\n"
+    },
+    {
+      "id": "b000073",
+      "kind": "paragraph",
+      "start_line": 200,
+      "end_line": 200,
+      "raw": "수정: Codex (GPT-6) · 2026-12-17 06:14 KST · 연결 기능의 사전 검증, 초기 복구 범위와 격리 회귀 결과를 기록한다.\n"
+    },
+    {
+      "id": "b000074",
+      "kind": "blank",
+      "start_line": 201,
+      "end_line": 201,
+      "raw": "\n"
+    },
+    {
+      "id": "b000075",
+      "kind": "heading",
+      "start_line": 202,
+      "end_line": 202,
+      "raw": "## 작성·변경 기록\n",
+      "level": 2,
+      "title": "작성·변경 기록"
+    },
+    {
+      "id": "b000076",
+      "kind": "blank",
+      "start_line": 203,
+      "end_line": 203,
+      "raw": "\n"
+    },
+    {
+      "id": "b000077",
+      "kind": "list",
+      "start_line": 204,
+      "end_line": 204,
+      "raw": "- 변경: Codex | 2026-12-17T06:14:53+09:00 | 호스트 이력·스냅샷 검증과 플랫폼 빌드의 확인 범위를 동기화한다.\n",
+      "items": [
+        {
+          "marker": "-",
+          "text": "변경: Codex | 2026-12-17T06:14:53+09:00 | 호스트 이력·스냅샷 검증과 플랫폼 빌드의 확인 범위를 동기화한다.",
+          "checked": null
+        }
+      ]
+    },
+    {
+      "id": "b000078",
+      "kind": "blank",
+      "start_line": 205,
+      "end_line": 205,
+      "raw": "\n"
+    },
+    {
+      "kind": "html",
+      "start_line": 206,
+      "end_line": 206,
+      "raw": "<a id=\"recovery-move-20261217\"></a>\n",
+      "id": "b000079"
+    },
+    {
+      "kind": "heading",
+      "start_line": 207,
+      "end_line": 207,
+      "raw": "## 2026-12-17 복구 이동의 동시 생성과 초기 연결 추적\n",
+      "level": 2,
+      "title": "2026-12-17 복구 이동의 동시 생성과 초기 연결 추적",
+      "id": "b000080"
+    },
+    {
+      "id": "b000081",
+      "kind": "blank",
+      "start_line": 208,
+      "end_line": 208,
+      "raw": "\n"
+    },
+    {
+      "kind": "paragraph",
+      "start_line": 209,
+      "end_line": 215,
+      "raw": "독립 컨테이너를 호스트에 연결할 때 같은 볼륨의 기존 항목을 복구 영역으로\n옮기는 경우, 복구 대상 이름을 확인한 뒤 다른 작업이 그 이름을 만들 수 있다.\n이때 이동은 대상 이름을 원자적으로 확보하며, 이미 생긴 대상과 원본을\n덮어쓰지 않고 실패한다. 운영체제나 파일 시스템이 이 원자적 비덮어쓰기\n이동을 지원하지 않으면 안전하게 실패한다. 복구 계획과 재시도에 필요한 기존\n데이터는 유지한다. macOS의 별도 Files 볼륨을 복구하는 경로는 기존의\n복사·검증 절차를 계속 사용한다.\n",
+      "id": "b000082"
+    },
+    {
+      "id": "b000083",
+      "kind": "blank",
+      "start_line": 216,
+      "end_line": 216,
+      "raw": "\n"
+    },
+    {
+      "kind": "paragraph",
+      "start_line": 217,
+      "end_line": 221,
+      "raw": "격리 시험에서 대상이 확인 직후 생기는 조건은 [수정 전 실패](../../build/recovery-collision-red-20261217.log),\n[수정 후 통과](../../build/recovery-collision-green-20261217.log)를 확인했다.\n기존 경로 제한·복구 재시도와 Files 영역의 복구를 검사하는 두 선택 사례도\n[통과](../../build/recovery-confined-regression-20261217.log)했다. 이 결과는\n합성 저장소의 macOS 시험이며 다른 플랫폼에서의 실행을 뜻하지 않는다.\n",
+      "id": "b000084"
+    },
+    {
+      "id": "b000085",
+      "kind": "blank",
+      "start_line": 222,
+      "end_line": 222,
+      "raw": "\n"
+    },
+    {
+      "kind": "paragraph",
+      "start_line": 223,
+      "end_line": 230,
+      "raw": "별도 격리 사례에서 호스트 연결 설명의 완료 시간은 2ms였으나 초기 복제의\n5초 대기는 실패했다. 설명 응답 직후 1초의 [표본](../../build/sync-adoption-focused-sample-20261217.txt)은\n주 스레드 866개 중 855개가 기존 매니페스트의 복구 사본을 보존하는 `linkat`\n호출에 있음을 보였다. 일부 표본에는 바인딩 파일과 SQLite의 동기화 호출도\n나타났다. [추적](../../build/sync-adoption-focused-trace-20261217.log)은\n해당 시험에서 완료된 다음 변경 목록 요청을 기록하지 않았다. 이는 그 순간의\n저장소 지연을 보여 주지만 전체 대기 시간이나 다른 회귀 실패의 공통 원인을\n확정하지 않는다. 원본 보존과 디스크 동기화 요구는 완화하지 않았다.\n",
+      "id": "b000086"
+    },
+    {
+      "id": "b000087",
+      "kind": "blank",
+      "start_line": 231,
+      "end_line": 231,
+      "raw": "\n"
+    },
+    {
+      "id": "b000088",
+      "kind": "thematic_break",
+      "start_line": 232,
+      "end_line": 232,
+      "raw": "---\n"
+    },
+    {
+      "kind": "paragraph",
+      "start_line": 233,
+      "end_line": 233,
+      "raw": "수정: Codex (GPT-6) · 2026-12-17 08:48 KST · 복구 이동의 동시 생성 보존 계약과 초기 연결 추적을 기록한다.\n",
+      "id": "b000089"
+    },
+    {
+      "id": "b000090",
+      "kind": "blank",
+      "start_line": 234,
+      "end_line": 234,
+      "raw": "\n"
+    },
+    {
+      "id": "b000091",
+      "kind": "heading",
+      "start_line": 235,
+      "end_line": 235,
+      "raw": "## 작성·변경 기록\n",
+      "level": 2,
+      "title": "작성·변경 기록"
+    },
+    {
+      "id": "b000092",
+      "kind": "blank",
+      "start_line": 236,
+      "end_line": 236,
+      "raw": "\n"
+    },
+    {
+      "kind": "list",
+      "start_line": 237,
+      "end_line": 237,
+      "raw": "- 변경: Codex | 2026-12-17T08:48:00+09:00 | 격리 충돌 회귀와 저장 장치 지연 표본의 확인 범위를 기록한다.\n",
+      "items": [
+        {
+          "marker": "-",
+          "text": "변경: Codex | 2026-12-17T08:48:00+09:00 | 격리 충돌 회귀와 저장 장치 지연 표본의 확인 범위를 기록한다.",
+          "checked": null
+        }
+      ],
+      "id": "b000093"
+    },
+    {
+      "id": "b000094",
+      "kind": "blank",
+      "start_line": 238,
+      "end_line": 238,
+      "raw": "\n"
+    },
+    {
+      "kind": "html",
+      "start_line": 239,
+      "end_line": 239,
+      "raw": "<a id=\"recovery-resume-timeout-20261217\"></a>\n",
+      "id": "b000095"
+    },
+    {
+      "kind": "heading",
+      "start_line": 240,
+      "end_line": 240,
+      "raw": "## 2026-12-17 복구 중단·재개 회귀의 대기 실패\n",
+      "level": 2,
+      "title": "2026-12-17 복구 중단·재개 회귀의 대기 실패",
+      "id": "b000096"
+    },
+    {
+      "id": "b000097",
+      "kind": "blank",
+      "start_line": 241,
+      "end_line": 241,
+      "raw": "\n"
+    },
+    {
+      "kind": "paragraph",
+      "start_line": 242,
+      "end_line": 248,
+      "raw": "변경된 Helper 라이브러리의 macOS 대상 빌드는 기존 iiSDKBuilder 격리\n빌드 트리에서 성공했다. 새 라이브러리를 불러온 `recoveryResumesAfterIdentityCommitAndOnlySomeEntriesMoved`\n선택 시험은 마지막 동기화 완료 신호를 기다리다 20초 제한에서 실패했다.\n따라서 중단 후 전체 복구와 내용 확인은 이 시험으로 검증되지 않았다.\n[실행 기록](../../build/recovery-interrupted-regression-20261217.log)에는 로드된\n라이브러리와 실패 위치가 남아 있다. 앞의 독립적인 충돌 보존 시험 통과와\n이 실패는 서로 다른 결과이다. 표준 전체 빌드의 결과도 별도로 확인해야 한다.\n",
+      "id": "b000098"
+    },
+    {
+      "id": "b000099",
+      "kind": "blank",
+      "start_line": 249,
+      "end_line": 249,
+      "raw": "\n"
+    },
+    {
+      "id": "b000100",
+      "kind": "thematic_break",
+      "start_line": 250,
+      "end_line": 250,
+      "raw": "---\n"
+    },
+    {
+      "kind": "paragraph",
+      "start_line": 251,
+      "end_line": 251,
+      "raw": "수정: Codex (GPT-6) · 2026-12-17 09:08 KST · 중단 복구 회귀의 시간 초과를 기록한다.\n",
+      "id": "b000101"
+    },
+    {
+      "id": "b000102",
+      "kind": "blank",
+      "start_line": 252,
+      "end_line": 252,
+      "raw": "\n"
+    },
+    {
+      "id": "b000103",
+      "kind": "heading",
+      "start_line": 253,
+      "end_line": 253,
+      "raw": "## 작성·변경 기록\n",
+      "level": 2,
+      "title": "작성·변경 기록"
+    },
+    {
+      "id": "b000104",
+      "kind": "blank",
+      "start_line": 254,
+      "end_line": 254,
+      "raw": "\n"
+    },
+    {
+      "kind": "list",
+      "start_line": 255,
+      "end_line": 255,
+      "raw": "- 변경: Codex | 2026-12-17T09:08:00+09:00 | 변경된 라이브러리로 실행한 복구 재개 시험의 실패 범위를 명시한다.\n",
+      "items": [
+        {
+          "marker": "-",
+          "text": "변경: Codex | 2026-12-17T09:08:00+09:00 | 변경된 라이브러리로 실행한 복구 재개 시험의 실패 범위를 명시한다.",
+          "checked": null
+        }
+      ],
+      "id": "b000105"
+    },
+    {
+      "id": "b000106",
+      "kind": "blank",
+      "start_line": 256,
+      "end_line": 256,
+      "raw": "\n"
+    },
+    {
+      "kind": "heading",
+      "start_line": 257,
+      "end_line": 257,
+      "raw": "## 2026-12-17 전체 빌드 시간 초과\n",
+      "level": 2,
+      "title": "2026-12-17 전체 빌드 시간 초과",
+      "id": "b000107"
+    },
+    {
+      "id": "b000108",
+      "kind": "blank",
+      "start_line": 258,
+      "end_line": 258,
+      "raw": "\n"
+    },
+    {
+      "kind": "paragraph",
+      "start_line": 259,
+      "end_line": 265,
+      "raw": "macOS iiSDKBuilder 전체 빌드의 구성 단계는 성공했지만 빌드 단계는 한 시간\n제한에 도달해 실패했고 설치 단계는 시작되지 않았다. 271개 빌드 단계 중\n240개까지 완료된 상태였다. [시간 초과 보고서](../../build/recovery-full-build-timeout-20261217.json)와\n[빌드 기록](../../build/recovery-full-build-timeout-20261217.log)을 보존한다.\n기존 산출물을 이용한 재시도에서는 빌드 명령의 제한을 두 시간으로 늘렸다.\n이 변경은 자동 시험이나 동기화 프로토콜의 대기 제한을 변경하지 않는다.\n재시도의 성공 여부는 위의 실패 기록과 별도로 판단한다.\n",
+      "id": "b000109"
+    },
+    {
+      "id": "b000110",
+      "kind": "blank",
+      "start_line": 266,
+      "end_line": 266,
+      "raw": "\n"
+    },
+    {
+      "id": "b000111",
+      "kind": "thematic_break",
+      "start_line": 267,
+      "end_line": 267,
+      "raw": "---\n"
+    },
+    {
+      "kind": "paragraph",
+      "start_line": 268,
+      "end_line": 268,
+      "raw": "수정: Codex (GPT-6) · 2026-12-17 10:19 KST · 전체 빌드 시간 초과와 후속 재시도를 기록한다.\n",
+      "id": "b000112"
+    },
+    {
+      "id": "b000113",
+      "kind": "blank",
+      "start_line": 269,
+      "end_line": 269,
+      "raw": "\n"
+    },
+    {
+      "id": "b000114",
+      "kind": "heading",
+      "start_line": 270,
+      "end_line": 270,
+      "raw": "## 작성·변경 기록\n",
+      "level": 2,
+      "title": "작성·변경 기록"
+    },
+    {
+      "id": "b000115",
+      "kind": "blank",
+      "start_line": 271,
+      "end_line": 271,
+      "raw": "\n"
+    },
+    {
+      "kind": "list",
+      "start_line": 272,
+      "end_line": 272,
+      "raw": "- 변경: Codex | 2026-12-17T10:19:00+09:00 | 표준 빌드의 제한 시간 종료와 시험 제한을 변경하지 않은 재시도를 구분한다.\n",
+      "items": [
+        {
+          "marker": "-",
+          "text": "변경: Codex | 2026-12-17T10:19:00+09:00 | 표준 빌드의 제한 시간 종료와 시험 제한을 변경하지 않은 재시도를 구분한다.",
+          "checked": null
+        }
+      ],
+      "id": "b000116"
+    },
+    {
+      "id": "b000117",
+      "kind": "blank",
+      "start_line": 273,
+      "end_line": 273,
+      "raw": "\n"
+    },
+    {
+      "id": "b000118",
+      "kind": "thematic_break",
+      "start_line": 274,
+      "end_line": 274,
+      "raw": "---\n"
+    },
+    {
+      "kind": "paragraph",
+      "start_line": 275,
+      "end_line": 275,
+      "raw": "수정: Codex (GPT-6) · 2026-12-17 10:51 KST · 복구 관련 문서 연결점을 명시한다.\n",
+      "id": "b000119"
+    },
+    {
+      "id": "b000120",
+      "kind": "blank",
+      "start_line": 276,
+      "end_line": 276,
+      "raw": "\n"
+    },
+    {
+      "id": "b000121",
+      "kind": "heading",
+      "start_line": 277,
+      "end_line": 277,
+      "raw": "## 작성·변경 기록\n",
+      "level": 2,
+      "title": "작성·변경 기록"
+    },
+    {
+      "id": "b000122",
+      "kind": "blank",
+      "start_line": 278,
+      "end_line": 278,
+      "raw": "\n"
+    },
+    {
+      "kind": "list",
+      "start_line": 279,
+      "end_line": 279,
+      "raw": "- 변경: Codex | 2026-12-17T10:51:16+09:00 | 복구 이동과 시간 초과 기록의 고정 연결점을 추가한다.\n",
+      "items": [
+        {
+          "marker": "-",
+          "text": "변경: Codex | 2026-12-17T10:51:16+09:00 | 복구 이동과 시간 초과 기록의 고정 연결점을 추가한다.",
+          "checked": null
+        }
+      ],
+      "id": "b000123"
+    },
+    {
+      "id": "b000124",
+      "kind": "blank",
+      "start_line": 280,
+      "end_line": 280,
+      "raw": "\n"
+    },
+    {
+      "kind": "html",
+      "start_line": 281,
+      "end_line": 281,
+      "raw": "<a id=\"recovery-verification-20261217\"></a>\n",
+      "id": "b000125"
+    },
+    {
+      "kind": "heading",
+      "start_line": 282,
+      "end_line": 282,
+      "raw": "## 2026-12-17 전체 빌드 재시도와 회귀 결과\n",
+      "level": 2,
+      "title": "2026-12-17 전체 빌드 재시도와 회귀 결과",
+      "id": "b000126"
+    },
+    {
+      "id": "b000127",
+      "kind": "blank",
+      "start_line": 283,
+      "end_line": 283,
+      "raw": "\n"
+    },
+    {
+      "kind": "paragraph",
+      "start_line": 284,
+      "end_line": 287,
+      "raw": "macOS iiSDKBuilder 전체 빌드는 기존 산출물을 이용한 재시도에서 구성·빌드·\nSDK 산출물 배치가 모두 성공했다. 앱 실행과 배포는 요청하지 않았다.\n[성공 보고서](../../build/iiSDKBuilder/recovery-no-overwrite-macos-20261217/report.json)는\n앞에 기록한 첫 시도의 시간 초과 보고서와 구분한다.\n",
+      "id": "b000128"
+    },
+    {
+      "id": "b000129",
+      "kind": "blank",
+      "start_line": 288,
+      "end_line": 288,
+      "raw": "\n"
+    },
+    {
+      "kind": "paragraph",
+      "start_line": 289,
+      "end_line": 294,
+      "raw": "새 빌드의 `iiSocietyHelper.Sync.ConfinedFiles` 전체 CTest는 기존 60초 제한에서\n시간 초과되어 통과하지 못했다. 출력만으로 어느 파일 연산이 원인인지 단정하지\n않는다. [전체 회귀 기록](../../build/recovery-full-confined-ctest-20261217.log)을\n보존한다. 앞서 통과한 충돌 보존과 경로 제한·Files 복구의 세 선택 사례는\n전체 회귀 성공을 뜻하지 않으며, 중단 후 재개 선택 시험의 20초 시간 초과도\n미해결이다. 시간 제한은 변경하지 않았다.\n",
+      "id": "b000130"
+    },
+    {
+      "id": "b000131",
+      "kind": "blank",
+      "start_line": 295,
+      "end_line": 295,
+      "raw": "\n"
+    },
+    {
+      "kind": "paragraph",
+      "start_line": 296,
+      "end_line": 301,
+      "raw": "iOS와 Windows는 기존 iiSDKBuilder 격리 트리에서 변경된 Helper 라이브러리\n대상만 각각 다시 빌드했다. [iOS 빌드](../../build/recovery-ios-target-20261217.log)와\n[Windows 빌드](../../build/recovery-windows-target-20261217.log)는 성공했으나,\n전체 플랫폼 제품 빌드나 해당 기기의 실행을 뜻하지 않는다. iOS 빌드에는\nMonitoring 번들 식별자와 Crypto의 Swift 언어 모드 경고가 남아 있다.\nLinux·Android 빌드와 실행도 이번 변경으로 확인하지 않았다.\n",
+      "id": "b000132"
+    },
+    {
+      "id": "b000133",
+      "kind": "blank",
+      "start_line": 302,
+      "end_line": 302,
+      "raw": "\n"
+    },
+    {
+      "kind": "paragraph",
+      "start_line": 303,
+      "end_line": 308,
+      "raw": "기존 플랫폼별 빌드 보고서의 산출물 경로는 이전 바이너리로 복구하고 그 내용을\n해시로 대조했다. 이번에 시험하거나 컴파일한 별도 바이너리는\n[macOS](../../build/recovery-verified-helper-macos-20261217.dylib),\n[iOS](../../build/recovery-verified-helper-ios-20261217.a),\n[Windows](../../build/recovery-verified-helper-windows-20261217.dll)에 보존한다.\n중단 복구 시험 로그의 macOS 로드 식별자는 이 별도 사본의 식별자와 일치한다.\n",
+      "id": "b000134"
+    },
+    {
+      "id": "b000135",
+      "kind": "blank",
+      "start_line": 309,
+      "end_line": 309,
+      "raw": "\n"
+    },
+    {
+      "id": "b000136",
+      "kind": "thematic_break",
+      "start_line": 310,
+      "end_line": 310,
+      "raw": "---\n"
+    },
+    {
+      "kind": "paragraph",
+      "start_line": 311,
+      "end_line": 311,
+      "raw": "수정: Codex (GPT-6) · 2026-12-17 11:21 KST · 전체 빌드 재시도와 플랫폼별 회귀 범위를 기록한다.\n",
+      "id": "b000137"
+    },
+    {
+      "id": "b000138",
+      "kind": "blank",
+      "start_line": 312,
+      "end_line": 312,
+      "raw": "\n"
+    },
+    {
+      "id": "b000139",
+      "kind": "heading",
+      "start_line": 313,
+      "end_line": 313,
+      "raw": "## 작성·변경 기록\n",
+      "level": 2,
+      "title": "작성·변경 기록"
+    },
+    {
+      "id": "b000140",
+      "kind": "blank",
+      "start_line": 314,
+      "end_line": 314,
+      "raw": "\n"
+    },
+    {
+      "kind": "list",
+      "start_line": 315,
+      "end_line": 315,
+      "raw": "- 변경: Codex | 2026-12-17T11:21:47+09:00 | 빌드 재시도 성공과 전체 회귀 시간 초과, 플랫폼별 라이브러리 검증 한계를 구분한다.\n",
+      "items": [
+        {
+          "marker": "-",
+          "text": "변경: Codex | 2026-12-17T11:21:47+09:00 | 빌드 재시도 성공과 전체 회귀 시간 초과, 플랫폼별 라이브러리 검증 한계를 구분한다.",
+          "checked": null
+        }
+      ],
+      "id": "b000141"
+    },
+    {
+      "id": "b000142",
+      "kind": "blank",
+      "start_line": 316,
+      "end_line": 316,
+      "raw": "\n"
+    },
+    {
+      "kind": "html",
+      "start_line": 317,
+      "end_line": 317,
+      "raw": "<a id=\"recovery-recheck-20261217\"></a>\n",
+      "id": "b000143"
+    },
+    {
+      "kind": "heading",
+      "start_line": 318,
+      "end_line": 318,
+      "raw": "## 2026-12-17 복구 재개 재확인과 전체 시험 지연\n",
+      "level": 2,
+      "title": "2026-12-17 복구 재개 재확인과 전체 시험 지연",
+      "id": "b000144"
+    },
+    {
+      "id": "b000145",
+      "kind": "blank",
+      "start_line": 319,
+      "end_line": 319,
+      "raw": "\n"
+    },
+    {
+      "kind": "paragraph",
+      "start_line": 320,
+      "end_line": 327,
+      "raw": "기존 20초 완료 대기 제한을 변경하지 않고 같은 복구 재개 선택 시험을\n격리 저장소에서 다시 실행하였다. 이번에는 시험 한 건이 통과하여, 중단된\n연결을 재개한 뒤 두 기존 파일이 복구 영역에 남고 호스트의 폴더 구성이\n반영되는 시험의 사후 조건을 확인했다. 앞선 시간 초과도 별도의 결과로\n유지한다. [재실행 기록](../../build/recovery-resume-focused-recheck-20261217.log)의\n요청은 `snapshot.complete`까지 도달하였다. 실행 중 [표본](../../build/recovery-resume-recheck-sample-20261217.txt)에\n기록된 Helper의 식별자는 표준 전체 빌드의 라이브러리와 일치한다. 이 결과는\n합성 저장소의 macOS 선택 시험이며 제품 배포나 실기기 재검증이 아니다.\n",
+      "id": "b000146"
+    },
+    {
+      "id": "b000147",
+      "kind": "blank",
+      "start_line": 328,
+      "end_line": 328,
+      "raw": "\n"
+    },
+    {
+      "kind": "paragraph",
+      "start_line": 329,
+      "end_line": 338,
+      "raw": "전체 `iiSocietyHelper.Sync.ConfinedFiles` CTest는 변경하지 않은 60초\n제한에서 다시 시간 초과되었다. 실행 중 1초의\n[표본](../../build/recovery-confined-recheck-sample-20261217.txt)에서는\n파일 300개를 차례로 만드는 열거 시험의 `append`가 `fsync`에 머무는 모습이\n확인되었다. 이것은 관찰한 순간의 상태이며 전체 실행 시간이나 다른 시험의\n실패 원인을 증명하지 않는다. [전체 시험 기록](../../build/recovery-full-confined-env-recheck-20261217.log)을\n보존하며, 전체 시험이 통과했다고 간주하지 않는다. 처음 의존 라이브러리\n경로가 빠진 [예비 실행](../../build/recovery-full-confined-recheck-20261217.log)은\n라이브러리를 불러오지 못해 시험 본문에 진입하지 않았다. 이후 재실행에는\n빌드 보고서에 기록된 의존 경로를 사용했다.\n",
+      "id": "b000148"
+    },
+    {
+      "id": "b000149",
+      "kind": "blank",
+      "start_line": 339,
+      "end_line": 339,
+      "raw": "\n"
+    },
+    {
+      "kind": "paragraph",
+      "start_line": 340,
+      "end_line": 344,
+      "raw": "같은 열거 사례만 별도로 실행했을 때에는 300개 항목과 파일 상태·취소\n검사가 통과했다. 이 [선택 실행](../../build/recovery-enumeration-focused-recheck-20261217.log)의\n준비와 정리를 포함한 총 경과 시간은 65.410초였다. 별도 실행에는 전체\nCTest의 60초 제한이 적용되지 않는다. 따라서 동작을 확인하는 선택 시험의\n통과와 시간 제한을 지키지 못한 전체 CTest의 실패를 모두 유지한다.\n",
+      "id": "b000150"
+    },
+    {
+      "id": "b000151",
+      "kind": "blank",
+      "start_line": 345,
+      "end_line": 345,
+      "raw": "\n"
+    },
+    {
+      "id": "b000152",
+      "kind": "thematic_break",
+      "start_line": 346,
+      "end_line": 346,
+      "raw": "---\n"
+    },
+    {
+      "kind": "paragraph",
+      "start_line": 347,
+      "end_line": 347,
+      "raw": "수정: Codex (GPT-6) · 2026-12-17 11:44 KST · 복구 재개 재실행과 전체 시험의 지연 표본을 기록한다.\n",
+      "id": "b000153"
+    },
+    {
+      "id": "b000154",
+      "kind": "blank",
+      "start_line": 348,
+      "end_line": 348,
+      "raw": "\n"
+    },
+    {
+      "id": "b000155",
+      "kind": "heading",
+      "start_line": 349,
+      "end_line": 349,
+      "raw": "## 작성·변경 기록\n",
+      "level": 2,
+      "title": "작성·변경 기록"
+    },
+    {
+      "id": "b000156",
+      "kind": "blank",
+      "start_line": 350,
+      "end_line": 350,
+      "raw": "\n"
+    },
+    {
+      "kind": "list",
+      "start_line": 351,
+      "end_line": 351,
+      "raw": "- 변경: Codex | 2026-12-17T11:44:00+09:00 | 복구 선택 시험의 재실행 통과와 전체 CTest 시간 초과를 구분한다.\n",
+      "items": [
+        {
+          "marker": "-",
+          "text": "변경: Codex | 2026-12-17T11:44:00+09:00 | 복구 선택 시험의 재실행 통과와 전체 CTest 시간 초과를 구분한다.",
+          "checked": null
+        }
+      ],
+      "id": "b000157"
+    },
+    {
+      "id": "b000158",
+      "kind": "blank",
+      "start_line": 352,
+      "end_line": 352,
+      "raw": "\n"
+    },
+    {
+      "kind": "html",
+      "start_line": 353,
+      "end_line": 353,
+      "raw": "<a id=\"classification-binding-plan-20261217\"></a>\n",
+      "id": "b000159"
+    },
+    {
+      "kind": "heading",
+      "start_line": 354,
+      "end_line": 354,
+      "raw": "## 기기 간 분류 소유권 연결의 후속 구현 계약\n",
+      "level": 2,
+      "title": "기기 간 분류 소유권 연결의 후속 구현 계약",
+      "id": "b000160"
+    },
+    {
+      "id": "b000161",
+      "kind": "blank",
+      "start_line": 355,
+      "end_line": 355,
+      "raw": "\n"
+    },
+    {
+      "kind": "paragraph",
+      "start_line": 356,
+      "end_line": 359,
+      "raw": "이 절은 2026-12-17 11:44에 기록한 후속 구현 계약이다. 이후의 구현·시험\n상태는 문서 끝의 최신 검증 기록을 따른다.\n동일 계정의 여러 기기에서 파일 분류를 사용할 때에는 다음 조건을 만족해야\n한다.\n",
+      "id": "b000162"
+    },
+    {
+      "id": "b000163",
+      "kind": "blank",
+      "start_line": 360,
+      "end_line": 360,
+      "raw": "\n"
+    },
+    {
+      "kind": "paragraph",
+      "start_line": 361,
+      "end_line": 365,
+      "raw": "현재 namespace 저널은 객체의 경로·종류·크기·해시·시계·버전만 확정\n객체 내용으로 기록한다. 따라서 일반 레코드에 파일과 분류의 관계를 임의의\n추가 필드로 넣는 것만으로는 그 관계가 확정 저널에 보존되지 않는다. 구현은\n호환성을 명시한 확정 관계와 수신 검증 경로를 별도로 정의해야 한다. 저널의\n해시 체인은 인증된 연결 안에서의 무결성 검사이며 독립적인 전자서명은 아니다.\n",
+      "id": "b000164"
+    },
+    {
+      "id": "b000165",
+      "kind": "blank",
+      "start_line": 366,
+      "end_line": 366,
+      "raw": "\n"
+    },
+    {
+      "kind": "list",
+      "start_line": 367,
+      "end_line": 392,
+      "raw": "- 호스트가 해당 파일과 분류의 소유권 및 판본을 확인하고, 수신 기기가 같은\n  호스트·컨테이너의 확정된 파일 판본과 분류의 관계를 확인해야 한다. 파일과\n  분류가 각각 다른 시점에 변경되면 서로 맞지 않는 조합을 확정하지 않는다.\n- 수신 기기는 자신의 파일 식별자와 확정된 논리 파일의 관계를 별도로\n  확인해야 한다. 경로나 동일한 바이트의 해시만으로 기존 분류의 소유권을\n  이전하지 않는다. 선택 다운로드로 원본이 아직 없는 경우에는 소유권 확인을\n  대기 상태로 둔다.\n- 수신 기록은 인증된 호스트의 해당 판본을 실제로 설치한 결과와 현재 파일\n  상태를 연결해야 한다. 기존 파일이 우연히 같은 해시를 가진 것만으로는\n  설치 기록을 만들지 않는다. 기록은 계정 범위·호스트·컨테이너·권한자와\n  판본에 묶고, 파일 설치와 저널 기록 사이에서 중단되면 자동 승인하지 않는다.\n- 선택 다운로드에서는 호스트가 확인한 인접 분류만 함께 가져오며 원본과\n  분류의 각 판본이 저널 및 실제 파일에 모두 일치할 때 연결한다. 취소나\n  충돌을 원본·분류의 완료로 표시하지 않는다.\n- 동기화되는 분류 문서에 수신 기기의 로컬 식별자를 다시 기록하여 기기마다\n  문서가 계속 바뀌는 방식을 사용하지 않는다. 로컬 바인딩의 저장과 복구는\n  파일 교체·동시 수정·프로세스 중단 후에도 이전 분류를 다른 파일에 붙이지\n  않아야 한다.\n- 이미 존재하는 확인되지 않은 문서, 양쪽의 오프라인 변경, 교체된 원본,\n  이전 형식의 분류가 충돌하면 원본과 분류를 보존하고 별도로 조정한다.\n  `.society-runtime/classifications`의 기존 분류는 소유권이 확인된 자료만\n  다루며, 현재 복제 대상에 포함되어 있다고 가정하지 않는다.\n- 화면과 편집 경로는 확인된 분류만 사용해야 하며, 누락·대기·충돌·실패를\n  구분해야 한다. 동기화 확인 전 로컬 변경을 호스트 확정 결과로 표시하지\n  않는다. 기존 호스트나 클라이언트가 새 계약을 지원하지 않을 때도 확인되지\n  않은 소유권을 자동 승인하지 않는다.\n",
+      "items": [
+        {
+          "marker": "-",
+          "text": "호스트가 해당 파일과 분류의 소유권 및 판본을 확인하고, 수신 기기가 같은 호스트·컨테이너의 확정된 파일 판본과 분류의 관계를 확인해야 한다. 파일과 분류가 각각 다른 시점에 변경되면 서로 맞지 않는 조합을 확정하지 않는다.",
+          "checked": null
+        },
+        {
+          "marker": "-",
+          "text": "수신 기기는 자신의 파일 식별자와 확정된 논리 파일의 관계를 별도로 확인해야 한다. 경로나 동일한 바이트의 해시만으로 기존 분류의 소유권을 이전하지 않는다. 선택 다운로드로 원본이 아직 없는 경우에는 소유권 확인을 대기 상태로 둔다.",
+          "checked": null
+        },
+        {
+          "marker": "-",
+          "text": "수신 기록은 인증된 호스트의 해당 판본을 실제로 설치한 결과와 현재 파일 상태를 연결해야 한다. 기존 파일이 우연히 같은 해시를 가진 것만으로는 설치 기록을 만들지 않는다. 기록은 계정 범위·호스트·컨테이너·권한자와 판본에 묶고, 파일 설치와 저널 기록 사이에서 중단되면 자동 승인하지 않는다.",
+          "checked": null
+        },
+        {
+          "marker": "-",
+          "text": "선택 다운로드에서는 호스트가 확인한 인접 분류만 함께 가져오며 원본과 분류의 각 판본이 저널 및 실제 파일에 모두 일치할 때 연결한다. 취소나 충돌을 원본·분류의 완료로 표시하지 않는다.",
+          "checked": null
+        },
+        {
+          "marker": "-",
+          "text": "동기화되는 분류 문서에 수신 기기의 로컬 식별자를 다시 기록하여 기기마다 문서가 계속 바뀌는 방식을 사용하지 않는다. 로컬 바인딩의 저장과 복구는 파일 교체·동시 수정·프로세스 중단 후에도 이전 분류를 다른 파일에 붙이지 않아야 한다.",
+          "checked": null
+        },
+        {
+          "marker": "-",
+          "text": "이미 존재하는 확인되지 않은 문서, 양쪽의 오프라인 변경, 교체된 원본, 이전 형식의 분류가 충돌하면 원본과 분류를 보존하고 별도로 조정한다. `.society-runtime/classifications`의 기존 분류는 소유권이 확인된 자료만 다루며, 현재 복제 대상에 포함되어 있다고 가정하지 않는다.",
+          "checked": null
+        },
+        {
+          "marker": "-",
+          "text": "화면과 편집 경로는 확인된 분류만 사용해야 하며, 누락·대기·충돌·실패를 구분해야 한다. 동기화 확인 전 로컬 변경을 호스트 확정 결과로 표시하지 않는다. 기존 호스트나 클라이언트가 새 계약을 지원하지 않을 때도 확인되지 않은 소유권을 자동 승인하지 않는다.",
+          "checked": null
+        }
+      ],
+      "id": "b000166"
+    },
+    {
+      "id": "b000167",
+      "kind": "blank",
+      "start_line": 393,
+      "end_line": 393,
+      "raw": "\n"
+    },
+    {
+      "kind": "paragraph",
+      "start_line": 394,
+      "end_line": 398,
+      "raw": "구현 전 회귀에는 서로 다른 파일 식별자를 가진 호스트와 두 수신 기기의\n정상 수신·편집, 다른 계정 거부, 선택 다운로드, 중단 후 재개, 파일 또는\n분류의 동시 교체, 기존 미확인 문서와 이전 형식의 보존이 필요하다. 실제\n파일 내용과 분류의 관계를 검증하며 플랫폼별 빌드·실행과 실제 기기 검증은\n각각 별도로 기록한다. 이 회귀와 소유권 연결 구현은 아직 완료되지 않았다.\n",
+      "id": "b000168"
+    },
+    {
+      "id": "b000169",
+      "kind": "blank",
+      "start_line": 399,
+      "end_line": 399,
+      "raw": "\n"
+    },
+    {
+      "kind": "heading",
+      "start_line": 400,
+      "end_line": 400,
+      "raw": "### 분류 편집을 위한 확정 단위: 미구현 설계\n",
+      "level": 3,
+      "title": "분류 편집을 위한 확정 단위: 미구현 설계",
+      "id": "b000170"
+    },
+    {
+      "id": "b000171",
+      "kind": "blank",
+      "start_line": 401,
+      "end_line": 401,
+      "raw": "\n"
+    },
+    {
+      "kind": "paragraph",
+      "start_line": 402,
+      "end_line": 406,
+      "raw": "수신 기기에서 분류를 수정한 뒤 호스트의 원본만 교체되면, 이전 분류 문서의\n판본은 그대로일 수 있다. 따라서 문서의 기준 판본만 비교해 저장하면 다른\n원본에 분류를 붙일 수 있다. 편집 요청은 인증된 계정·호스트·컨테이너와 함께\n원본과 문서의 두 기준 판본을 묶고, 호스트가 잠금 안에서 두 판본과 실제\n파일·문서의 소유권을 재확인한 경우에만 확정해야 한다.\n",
+      "id": "b000172"
+    },
+    {
+      "id": "b000173",
+      "kind": "blank",
+      "start_line": 407,
+      "end_line": 407,
+      "raw": "\n"
+    },
+    {
+      "kind": "paragraph",
+      "start_line": 408,
+      "end_line": 415,
+      "raw": "로컬 편집은 호스트가 확인하기 전까지 별도의 미확정 변경으로 보존하고\n화면에서도 확정된 분류와 구분해야 한다. 이전 문서와 새 문서의 게시 및\n저널 기록 사이에서 중단되면 복구에 필요한 근거를 남기고, 재시작 후 실제\n파일과 양쪽 판본을 다시 확인하기 전에는 성공으로 표시하지 않는다.\n동시 편집이나 원본 교체로 기준이 달라진 경우 두 변경을 보존하고 충돌로\n보고한다. 요청 재전송, 계정 전환, 취소와 이전 프로토콜 호스트도 같은\n보존 경계를 따라야 한다. 현재의 일반 단일 파일 업로드나 경로·해시만으로\n이 관계가 확정되었다고 간주해서는 안 된다.\n",
+      "id": "b000174"
+    },
+    {
+      "id": "b000175",
+      "kind": "blank",
+      "start_line": 416,
+      "end_line": 416,
+      "raw": "\n"
+    },
+    {
+      "kind": "paragraph",
+      "start_line": 417,
+      "end_line": 423,
+      "raw": "후속 구현은 요청별 임시 전송과 확정 작업을 구분해야 한다. 동기화 요청 봉투는\n410,000바이트로 제한되므로 최대 256 KiB 문서를 JSON 문자열로 감쌀 때 생기는\n이스케이프 크기를 고려해 제한된 조각 전송과 동일 요청의 안전한 재전송을\n지원해야 한다. 계정 범위·호스트·컨테이너와 원본·문서의 두 기준 판본,\n제안 바이트의 해시를 결합한 작업의 의도와 결과는 중단 후 재확인할 수 있어야\n한다. 호스트가 승인 응답을 내보내기 전에는 실제 파일 쌍과 호스트 저널의\n확정 관계를 확인하고, 불일치나 동시 변경 시 모든 후보를 보존해야 한다.\n",
+      "id": "b000176"
+    },
+    {
+      "id": "b000177",
+      "kind": "blank",
+      "start_line": 424,
+      "end_line": 424,
+      "raw": "\n"
+    },
+    {
+      "kind": "paragraph",
+      "start_line": 425,
+      "end_line": 430,
+      "raw": "현재 `iiFileProvider::native::File::update`는 기대 바이트의 확인과 파일 교체가\n서로 다른 단계이다. 협조하는 작성자의 잠금은 사용하지만, 잠금에 참여하지 않는\n외부 작성자까지 포함한 원자적 비교·교체로 취급해서는 안 된다. 호스트 확정은\n이 경합과 게시·저널 사이의 중단을 복구할 수 있는 별도 경계가 필요하다.\n수신 측은 인증된 호스트의 확정 근거와 로컬 원본을 다시 검증한 뒤에만 공급자의\n명시적 재연결·마감을 호출하며, 새로운 미확정 편집이 생긴 경우 이를 보존한다.\n",
+      "id": "b000178"
+    },
+    {
+      "id": "b000179",
+      "kind": "blank",
+      "start_line": 431,
+      "end_line": 431,
+      "raw": "\n"
+    },
+    {
+      "id": "b000180",
+      "kind": "thematic_break",
+      "start_line": 432,
+      "end_line": 432,
+      "raw": "---\n"
+    },
+    {
+      "kind": "paragraph",
+      "start_line": 433,
+      "end_line": 433,
+      "raw": "수정: Codex (GPT-6) · 2026-12-17 11:44 KST · 분류 소유권의 기기 간 일관성에 필요한 미구현 계약을 정리한다.\n",
+      "id": "b000181"
+    },
+    {
+      "id": "b000182",
+      "kind": "blank",
+      "start_line": 434,
+      "end_line": 434,
+      "raw": "\n"
+    },
+    {
+      "id": "b000183",
+      "kind": "heading",
+      "start_line": 435,
+      "end_line": 435,
+      "raw": "## 작성·변경 기록\n",
+      "level": 2,
+      "title": "작성·변경 기록"
+    },
+    {
+      "id": "b000184",
+      "kind": "blank",
+      "start_line": 436,
+      "end_line": 436,
+      "raw": "\n"
+    },
+    {
+      "kind": "list",
+      "start_line": 437,
+      "end_line": 437,
+      "raw": "- 변경: Codex | 2026-12-17T11:44:01+09:00 | 파일 판본·분류·기기별 소유권을 함께 확인하는 후속 계약과 회귀 범위를 명시한다.\n",
+      "items": [
+        {
+          "marker": "-",
+          "text": "변경: Codex | 2026-12-17T11:44:01+09:00 | 파일 판본·분류·기기별 소유권을 함께 확인하는 후속 계약과 회귀 범위를 명시한다.",
+          "checked": null
+        }
+      ],
+      "id": "b000185"
+    },
+    {
+      "id": "b000186",
+      "kind": "blank",
+      "start_line": 438,
+      "end_line": 438,
+      "raw": "\n"
+    },
+    {
+      "id": "b000187",
+      "kind": "thematic_break",
+      "start_line": 439,
+      "end_line": 439,
+      "raw": "---\n"
+    },
+    {
+      "kind": "paragraph",
+      "start_line": 440,
+      "end_line": 440,
+      "raw": "수정: Codex (GPT-6) · 2026-12-17 11:47 KST · 열거 선택 사례의 통과와 실행 시간을 전체 CTest와 구분한다.\n",
+      "id": "b000188"
+    },
+    {
+      "id": "b000189",
+      "kind": "blank",
+      "start_line": 441,
+      "end_line": 441,
+      "raw": "\n"
+    },
+    {
+      "id": "b000190",
+      "kind": "heading",
+      "start_line": 442,
+      "end_line": 442,
+      "raw": "## 작성·변경 기록\n",
+      "level": 2,
+      "title": "작성·변경 기록"
+    },
+    {
+      "id": "b000191",
+      "kind": "blank",
+      "start_line": 443,
+      "end_line": 443,
+      "raw": "\n"
+    },
+    {
+      "kind": "list",
+      "start_line": 444,
+      "end_line": 444,
+      "raw": "- 변경: Codex | 2026-12-17T11:47:16+09:00 | 300개 항목 열거의 개별 실행 결과와 전체 시험 제한을 함께 기록한다.\n",
+      "items": [
+        {
+          "marker": "-",
+          "text": "변경: Codex | 2026-12-17T11:47:16+09:00 | 300개 항목 열거의 개별 실행 결과와 전체 시험 제한을 함께 기록한다.",
+          "checked": null
+        }
+      ],
+      "id": "b000192"
+    },
+    {
+      "id": "b000193",
+      "kind": "blank",
+      "start_line": 445,
+      "end_line": 445,
+      "raw": "\n"
+    },
+    {
+      "id": "b000194",
+      "kind": "thematic_break",
+      "start_line": 446,
+      "end_line": 446,
+      "raw": "---\n"
+    },
+    {
+      "kind": "paragraph",
+      "start_line": 447,
+      "end_line": 447,
+      "raw": "수정: Codex (GPT-6) · 2026-12-17 11:52 KST · 현행 저널이 확정하는 필드의 한계를 분류 연결 계약에 반영한다.\n",
+      "id": "b000195"
+    },
+    {
+      "id": "b000196",
+      "kind": "blank",
+      "start_line": 448,
+      "end_line": 448,
+      "raw": "\n"
+    },
+    {
+      "id": "b000197",
+      "kind": "heading",
+      "start_line": 449,
+      "end_line": 449,
+      "raw": "## 작성·변경 기록\n",
+      "level": 2,
+      "title": "작성·변경 기록"
+    },
+    {
+      "id": "b000198",
+      "kind": "blank",
+      "start_line": 450,
+      "end_line": 450,
+      "raw": "\n"
+    },
+    {
+      "kind": "list",
+      "start_line": 451,
+      "end_line": 451,
+      "raw": "- 변경: Codex | 2026-12-17T11:52:57+09:00 | 검증되지 않은 추가 필드를 확정된 분류 관계로 취급하지 않도록 현행 저널 형식을 명시한다.\n",
+      "items": [
+        {
+          "marker": "-",
+          "text": "변경: Codex | 2026-12-17T11:52:57+09:00 | 검증되지 않은 추가 필드를 확정된 분류 관계로 취급하지 않도록 현행 저널 형식을 명시한다.",
+          "checked": null
+        }
+      ],
+      "id": "b000199"
+    },
+    {
+      "id": "b000200",
+      "kind": "blank",
+      "start_line": 452,
+      "end_line": 452,
+      "raw": "\n"
+    },
+    {
+      "kind": "html",
+      "start_line": 453,
+      "end_line": 453,
+      "raw": "<a id=\"classification-binding-host-partial-20261217\"></a>\n",
+      "id": "b000201"
+    },
+    {
+      "kind": "heading",
+      "start_line": 454,
+      "end_line": 454,
+      "raw": "## 호스트 분류 연결 확인의 부분 구현\n",
+      "level": 2,
+      "title": "호스트 분류 연결 확인의 부분 구현",
+      "id": "b000202"
+    },
+    {
+      "id": "b000203",
+      "kind": "blank",
+      "start_line": 455,
+      "end_line": 455,
+      "raw": "\n"
+    },
+    {
+      "kind": "paragraph",
+      "start_line": 456,
+      "end_line": 457,
+      "raw": "이 절의 구현 및 시험 상태는 당시 기록이며, 후속 편집·재연결 결과는 문서\n끝의 최신 검증 기록에 별도로 정리한다.\n",
+      "id": "b000204"
+    },
+    {
+      "id": "b000205",
+      "kind": "blank",
+      "start_line": 458,
+      "end_line": 458,
+      "raw": "\n"
+    },
+    {
+      "kind": "paragraph",
+      "start_line": 459,
+      "end_line": 465,
+      "raw": "호스트의 `drive.describe`는 `classificationBindingVersion: 1`을 알리며,\n`drive.classificationBinding`은 요청한 원본과 인접 분류 문서가 호스트의\n확정 저널과 실제 파일 상태에 일치하고 iiFileProvider가 해당 문서의 소유자를\n확인한 경우에만 그 두 판본·해시·크기와 호스트의 namespace·authority를\n반환한다. 응답은 기존 인증된 Society 요청 경계 안에서만 의미가 있으며,\n독립 서명이나 원격 호스트 자체에 대한 새로운 인증 수단이 아니다. 문서 본문과\n호스트의 실제 파일 경로는 응답에 포함하지 않는다.\n",
+      "id": "b000206"
+    },
+    {
+      "id": "b000207",
+      "kind": "blank",
+      "start_line": 466,
+      "end_line": 466,
+      "raw": "\n"
+    },
+    {
+      "kind": "paragraph",
+      "start_line": 467,
+      "end_line": 476,
+      "raw": "격리된 macOS 시험은 허가되지 않은 기기와 다른 계정 범위의 거부, 다른 파일의\n문서 복사, 확정되지 않은 변경, 이전 판본과 동일 경로의 원본 교체를 확인했다.\n기존 namespace·replica·synchronizer·controller 오프라인 선택 회귀 네 건도\n통과했다. Synchronizer는 새 호스트 기능을 협상하고 확인된 수신 기록과 현재\n파일 상태가 일치하는 경우에만 iiFileProvider의 읽기 전용 로컬 연결을 호출한다.\n선택 다운로드에서 호스트 원본과 분류를 함께 수신하는 macOS 격리 시험이\n통과했으며, 같은 내용을 원래 가지고 있던 파일의 자동 승인 거부, 변조된 응답,\n검증 취소와 설치한 파일 식별의 회귀도 통과했다. 별도 보완 전 공급자에서는\n미리보기 속성 때문에 같은 시험이 실패했으며, 해당 공급자를 수정한 조합의\n통과와 구분한다.\n",
+      "id": "b000208"
+    },
+    {
+      "id": "b000209",
+      "kind": "blank",
+      "start_line": 477,
+      "end_line": 477,
+      "raw": "\n"
+    },
+    {
+      "kind": "paragraph",
+      "start_line": 478,
+      "end_line": 483,
+      "raw": "수신 기록에는 실제 설치된 로컬 파일 식별자와 상태도 저장한다. 다른\n프로세스에서 미리보기를 생성한 뒤 상태가 달라지더라도, 기존 계정·호스트·\n컨테이너·확정 판본의 설치 기록과 같은 파일 식별자가 남아 있고 전체 내용\n해시가 일치한 경우에만 그 기록의 상태를 갱신한다. 경로와 해시만 같은 다른\n파일은 승인하지 않는다. 이전 형식의 기록은 행을 보존하되 파일 식별자가\n없으므로 검증된 설치로 자동 승인하지 않는다.\n",
+      "id": "b000210"
+    },
+    {
+      "id": "b000211",
+      "kind": "blank",
+      "start_line": 484,
+      "end_line": 484,
+      "raw": "\n"
+    },
+    {
+      "kind": "paragraph",
+      "start_line": 485,
+      "end_line": 492,
+      "raw": "최신 macOS 격리 빌드에서는 전송 중단 후 별도 프로세스의 미리보기 생성과\n재개, 동일 바이트의 다른 파일 교체 거부, 이전 데이터베이스 행 보존이 각각\n통과했다. 선택 다운로드, 미확인 동일 파일, 변조된 증명, 검증 취소,\n다른 기기·계정의 접근 거부와 파일 설치 식별 회귀도 통과했다. 이전에\n시간 초과되었던 전체 파일 경계 CTest는 이번 재실행에서 13.31초로 통과했다.\n공급자 의존성 정렬 검사 두 건과 namespace·replica·synchronizer·controller\n오프라인 회귀 네 건, 호스트의 고정 판본 읽기 오프라인 회귀도 통과했다.\n이 결과는 최신 소스의 제품 설치, iOS·Windows 실행 또는 실기기 검증을 뜻하지 않는다.\n",
+      "id": "b000212"
+    },
+    {
+      "id": "b000213",
+      "kind": "blank",
+      "start_line": 493,
+      "end_line": 493,
+      "raw": "\n"
+    },
+    {
+      "kind": "paragraph",
+      "start_line": 494,
+      "end_line": 500,
+      "raw": "HostDrive 전체 회귀는 변경 전 기본 모델 폴더가 없다는 두 시험의 가정에서\n실패했고 60초 제한에 도달했다. 사용자가 두 시험의 기대값 수정 예외를\n명시적으로 허용하여, 기본 폴더와 시험 파일을 모두 열거하고 중복과 비공개\n문서 노출을 확인하도록 수정했다. 두 선택 시험과 전체 HostDrive CTest가\n통과했으며, 전체 실행 시간은 36.62초였다. [변경 전 기록](../../build/classification-final-hostdrive-all-20261217.log)과\n[변경 후 기록](../../build/classification-final-hostdrive-after-authorized-fixture-20261217.log)은\n서로 다른 결과로 보존한다. 시험의 기존 60초 제한은 변경하지 않았다.\n",
+      "id": "b000214"
+    },
+    {
+      "id": "b000215",
+      "kind": "blank",
+      "start_line": 501,
+      "end_line": 501,
+      "raw": "\n"
+    },
+    {
+      "kind": "paragraph",
+      "start_line": 502,
+      "end_line": 506,
+      "raw": "분류 문서의 수신 기기 편집은 안전한 기준 판본 확인이 준비될 때까지 거부하므로\n두 수신 기기의 편집·전파 종단 간 시험은 여전히 실패한다. 볼륨 간 복사에서는\n내용 해시를 재검증하지만 설치된 파일의 소유권을 자동 연결하지 않는다.\n오프라인 동시 변경, 이전 비공개 분류의 이행과 플랫폼별 검증 역시 완료되지\n않았으며 이 소스 변경을 제품이나 운영 서비스에 적용한 결과는 아니다.\n",
+      "id": "b000216"
+    },
+    {
+      "id": "b000217",
+      "kind": "blank",
+      "start_line": 507,
+      "end_line": 507,
+      "raw": "\n"
+    },
+    {
+      "kind": "paragraph",
+      "start_line": 508,
+      "end_line": 515,
+      "raw": "후속 iiFileProvider 소스에는 복제 분류 편집의 기준 문서·미확정 제안을 보존하고,\n호스트가 확정한 동일 원본의 문서를 명시적으로 재연결하며, 확인된 이력을 보관하는\n별도 API가 추가되었다. macOS의 격리 C++·Python 시험은 이전 확인의 재시도가\n새 편집을 지우지 않는 조건을 포함한다. 이 API는 인증을 수행하지 않는다.\nHelper의 편집 요청과 동기화기는 아직 이 API를 호출하지 않고, 호스트가 원본과\n문서의 기준 판본을 함께 확정하는 요청·저널·중단 복구도 구현되지 않았다.\n따라서 위 편집·전파 시험과 실제 제품 적용의 미완료 상태는 그대로이다. 상세\n계약과 플랫폼 검증 범위는 [디렉터리 메타데이터 문서](../../../iiFileProvider/docs/DIRECTORY_METADATA_PATHS.md)를 따른다.\n",
+      "id": "b000218"
+    },
+    {
+      "id": "b000219",
+      "kind": "blank",
+      "start_line": 516,
+      "end_line": 516,
+      "raw": "\n"
+    },
+    {
+      "kind": "paragraph",
+      "start_line": 517,
+      "end_line": 526,
+      "raw": "최신 공급자와 런타임 사본의 해시를 맞춘 macOS 격리 Helper 빌드는 성공했다.\n승인된 두 기대값이 포함된 HostDrive 전체 시험을 비롯해 선택한 동기화 회귀\n6개가 통과했다. 파일 경계 시험은 첫 실행에서 `iiJson` 경로 누락으로 시작하지\n못했고, 빌드가 선택한 라이브러리 경로를 지정한 재시도에서 통과했다. 따라서\n두 실행을 합쳐 7개를 확인한 결과이며 첫 로더 오류는 별도로 보존한다.\n[빌드 보고서](../../build/iiSDKBuilder/classification-provider-recovery-macos-20261217/report.json),\n[첫 시험](../../build/classification-provider-recovery-helper-tests-20261217.log),\n[파일 경계 재시도](../../build/classification-provider-recovery-confined-retry-20261217.log)를\n참고한다. 새 조합의 `classifiedFilesRemainOwnedAcrossDevicesAndEdits`는 여전히\n복제 문서의 조정되지 않은 편집을 거부하며 실패했다. [선택 실행 기록](../../build/classification-provider-recovery-end-to-end-20261217.log)을 보존한다.\n",
+      "id": "b000220"
+    },
+    {
+      "id": "b000221",
+      "kind": "blank",
+      "start_line": 527,
+      "end_line": 527,
+      "raw": "\n"
+    },
+    {
+      "id": "b000222",
+      "kind": "thematic_break",
+      "start_line": 528,
+      "end_line": 528,
+      "raw": "---\n"
+    },
+    {
+      "kind": "paragraph",
+      "start_line": 529,
+      "end_line": 529,
+      "raw": "수정: Codex (GPT-6) · 2026-12-17 13:05 KST · 호스트 분류 확인의 구현 범위와 남은 수신 문제를 구분한다.\n",
+      "id": "b000223"
+    },
+    {
+      "id": "b000224",
+      "kind": "blank",
+      "start_line": 530,
+      "end_line": 530,
+      "raw": "\n"
+    },
+    {
+      "id": "b000225",
+      "kind": "heading",
+      "start_line": 531,
+      "end_line": 531,
+      "raw": "## 작성·변경 기록\n",
+      "level": 2,
+      "title": "작성·변경 기록"
+    },
+    {
+      "id": "b000226",
+      "kind": "blank",
+      "start_line": 532,
+      "end_line": 532,
+      "raw": "\n"
+    },
+    {
+      "kind": "list",
+      "start_line": 533,
+      "end_line": 533,
+      "raw": "- 변경: Codex | 2026-12-17T13:05:00+09:00 | 인증 경계의 격리 시험과 미완료 종단 간 분류 동기화를 기록한다.\n",
+      "items": [
+        {
+          "marker": "-",
+          "text": "변경: Codex | 2026-12-17T13:05:00+09:00 | 인증 경계의 격리 시험과 미완료 종단 간 분류 동기화를 기록한다.",
+          "checked": null
+        }
+      ],
+      "id": "b000227"
+    },
+    {
+      "id": "b000228",
+      "kind": "blank",
+      "start_line": 534,
+      "end_line": 534,
+      "raw": "\n"
+    },
+    {
+      "id": "b000229",
+      "kind": "thematic_break",
+      "start_line": 535,
+      "end_line": 535,
+      "raw": "---\n"
+    },
+    {
+      "kind": "paragraph",
+      "start_line": 536,
+      "end_line": 536,
+      "raw": "수정: Codex (GPT-6) · 2026-12-17 13:07 KST · 실제 호스트 수신 근거와 선택 다운로드 연결 조건을 보강한다.\n",
+      "id": "b000230"
+    },
+    {
+      "id": "b000231",
+      "kind": "blank",
+      "start_line": 537,
+      "end_line": 537,
+      "raw": "\n"
+    },
+    {
+      "id": "b000232",
+      "kind": "heading",
+      "start_line": 538,
+      "end_line": 538,
+      "raw": "## 작성·변경 기록\n",
+      "level": 2,
+      "title": "작성·변경 기록"
+    },
+    {
+      "id": "b000233",
+      "kind": "blank",
+      "start_line": 539,
+      "end_line": 539,
+      "raw": "\n"
+    },
+    {
+      "kind": "list",
+      "start_line": 540,
+      "end_line": 540,
+      "raw": "- 변경: Codex | 2026-12-17T13:07:00+09:00 | 같은 경로·해시만으로 소유권을 승인하지 않는 수신 기록 계약을 명시한다.\n",
+      "items": [
+        {
+          "marker": "-",
+          "text": "변경: Codex | 2026-12-17T13:07:00+09:00 | 같은 경로·해시만으로 소유권을 승인하지 않는 수신 기록 계약을 명시한다.",
+          "checked": null
+        }
+      ],
+      "id": "b000234"
+    },
+    {
+      "id": "b000235",
+      "kind": "blank",
+      "start_line": 541,
+      "end_line": 541,
+      "raw": "\n"
+    },
+    {
+      "id": "b000236",
+      "kind": "thematic_break",
+      "start_line": 542,
+      "end_line": 542,
+      "raw": "---\n"
+    },
+    {
+      "kind": "paragraph",
+      "start_line": 543,
+      "end_line": 543,
+      "raw": "수정: Codex (GPT-6) · 2026-12-17 13:43 KST · 읽기 전용 수신의 격리 시험과 미완료 편집 경계를 반영한다.\n",
+      "id": "b000237"
+    },
+    {
+      "id": "b000238",
+      "kind": "blank",
+      "start_line": 544,
+      "end_line": 544,
+      "raw": "\n"
+    },
+    {
+      "id": "b000239",
+      "kind": "heading",
+      "start_line": 545,
+      "end_line": 545,
+      "raw": "## 작성·변경 기록\n",
+      "level": 2,
+      "title": "작성·변경 기록"
+    },
+    {
+      "id": "b000240",
+      "kind": "blank",
+      "start_line": 546,
+      "end_line": 546,
+      "raw": "\n"
+    },
+    {
+      "kind": "list",
+      "start_line": 547,
+      "end_line": 547,
+      "raw": "- 변경: Codex | 2026-12-17T13:43:00+09:00 | 선택 다운로드·설치 출처 검증과 편집 및 볼륨 간 연결의 미완료를 구분한다.\n",
+      "items": [
+        {
+          "marker": "-",
+          "text": "변경: Codex | 2026-12-17T13:43:00+09:00 | 선택 다운로드·설치 출처 검증과 편집 및 볼륨 간 연결의 미완료를 구분한다.",
+          "checked": null
+        }
+      ],
+      "id": "b000241"
+    },
+    {
+      "id": "b000242",
+      "kind": "blank",
+      "start_line": 548,
+      "end_line": 548,
+      "raw": "\n"
+    },
+    {
+      "id": "b000243",
+      "kind": "thematic_break",
+      "start_line": 549,
+      "end_line": 549,
+      "raw": "---\n"
+    },
+    {
+      "kind": "paragraph",
+      "start_line": 550,
+      "end_line": 550,
+      "raw": "수정: Codex (GPT-6) · 2026-12-17 14:31 KST · 재시작 후 설치 기록의 재검증과 회귀 결과를 반영한다.\n",
+      "id": "b000244"
+    },
+    {
+      "id": "b000245",
+      "kind": "blank",
+      "start_line": 551,
+      "end_line": 551,
+      "raw": "\n"
+    },
+    {
+      "id": "b000246",
+      "kind": "heading",
+      "start_line": 552,
+      "end_line": 552,
+      "raw": "## 작성·변경 기록\n",
+      "level": 2,
+      "title": "작성·변경 기록"
+    },
+    {
+      "id": "b000247",
+      "kind": "blank",
+      "start_line": 553,
+      "end_line": 553,
+      "raw": "\n"
+    },
+    {
+      "kind": "list",
+      "start_line": 554,
+      "end_line": 554,
+      "raw": "- 변경: Codex | 2026-12-17T14:31:33+09:00 | 파일 식별자, 이전 기록의 보존, 재개·교체·전체 파일 경계 시험의 범위를 기록한다.\n",
+      "items": [
+        {
+          "marker": "-",
+          "text": "변경: Codex | 2026-12-17T14:31:33+09:00 | 파일 식별자, 이전 기록의 보존, 재개·교체·전체 파일 경계 시험의 범위를 기록한다.",
+          "checked": null
+        }
+      ],
+      "id": "b000248"
+    },
+    {
+      "id": "b000249",
+      "kind": "blank",
+      "start_line": 555,
+      "end_line": 555,
+      "raw": "\n"
+    },
+    {
+      "id": "b000250",
+      "kind": "thematic_break",
+      "start_line": 556,
+      "end_line": 556,
+      "raw": "---\n"
+    },
+    {
+      "kind": "paragraph",
+      "start_line": 557,
+      "end_line": 557,
+      "raw": "수정: Codex (GPT-6) · 2026-12-17 14:36 KST · 호스트 읽기 선택 회귀 결과를 추가한다.\n",
+      "id": "b000251"
+    },
+    {
+      "id": "b000252",
+      "kind": "blank",
+      "start_line": 558,
+      "end_line": 558,
+      "raw": "\n"
+    },
+    {
+      "id": "b000253",
+      "kind": "heading",
+      "start_line": 559,
+      "end_line": 559,
+      "raw": "## 작성·변경 기록\n",
+      "level": 2,
+      "title": "작성·변경 기록"
+    },
+    {
+      "id": "b000254",
+      "kind": "blank",
+      "start_line": 560,
+      "end_line": 560,
+      "raw": "\n"
+    },
+    {
+      "kind": "list",
+      "start_line": 561,
+      "end_line": 561,
+      "raw": "- 변경: Codex | 2026-12-17T14:36:18+09:00 | 호스트 고정 판본 읽기의 오프라인 시험 통과를 반영한다.\n",
+      "items": [
+        {
+          "marker": "-",
+          "text": "변경: Codex | 2026-12-17T14:36:18+09:00 | 호스트 고정 판본 읽기의 오프라인 시험 통과를 반영한다.",
+          "checked": null
+        }
+      ],
+      "id": "b000255"
+    },
+    {
+      "id": "b000256",
+      "kind": "blank",
+      "start_line": 562,
+      "end_line": 562,
+      "raw": "\n"
+    },
+    {
+      "id": "b000257",
+      "kind": "thematic_break",
+      "start_line": 563,
+      "end_line": 563,
+      "raw": "---\n"
+    },
+    {
+      "kind": "paragraph",
+      "start_line": 564,
+      "end_line": 564,
+      "raw": "수정: Codex (GPT-6) · 2026-12-17 14:37 KST · 분류 편집의 미구현 확정 단위와 중단 복구 조건을 구체화한다.\n",
+      "id": "b000258"
+    },
+    {
+      "id": "b000259",
+      "kind": "blank",
+      "start_line": 565,
+      "end_line": 565,
+      "raw": "\n"
+    },
+    {
+      "id": "b000260",
+      "kind": "heading",
+      "start_line": 566,
+      "end_line": 566,
+      "raw": "## 작성·변경 기록\n",
+      "level": 2,
+      "title": "작성·변경 기록"
+    },
+    {
+      "id": "b000261",
+      "kind": "blank",
+      "start_line": 567,
+      "end_line": 567,
+      "raw": "\n"
+    },
+    {
+      "kind": "list",
+      "start_line": 568,
+      "end_line": 568,
+      "raw": "- 변경: Codex | 2026-12-17T14:37:41+09:00 | 원본과 문서의 동시 기준 확인, 미확정 편집 보존과 재시도 조건을 명시한다.\n",
+      "items": [
+        {
+          "marker": "-",
+          "text": "변경: Codex | 2026-12-17T14:37:41+09:00 | 원본과 문서의 동시 기준 확인, 미확정 편집 보존과 재시도 조건을 명시한다.",
+          "checked": null
+        }
+      ],
+      "id": "b000262"
+    },
+    {
+      "id": "b000263",
+      "kind": "blank",
+      "start_line": 569,
+      "end_line": 569,
+      "raw": "\n"
+    },
+    {
+      "id": "b000264",
+      "kind": "thematic_break",
+      "start_line": 570,
+      "end_line": 570,
+      "raw": "---\n"
+    },
+    {
+      "kind": "paragraph",
+      "start_line": 571,
+      "end_line": 571,
+      "raw": "수정: Codex (GPT-6) · 2026-12-17 15:53 KST · 공급자의 로컬 복구 기반과 Helper의 미연결 상태를 구분한다.\n",
+      "id": "b000265"
+    },
+    {
+      "id": "b000266",
+      "kind": "blank",
+      "start_line": 572,
+      "end_line": 572,
+      "raw": "\n"
+    },
+    {
+      "id": "b000267",
+      "kind": "heading",
+      "start_line": 573,
+      "end_line": 573,
+      "raw": "## 작성·변경 기록\n",
+      "level": 2,
+      "title": "작성·변경 기록"
+    },
+    {
+      "id": "b000268",
+      "kind": "blank",
+      "start_line": 574,
+      "end_line": 574,
+      "raw": "\n"
+    },
+    {
+      "kind": "list",
+      "start_line": 575,
+      "end_line": 575,
+      "raw": "- 변경: Codex | 2026-12-17T15:53:16+09:00 | 복제 편집 이력·재연결 시험과 호스트 확정 및 전파의 미완료 경계를 기록한다.\n",
+      "items": [
+        {
+          "marker": "-",
+          "text": "변경: Codex | 2026-12-17T15:53:16+09:00 | 복제 편집 이력·재연결 시험과 호스트 확정 및 전파의 미완료 경계를 기록한다.",
+          "checked": null
+        }
+      ],
+      "id": "b000269"
+    },
+    {
+      "id": "b000270",
+      "kind": "blank",
+      "start_line": 576,
+      "end_line": 576,
+      "raw": "\n"
+    },
+    {
+      "id": "b000271",
+      "kind": "thematic_break",
+      "start_line": 577,
+      "end_line": 577,
+      "raw": "---\n"
+    },
+    {
+      "kind": "paragraph",
+      "start_line": 578,
+      "end_line": 578,
+      "raw": "수정: Codex (GPT-6) · 2026-12-17 16:05 KST · 최신 공급자 결합 빌드와 선택 회귀의 결과를 구분한다.\n",
+      "id": "b000272"
+    },
+    {
+      "id": "b000273",
+      "kind": "blank",
+      "start_line": 579,
+      "end_line": 579,
+      "raw": "\n"
+    },
+    {
+      "id": "b000274",
+      "kind": "heading",
+      "start_line": 580,
+      "end_line": 580,
+      "raw": "## 작성·변경 기록\n",
+      "level": 2,
+      "title": "작성·변경 기록"
+    },
+    {
+      "id": "b000275",
+      "kind": "blank",
+      "start_line": 581,
+      "end_line": 581,
+      "raw": "\n"
+    },
+    {
+      "kind": "list",
+      "start_line": 582,
+      "end_line": 582,
+      "raw": "- 변경: Codex | 2026-12-17T16:05:59+09:00 | HostDrive 통과, 로더 재시도와 미완료 편집 종단 간 시험을 기록한다.\n",
+      "items": [
+        {
+          "marker": "-",
+          "text": "변경: Codex | 2026-12-17T16:05:59+09:00 | HostDrive 통과, 로더 재시도와 미완료 편집 종단 간 시험을 기록한다.",
+          "checked": null
+        }
+      ],
+      "id": "b000276"
+    },
+    {
+      "id": "b000277",
+      "kind": "blank",
+      "start_line": 583,
+      "end_line": 583,
+      "raw": "\n"
+    },
+    {
+      "id": "b000278",
+      "kind": "thematic_break",
+      "start_line": 584,
+      "end_line": 584,
+      "raw": "---\n"
+    },
+    {
+      "kind": "paragraph",
+      "start_line": 585,
+      "end_line": 585,
+      "raw": "수정: Codex (GPT-6) · 2026-12-17 16:09 KST · 호스트 확정의 전송 크기와 외부 작성자 경합 경계를 명확히 한다.\n",
+      "id": "b000279"
+    },
+    {
+      "id": "b000280",
+      "kind": "blank",
+      "start_line": 586,
+      "end_line": 586,
+      "raw": "\n"
+    },
+    {
+      "id": "b000281",
+      "kind": "heading",
+      "start_line": 587,
+      "end_line": 587,
+      "raw": "## 작성·변경 기록\n",
+      "level": 2,
+      "title": "작성·변경 기록"
+    },
+    {
+      "id": "b000282",
+      "kind": "blank",
+      "start_line": 588,
+      "end_line": 588,
+      "raw": "\n"
+    },
+    {
+      "kind": "list",
+      "start_line": 589,
+      "end_line": 589,
+      "raw": "- 변경: Codex | 2026-12-17T16:09:30+09:00 | 조각 전송, 내구 작업 식별, 비원자적 기대값 확인과 재연결 전제의 후속 계약을 기록한다.\n",
+      "items": [
+        {
+          "marker": "-",
+          "text": "변경: Codex | 2026-12-17T16:09:30+09:00 | 조각 전송, 내구 작업 식별, 비원자적 기대값 확인과 재연결 전제의 후속 계약을 기록한다.",
+          "checked": null
+        }
+      ],
+      "id": "b000283"
+    },
+    {
+      "id": "b000284",
+      "kind": "blank",
+      "start_line": 590,
+      "end_line": 590,
+      "raw": "\n"
+    },
+    {
+      "id": "b000285",
+      "kind": "thematic_break",
+      "start_line": 591,
+      "end_line": 591,
+      "raw": "---\n"
+    },
+    {
+      "kind": "paragraph",
+      "start_line": 592,
+      "end_line": 592,
+      "raw": "수정: Codex (GPT-6) · 2026-12-17 14:47 KST · 승인된 HostDrive 시험 기대값과 전체 재검증을 기록한다.\n",
+      "id": "b000286"
+    },
+    {
+      "id": "b000287",
+      "kind": "blank",
+      "start_line": 593,
+      "end_line": 593,
+      "raw": "\n"
+    },
+    {
+      "id": "b000288",
+      "kind": "heading",
+      "start_line": 594,
+      "end_line": 594,
+      "raw": "## 작성·변경 기록\n",
+      "level": 2,
+      "title": "작성·변경 기록"
+    },
+    {
+      "id": "b000289",
+      "kind": "blank",
+      "start_line": 595,
+      "end_line": 595,
+      "raw": "\n"
+    },
+    {
+      "kind": "list",
+      "start_line": 596,
+      "end_line": 596,
+      "raw": "- 변경: Codex | 2026-12-17T14:47:03+09:00 | 기존 실패와 사용자 승인 후 전체 회귀 통과를 구분한다.\n",
+      "items": [
+        {
+          "marker": "-",
+          "text": "변경: Codex | 2026-12-17T14:47:03+09:00 | 기존 실패와 사용자 승인 후 전체 회귀 통과를 구분한다.",
+          "checked": null
+        }
+      ],
+      "id": "b000290"
+    },
+    {
+      "id": "b000291",
+      "kind": "blank",
+      "start_line": 597,
+      "end_line": 597,
+      "raw": "\n"
+    },
+    {
+      "kind": "heading",
+      "start_line": 598,
+      "end_line": 598,
+      "raw": "### 호스트 분류 게시의 보호 경계와 남은 동기화\n",
+      "level": 3,
+      "title": "호스트 분류 게시의 보호 경계와 남은 동기화",
+      "id": "b000292"
+    },
+    {
+      "id": "b000293",
+      "kind": "blank",
+      "start_line": 599,
+      "end_line": 599,
+      "raw": "\n"
+    },
+    {
+      "kind": "paragraph",
+      "start_line": 600,
+      "end_line": 601,
+      "raw": "이 절은 2026-12-17 17:53 당시의 상태와 시험 기록이다. 이후의 연결과\n재검증은 문서 끝의 최신 검증 기록을 따른다.\n",
+      "id": "b000294"
+    },
+    {
+      "id": "b000295",
+      "kind": "blank",
+      "start_line": 602,
+      "end_line": 602,
+      "raw": "\n"
+    },
+    {
+      "kind": "paragraph",
+      "start_line": 603,
+      "end_line": 610,
+      "raw": "공급자의 로컬 호스트 편집이 진행 중이거나 복구되지 않은 동안에는 동기화\n인덱서가 분류 문서를 저널에 반영하거나 일반 파일 응답으로 제공하지 않는다.\n대소문자와 파일시스템의 이름 정규화 차이로 진행 중인 대상을 놓치지 않도록\n이 보호는 해당 컨테이너의 모든 분류 문서에 적용한다. 일반 업로드는 이미\n존재하는 분류 문서를 다른 내용으로 대체할 수 없으며, 호스트 문서와 접근\n기기의 제안을 각각 보존하고 `classification_edit_requires_authority`를\n반환한다. 새 문서의 전송과 호스트 저널 확정은 아직 연결되지 않았으므로\n이 제한은 분류 편집 동기화의 완료를 뜻하지 않는다.\n",
+      "id": "b000296"
+    },
+    {
+      "id": "b000297",
+      "kind": "blank",
+      "start_line": 611,
+      "end_line": 611,
+      "raw": "\n"
+    },
+    {
+      "kind": "paragraph",
+      "start_line": 612,
+      "end_line": 617,
+      "raw": "편집하지 않은 다른 수신 기기도 호스트의 새 분류를 받을 때 기존 바인딩의\n정확한 문서와 판본을 교체 전에 보존해야 한다. 현재 재연결 API는 호출자가\n이전 문서를 공급해야 하지만 일반 수신 경로에는 중단 뒤 그 근거를 복구하는\n계약이 없다. 또한 호스트의 로컬 교환과 확정 저널은 하나의 트랜잭션이\n아니다. 인증된 요청, 양쪽 기준 판본 확인, 재전송·중단 복구와 대기·충돌\n표시를 완성하기 전에는 이 경로를 운영 동기화로 제공하지 않는다.\n",
+      "id": "b000298"
+    },
+    {
+      "id": "b000299",
+      "kind": "blank",
+      "start_line": 618,
+      "end_line": 618,
+      "raw": "\n"
+    },
+    {
+      "kind": "paragraph",
+      "start_line": 619,
+      "end_line": 629,
+      "raw": "기존 동기화 시험의 목록 계약은 변경하지 않고 분류 소유권 시험 10개를\n[별도 실행 대상](../../tests/sync/classification.cpp)으로 옮겼다. 사용자 승인을\n받은 Controller 시험은 호스트 저널의 파일 인식, 요청 시 디렉터리 메타데이터\n기록, 원본 보존과 RAW 자동 복제 부재를 확인한다. 역사적인 시험 이름은 기존\n목록 계약을 위해 유지한다. HostDrive 전체 시험과 수정한 Controller 전체\n시험, 스냅샷 전체 재시행, 미확정 문서 차단 두 시험은 통과했다. 분류 시험은\n10개 중 9개가 통과하고 복제 기기의 편집·전파 시험 1개가 실패했다.\n[최초 동기화 회귀](../../build/classification-host-edit-gated-sync-regression-20261217.log),\n[분리 후 회귀](../../build/classification-host-edit-separated-regression-20261217.log),\n[승인된 Controller 시험](../../build/classification-host-edit-gated-controller-updated-20261217.log)을\n각각 보존한다. 단일 전체 회귀가 통과했다는 의미는 아니다.\n",
+      "id": "b000300"
+    },
+    {
+      "id": "b000301",
+      "kind": "blank",
+      "start_line": 630,
+      "end_line": 630,
+      "raw": "\n"
+    },
+    {
+      "kind": "paragraph",
+      "start_line": 631,
+      "end_line": 638,
+      "raw": "여러 매니페스트 페이지를 전송하는 기존 시험은 전체 실행과 단독 재시도에서\n20초 대기를 초과했다. [한 차례 표본](../../build/classification-host-edit-manifest-sample-20261217.txt)에서는\n작업 잠금 파일과 SQLite WAL의 `fsync` 대기가 관찰되었다. 이 표본만으로 모든\n지연의 원인을 확정할 수 없으며, 내구성 설정과 시험 제한을 낮추지 않았다.\n시험에서 사용한 Qt `QSQLITE` 드라이버는 자체 SQLite 코드를 포함하고,\n공급자는 별도의 공유 SQLite를 사용한다. 서로 같은 데이터베이스를 열거나\n핸들을 교환하는 모든 제품 경로가 안전하다는 검증은 이 시험에 포함되지\n않는다. 최신 소스는 설치 앱과 운영 서비스에 적용하지 않았다.\n",
+      "id": "b000302"
+    },
+    {
+      "id": "b000303",
+      "kind": "blank",
+      "start_line": 639,
+      "end_line": 639,
+      "raw": "\n"
+    },
+    {
+      "id": "b000304",
+      "kind": "thematic_break",
+      "start_line": 640,
+      "end_line": 640,
+      "raw": "---\n"
+    },
+    {
+      "kind": "paragraph",
+      "start_line": 641,
+      "end_line": 641,
+      "raw": "수정: Codex (GPT-6) · 2026-12-17 17:53 KST · 호스트 분류 보호와 수신 복구의 미완료 범위를 기록한다.\n",
+      "id": "b000305"
+    },
+    {
+      "id": "b000306",
+      "kind": "blank",
+      "start_line": 642,
+      "end_line": 642,
+      "raw": "\n"
+    },
+    {
+      "id": "b000307",
+      "kind": "heading",
+      "start_line": 643,
+      "end_line": 643,
+      "raw": "## 작성·변경 기록\n",
+      "level": 2,
+      "title": "작성·변경 기록"
+    },
+    {
+      "id": "b000308",
+      "kind": "blank",
+      "start_line": 644,
+      "end_line": 644,
+      "raw": "\n"
+    },
+    {
+      "kind": "list",
+      "start_line": 645,
+      "end_line": 645,
+      "raw": "- 변경: Codex | 2026-12-17T17:53:07+09:00 | 보류·일반 업로드 차단, 승인된 시험 변경과 회귀·SQLite 검증 한계를 반영한다.\n",
+      "items": [
+        {
+          "marker": "-",
+          "text": "변경: Codex | 2026-12-17T17:53:07+09:00 | 보류·일반 업로드 차단, 승인된 시험 변경과 회귀·SQLite 검증 한계를 반영한다.",
+          "checked": null
+        }
+      ],
+      "id": "b000309"
+    },
+    {
+      "id": "b000310",
+      "kind": "blank",
+      "start_line": 646,
+      "end_line": 646,
+      "raw": "\n"
+    },
+    {
+      "kind": "heading",
+      "start_line": 647,
+      "end_line": 647,
+      "raw": "### 호스트 제안과 수신 재연결의 최신 격리 검증\n",
+      "level": 3,
+      "title": "호스트 제안과 수신 재연결의 최신 격리 검증",
+      "id": "b000311"
+    },
+    {
+      "id": "b000312",
+      "kind": "blank",
+      "start_line": 648,
+      "end_line": 648,
+      "raw": "\n"
+    },
+    {
+      "kind": "paragraph",
+      "start_line": 649,
+      "end_line": 655,
+      "raw": "Helper는 기존 iisacc 세션의 같은 계정 범위와 인가된 기기 경계에서\n`classification.propose`를 처리한다. 별도 비밀번호나 페어링 자격 증명을\n추가하지 않는다. 호스트는 원본과 분류 문서의 기준 판본, 실제 소유권 및\n제안 형식을 확인한 뒤 대기 기록을 만들고, 이전 문서와 제안을 보존하면서\n게시한다. 게시와 호스트 저널 기록 사이에 중단되어도 남은 작업을 재검사하며,\n같은 요청의 재전송에는 같은 확정 결과를 반환한다. 복구가 끝나기 전에는\n해당 컨테이너의 미확정 분류를 확정본으로 공개하지 않는다.\n",
+      "id": "b000313"
+    },
+    {
+      "id": "b000314",
+      "kind": "blank",
+      "start_line": 656,
+      "end_line": 656,
+      "raw": "\n"
+    },
+    {
+      "kind": "paragraph",
+      "start_line": 657,
+      "end_line": 663,
+      "raw": "수신 기기는 인증된 호스트의 확정 근거와 기존 전송 기록을 확인하고, 대기 중인\n재연결을 복구한 뒤 원본 해시·파일 식별자·이전 문서와 새 문서를 다시 검증한다.\n호스트가 확정한 바로 그 제안만 마감하며 그 사이 작성된 다른 제안은 보존한다.\n동시 편집 등으로 기준이 달라지면 후보를 보존하고\n`classification_edit_requires_reconciliation`을 반환한다. 자동 병합과 충돌\n해결 UI는 아직 제공하지 않는다. 이전 호스트가 해당 계약을 지원하지 않으면\n대기 제안을 보존하고 `classification_edit_protocol_required`를 반환한다.\n",
+      "id": "b000315"
+    },
+    {
+      "id": "b000316",
+      "kind": "blank",
+      "start_line": 664,
+      "end_line": 664,
+      "raw": "\n"
+    },
+    {
+      "kind": "paragraph",
+      "start_line": 665,
+      "end_line": 671,
+      "raw": "전송은 최대 256 KiB의 제안 문서를 제한된 Base64 요청으로 담는다.\n이스케이프가 많은 긴 경로를 포함한 요청이 Helper의 400,000바이트 제한, Controller의\n410,000바이트 봉투 및 웹서버의 1 MiB 제한에 들어가는지 격리 시험으로\n확인했다. 이는 실제 인터넷 전송을 최신 코드로 확인했다는 뜻이 아니다.\nWindows에서는 이 분류 편집의 원자적 교환이 구현되지 않아 호스트와 수신기\n모두 대기 작업을 만들기 전에 안전하게 거부한다. 일반 파일 동기화의 플랫폼\n지원 여부와는 별도로 판단한다.\n",
+      "id": "b000317"
+    },
+    {
+      "id": "b000318",
+      "kind": "blank",
+      "start_line": 672,
+      "end_line": 672,
+      "raw": "\n"
+    },
+    {
+      "kind": "paragraph",
+      "start_line": 673,
+      "end_line": 680,
+      "raw": "최신 macOS 격리 iiSDKBuilder 빌드는 성공했고 분류 전용 실행의 19개 사례가\n모두 통과했다. 사용자 승인을 받은 종단 간 시험은 복제 기기의 편집을\n`replicaEdit(Stage)`로 기록하고 호스트와 다른 기기의 수렴 및 원본 보존을\n확인한다. 중단 후 복구, 기준 불일치, 다른 계정·기기의 거부, 동일 요청\n재시도와 동시 편집 보존도 해당 시험 범위에 포함된다.\n[분류 시험](../../build/classification-full-protocol-suite-first-20261217.log)과\n[빌드 보고서](../../build/iiSDKBuilder/classification-provider-recovery-macos-20261217/report.json)를\n보존한다.\n",
+      "id": "b000319"
+    },
+    {
+      "id": "b000320",
+      "kind": "blank",
+      "start_line": 681,
+      "end_line": 681,
+      "raw": "\n"
+    },
+    {
+      "kind": "paragraph",
+      "start_line": 682,
+      "end_line": 689,
+      "raw": "동기화 회귀 46개는 첫 실행에서 45개가 통과했고 선택 다운로드 시험 하나는\n실패했다. 그 전체 시험을 단독 재실행해 통과했으므로 46개를 두 실행에 걸쳐\n확인한 결과이다. 첫 실패를 지우거나 단일 전체 실행 통과로 간주하지 않는다.\n동시 실행 중 저장소 부하가 관찰되었으나 이 기록만으로 지연 원인을 확정할 수\n없다. [첫 회귀](../../build/classification-full-protocol-sync-regression-20261217.log)와\n[단독 재실행](../../build/classification-on-demand-isolated-retry-20261217.log)을\n각각 보존한다. 최신 소스는 아직 설치 앱이나 운영 서비스에 적용하지 않았으며,\n제품 편집 화면이 대기 제안을 생성하는지도 별도로 확인해야 한다.\n",
+      "id": "b000321"
+    },
+    {
+      "id": "b000322",
+      "kind": "blank",
+      "start_line": 690,
+      "end_line": 690,
+      "raw": "\n"
+    },
+    {
+      "kind": "paragraph",
+      "start_line": 691,
+      "end_line": 696,
+      "raw": "후속 iOS arm64 기기용 iiFileProvider, iiWebServer와 iiSocietyHelper 격리 SDK\n빌드가 각각 성공했다. 제품용 SQLite 사전 검사도 선택한 공급자와 소비자\n프레임워크의 가시적 연결을 확인했다. 이는 앱의 완성된 번들, App Store 갱신\n또는 실제 iPad 실행 결과가 아니다. 최신 추가분의 Windows 전체 빌드와 실제\n기기 검증도 미완료이다. [iOS Helper 빌드](../../build/iiSDKBuilder/classification-recovery-ios-20261217/report.json)와\n[제품 입력 사전 검사](../../../../Product/Society/build/classification-recovery-product-ios-preflight-20261217.log)를 보존한다.\n",
+      "id": "b000323"
+    },
+    {
+      "id": "b000324",
+      "kind": "blank",
+      "start_line": 697,
+      "end_line": 697,
+      "raw": "\n"
+    },
+    {
+      "id": "b000325",
+      "kind": "thematic_break",
+      "start_line": 698,
+      "end_line": 698,
+      "raw": "---\n"
+    },
+    {
+      "kind": "paragraph",
+      "start_line": 699,
+      "end_line": 699,
+      "raw": "수정: Codex (GPT-6) · 2026-12-17 19:22 KST · 분류 제안과 재연결의 구현 및 격리 회귀 결과를 기록한다.\n",
+      "id": "b000326"
+    },
+    {
+      "id": "b000327",
+      "kind": "blank",
+      "start_line": 700,
+      "end_line": 700,
+      "raw": "\n"
+    },
+    {
+      "id": "b000328",
+      "kind": "heading",
+      "start_line": 701,
+      "end_line": 701,
+      "raw": "## 작성·변경 기록\n",
+      "level": 2,
+      "title": "작성·변경 기록"
+    },
+    {
+      "id": "b000329",
+      "kind": "blank",
+      "start_line": 702,
+      "end_line": 702,
+      "raw": "\n"
+    },
+    {
+      "kind": "list",
+      "start_line": 703,
+      "end_line": 703,
+      "raw": "- 변경: Codex | 2026-12-17T19:22:26+09:00 | 계정 인가, 중단 복구·충돌 보존과 두 실행에 걸친 회귀 및 제품 미적용을 구분한다.\n",
+      "items": [
+        {
+          "marker": "-",
+          "text": "변경: Codex | 2026-12-17T19:22:26+09:00 | 계정 인가, 중단 복구·충돌 보존과 두 실행에 걸친 회귀 및 제품 미적용을 구분한다.",
+          "checked": null
+        }
+      ],
+      "id": "b000330"
+    },
+    {
+      "id": "b000331",
+      "kind": "blank",
+      "start_line": 704,
+      "end_line": 704,
+      "raw": "\n"
+    },
+    {
+      "id": "b000332",
+      "kind": "thematic_break",
+      "start_line": 705,
+      "end_line": 705,
+      "raw": "---\n"
+    },
+    {
+      "kind": "paragraph",
+      "start_line": 706,
+      "end_line": 706,
+      "raw": "수정: Codex (GPT-6) · 2026-12-17 19:46 KST · iOS 기기용 SDK 빌드와 제품 사전 검사를 추가한다.\n",
+      "id": "b000333"
+    },
+    {
+      "id": "b000334",
+      "kind": "blank",
+      "start_line": 707,
+      "end_line": 707,
+      "raw": "\n"
+    },
+    {
+      "id": "b000335",
+      "kind": "heading",
+      "start_line": 708,
+      "end_line": 708,
+      "raw": "## 작성·변경 기록\n",
+      "level": 2,
+      "title": "작성·변경 기록"
+    },
+    {
+      "id": "b000336",
+      "kind": "blank",
+      "start_line": 709,
+      "end_line": 709,
+      "raw": "\n"
+    },
+    {
+      "kind": "list",
+      "start_line": 710,
+      "end_line": 710,
+      "raw": "- 변경: Codex | 2026-12-17T19:46:00+09:00 | 공급자·웹서버·Helper 빌드를 제품 번들과 실기기 결과에서 분리한다.\n",
+      "items": [
+        {
+          "marker": "-",
+          "text": "변경: Codex | 2026-12-17T19:46:00+09:00 | 공급자·웹서버·Helper 빌드를 제품 번들과 실기기 결과에서 분리한다.",
+          "checked": null
+        }
+      ],
+      "id": "b000337"
+    },
+    {
+      "id": "b000338",
+      "kind": "blank",
+      "start_line": 711,
+      "end_line": 711,
+      "raw": "\n"
+    },
+    {
+      "kind": "heading",
+      "start_line": 712,
+      "end_line": 712,
+      "raw": "### iOS 로컬 저장소 확인의 정적 추적\n",
+      "level": 3,
+      "title": "iOS 로컬 저장소 확인의 정적 추적",
+      "id": "b000339"
+    },
+    {
+      "id": "b000340",
+      "kind": "blank",
+      "start_line": 713,
+      "end_line": 713,
+      "raw": "\n"
+    },
+    {
+      "kind": "paragraph",
+      "start_line": 714,
+      "end_line": 719,
+      "raw": "`Controller`는 저장소를 연 뒤 `Replica::open`을 호출하고, 후자는\n`QStorageInfo(container).fileSystemType()`의 이름으로 알려진 네트워크\n파일시스템을 거부한다. 21:06 정적 분석 당시에는 조회 실패나 빈 파일시스템\n종류를 별도로 거절하는 조건이 없었다. 이후 Apple 대상의 빈 종류 거절을 추가했으며\n아래 검증 기록에 범위를 구분한다. 실제 기기에서 기존 조회 실패를 재현하거나\n데이터 손상을 확인한 것은 아니다.\n",
+      "id": "b000341"
+    },
+    {
+      "id": "b000342",
+      "kind": "blank",
+      "start_line": 720,
+      "end_line": 720,
+      "raw": "\n"
+    },
+    {
+      "kind": "paragraph",
+      "start_line": 721,
+      "end_line": 728,
+      "raw": "선택된 iOS Qt 6.8.3 정적 아카이브의 arm64 코드에서 `QStorageInfo` 초기화가\n`doStat`과 `retrievePosixInfo`를 거쳐 `statfs`를 호출하는 관계를 확인했다.\n제품 앱 실행 파일에도 해당 `QStorageInfo` 메서드와 `statfs` 가져오기가 보인다.\n[Qt 6.8.3 공개 원본](https://github.com/qt/qtbase/blob/v6.8.3/src/corelib/io/qstorageinfo_mac.cpp)은\n이 초기화에서 볼륨 용량 속성도 읽는다. 선택된 아카이브가 이 공개 원본과 바이트\n단위로 동일하게 빌드되었는지는 확인하지 않았으며, 이 결과는 정적 분석이지 iOS\n실행 중 호출 기록이 아니다. [분석 기록](../../../../Product/Society/build/classification-ios-qt-storage-audit-20261217.json)과\n[관련 arm64 코드 발췌](../../../../Product/Society/build/classification-ios-qt-storage-disassembly-excerpt-20261217.log)를 보존한다.\n",
+      "id": "b000343"
+    },
+    {
+      "id": "b000344",
+      "kind": "blank",
+      "start_line": 729,
+      "end_line": 729,
+      "raw": "\n"
+    },
+    {
+      "kind": "paragraph",
+      "start_line": 730,
+      "end_line": 735,
+      "raw": "호스트의 `RemoteUpload`도 여유 공간을 조회하고 공간 부족을 응답한다. 기본 iOS\n제품 생성자는 클라이언트 역할이지만 Helper의 호스트 API와 역할을 명시하는\n생성자도 존재하므로, 실제 제품에서 이 응답의 기기 밖 전달 여부는 실행 경로별로\n별도 확인한다. 공간 부족 검사에 관한 승인 사유의 전달 제한은\n[Apple의 사유 목록](https://developer.apple.com/documentation/bundleresources/app-privacy-configuration/nsprivacyaccessedapitypes/nsprivacyaccessedapitype)을\n따른다. 사용자에게 사실과 다른 개인정보 사유를 선언하지 않는다.\n",
+      "id": "b000345"
+    },
+    {
+      "id": "b000346",
+      "kind": "blank",
+      "start_line": 736,
+      "end_line": 736,
+      "raw": "\n"
+    },
+    {
+      "kind": "paragraph",
+      "start_line": 737,
+      "end_line": 742,
+      "raw": "로컬 볼륨 확인을 위한 Apple의\n[`NSURLVolumeIsLocalKey`](https://developer.apple.com/documentation/foundation/urlresourcekey/volumeislocalkey?language=objc)는\n검토 가능한 후보이다. 아직 구현하거나 기기에서 검증하지 않았으며, 값 부재와\n원격·문서 공급자 볼륨의 처리 및 기존 로컬 전용 불변 조건이 보존되는지 확인해야\n한다. 이 대안이 SQLite 자체 또는 다른 저장 공간 호출의 선언 문제까지 해결한다는\n뜻은 아니다.\n",
+      "id": "b000347"
+    },
+    {
+      "id": "b000348",
+      "kind": "blank",
+      "start_line": 743,
+      "end_line": 743,
+      "raw": "\n"
+    },
+    {
+      "id": "b000349",
+      "kind": "thematic_break",
+      "start_line": 744,
+      "end_line": 744,
+      "raw": "---\n"
+    },
+    {
+      "kind": "paragraph",
+      "start_line": 745,
+      "end_line": 745,
+      "raw": "수정: Codex (GPT-6) · 2026-12-17 21:06 KST · iOS Qt 저장소 확인의 정적 호출과 확인되지 않은 경계를 기록한다.\n",
+      "id": "b000350"
+    },
+    {
+      "id": "b000351",
+      "kind": "blank",
+      "start_line": 746,
+      "end_line": 746,
+      "raw": "\n"
+    },
+    {
+      "id": "b000352",
+      "kind": "heading",
+      "start_line": 747,
+      "end_line": 747,
+      "raw": "## 작성·변경 기록\n",
+      "level": 2,
+      "title": "작성·변경 기록"
+    },
+    {
+      "id": "b000353",
+      "kind": "blank",
+      "start_line": 748,
+      "end_line": 748,
+      "raw": "\n"
+    },
+    {
+      "kind": "list",
+      "start_line": 749,
+      "end_line": 749,
+      "raw": "- 변경: Codex | 2026-12-17T21:06:02+09:00 | Qt 정적 심벌·호출, 파일시스템 판정 실패 가능성과 기기 미검증을 구분한다.\n",
+      "items": [
+        {
+          "marker": "-",
+          "text": "변경: Codex | 2026-12-17T21:06:02+09:00 | Qt 정적 심벌·호출, 파일시스템 판정 실패 가능성과 기기 미검증을 구분한다.",
+          "checked": null
+        }
+      ],
+      "id": "b000354"
+    },
+    {
+      "id": "b000355",
+      "kind": "blank",
+      "start_line": 750,
+      "end_line": 750,
+      "raw": "\n"
+    },
+    {
+      "kind": "heading",
+      "start_line": 751,
+      "end_line": 751,
+      "raw": "### Apple 동기화 저장소의 파일시스템 조회 실패 거부\n",
+      "level": 3,
+      "title": "Apple 동기화 저장소의 파일시스템 조회 실패 거부",
+      "id": "b000356"
+    },
+    {
+      "id": "b000357",
+      "kind": "blank",
+      "start_line": 752,
+      "end_line": 752,
+      "raw": "\n"
+    },
+    {
+      "kind": "paragraph",
+      "start_line": 753,
+      "end_line": 759,
+      "raw": "macOS·iOS 등 `Q_OS_DARWIN`의 `Replica::open`은 Qt가 파일시스템 종류를\n빈 값으로 반환하면 컨테이너나 동기화 저널을 열기 전에 기존\n`sync_requires_device_local_storage` 오류를 반환한다. 종류가 알려진 경우의\n네트워크 파일시스템 거절은 유지한다. 빈 값이 아니라고 해서 모든 종류의 원격\n파일시스템이 반드시 식별된다는 뜻은 아니다. Android 등 다른 POSIX 대상의 빈\n종류 처리는 변경하지 않았다. Windows는 별도의 파일 접근 계층에서 UNC와\n네트워크 드라이브를 거부하고 고정·이동식 로컬 볼륨을 요구한다.\n",
+      "id": "b000358"
+    },
+    {
+      "id": "b000359",
+      "kind": "blank",
+      "start_line": 760,
+      "end_line": 760,
+      "raw": "\n"
+    },
+    {
+      "kind": "paragraph",
+      "start_line": 761,
+      "end_line": 768,
+      "raw": "추가한 회귀는 존재하지 않는 경로에서 파일시스템 종류가 비어 있는 것을 확인하고,\n그 경로에 동기화 상태를 만들지 않으며 기존 로컬 파일을 보존한 채 정상\n컨테이너를 다시 여는지 검사한다. 변경 전 Helper 바이너리와 같은 시험을 뒤늦게\n대조했을 때는 예상한 오류 경계가 달라 실패했고 변경 후에는 통과했다. 이는\n실제 존재하는 볼륨에서 `statfs`가 일시 실패하는 상황을 재현한 시험은 아니다.\n[변경 전 대조](../../build/apple-volume-check-old-helper-red-20261217.log),\n[변경 후 단일 사례](../../build/apple-volume-check-unknown-case-20261217.log),\n[복제 전체 사례](../../build/apple-volume-check-replica-selected-runtime-20261217.log)를 보존한다.\n",
+      "id": "b000360"
+    },
+    {
+      "id": "b000361",
+      "kind": "blank",
+      "start_line": 769,
+      "end_line": 769,
+      "raw": "\n"
+    },
+    {
+      "kind": "paragraph",
+      "start_line": 770,
+      "end_line": 780,
+      "raw": "격리 iiSDKBuilder의 [macOS 빌드](../../build/iiSDKBuilder/apple-volume-check-macos-20261217/report.json)와\n[iOS arm64 빌드](../../build/iiSDKBuilder/apple-volume-check-ios-20261217/report.json)가\n성공했다. macOS 동기화 CTest는 최종 명시 런타임 구성의 단일 실행에서 46/46\n통과했다. 최초 전체 실행은 `ConfinedFiles`가 iiJson을 찾지 못해 45/46이었고,\n그 시험은 경로를 수정한 단독 실행에서 통과했다. 첫 복제 시험 시도 역시 오래된\n공급자 라이브러리 로더 오류로 시작되지 않았다. 이 실패 기록을 성공으로 지우지\n않는다. [최초 전체 실행](../../build/apple-volume-check-sync-regression-20261217.log),\n[누락 경로 단독 검증](../../build/apple-volume-check-confined-selected-runtime-20261217.log),\n[최종 전체 실행](../../build/apple-volume-check-sync-regression-selected-runtime-20261217.log)과\n[소스·라이브러리·결과 해시 대조](../../build/apple-volume-check-validation-20261217.json)를\n보존한다.\n",
+      "id": "b000362"
+    },
+    {
+      "id": "b000363",
+      "kind": "blank",
+      "start_line": 781,
+      "end_line": 781,
+      "raw": "\n"
+    },
+    {
+      "kind": "paragraph",
+      "start_line": 782,
+      "end_line": 789,
+      "raw": "복제 시험 프로세스의 로더 기록에서는 선택한 Qt SQLite 드라이버와 공급자 SQLite\n외에 시스템 SQLite도 로드되었다. 관찰된 비시스템 이미지 29개에는 시스템 SQLite의\n직접 링크가 없었지만, 이 사실만으로 간접 호출이나 서로 같은 데이터베이스 접근의\n부재까지 증명하지 않는다. 이 관찰은 해당 복제 시험 프로세스에만 적용된다.\n[런타임 관찰](../../build/apple-volume-check-sqlite-runtime-audit-20261217.json)을\n보존한다. iOS SDK의 크로스 빌드는 실행·기기 설치·스토어 검증이 아니다.\n앞 절의 iOS 제품 및 정적 분석은 이번 소스 변경 전의 산출물이며 개인정보 선언\n문제는 해결하지 않았다.\n",
+      "id": "b000364"
+    },
+    {
+      "id": "b000365",
+      "kind": "blank",
+      "start_line": 790,
+      "end_line": 790,
+      "raw": "\n"
+    },
+    {
+      "id": "b000366",
+      "kind": "thematic_break",
+      "start_line": 791,
+      "end_line": 791,
+      "raw": "---\n"
+    },
+    {
+      "kind": "paragraph",
+      "start_line": 792,
+      "end_line": 792,
+      "raw": "수정: Codex (GPT-6) · 2026-12-17 21:43 KST · Apple 볼륨 조회 실패 거부와 플랫폼별 검증 결과를 기록한다.\n",
+      "id": "b000367"
+    },
+    {
+      "id": "b000368",
+      "kind": "blank",
+      "start_line": 793,
+      "end_line": 793,
+      "raw": "\n"
+    },
+    {
+      "id": "b000369",
+      "kind": "heading",
+      "start_line": 794,
+      "end_line": 794,
+      "raw": "## 작성·변경 기록\n",
+      "level": 2,
+      "title": "작성·변경 기록"
+    },
+    {
+      "id": "b000370",
+      "kind": "blank",
+      "start_line": 795,
+      "end_line": 795,
+      "raw": "\n"
+    },
+    {
+      "kind": "list",
+      "start_line": 796,
+      "end_line": 797,
+      "raw": "- 변경: Codex | 2026-12-17T21:43:14+09:00 | 빈 파일시스템 종류의 Apple 거절, 변경 전 대조와 46개 회귀·iOS 빌드의 한계를 기록한다.\n- 변경: Codex | 2026-12-17T21:44:54+09:00 | 소스·선택 라이브러리와 시험 기록의 해시 대조를 연결한다.\n",
+      "items": [
+        {
+          "marker": "-",
+          "text": "변경: Codex | 2026-12-17T21:43:14+09:00 | 빈 파일시스템 종류의 Apple 거절, 변경 전 대조와 46개 회귀·iOS 빌드의 한계를 기록한다.",
+          "checked": null
+        },
+        {
+          "marker": "-",
+          "text": "변경: Codex | 2026-12-17T21:44:54+09:00 | 소스·선택 라이브러리와 시험 기록의 해시 대조를 연결한다.",
+          "checked": null
+        }
+      ],
+      "id": "b000371"
+    },
+    {
+      "id": "b000372",
+      "kind": "blank",
+      "start_line": 798,
+      "end_line": 798,
+      "raw": "\n"
+    },
+    {
+      "kind": "heading",
+      "start_line": 799,
+      "end_line": 799,
+      "raw": "### 내부 제어 경로와 과거 동기화 이력\n",
+      "level": 3,
+      "title": "내부 제어 경로와 과거 동기화 이력",
+      "id": "b000373"
+    },
+    {
+      "id": "b000374",
+      "kind": "blank",
+      "start_line": 800,
+      "end_line": 800,
+      "raw": "\n"
+    },
+    {
+      "kind": "paragraph",
+      "start_line": 801,
+      "end_line": 807,
+      "raw": "현재 복제 레코드의 수신 검증은 로컬 검색과 같은 내부 제어 이름 경계를\n사용한다. 파일 서비스의 목록·직접 경로·업로드도 같은 경계를 적용하며,\n영문 대소문자 차이로 내부 파일을 우회하지 않는다. 사용자가 편집한\n`.iisacc.json` 분류 문서는 복제 레코드로 허용한다. 직접 파일 서비스가\n분류 문서에 적용하던 별도의 접근 제한은 이 복제 계약과 구별한다.\n시험한 `.ordinary-hidden.txt`는 유효한 복제 레코드로 인정한다. 일부\n플랫폼·볼륨의 시스템 숨김 항목은 파일 열거에서 별도로 제외될 수 있다.\n",
+      "id": "b000375"
+    },
+    {
+      "id": "b000376",
+      "kind": "blank",
+      "start_line": 808,
+      "end_line": 808,
+      "raw": "\n"
+    },
+    {
+      "kind": "paragraph",
+      "start_line": 809,
+      "end_line": 817,
+      "raw": "과거 구현이 이미 저널에 남긴 내부 이름은 삭제된 파일로 추정하지 않고\n로컬 행과 파일을 보존한다. 새로 교환하는 현재 파일 목록과 복제 제안,\n저장소 표시 목록, 직접 요청 및 미리보기 대상에서는 제외한다. 이전\n해시 연결 이력은 순서와 무결성을 검증할 수 있도록 원래 형식의 구조\n검사를 거쳐 보존한다. 따라서 인증된 기기는 과거 이력의 경로·해시 등\n메타데이터를 받을 수 있으나, 그 기록으로 내부 파일을 새로 받거나\n설치하지 않는다. 이전 스키마에서 이행할 때도 해당 로컬 행과 파일은\n남기되 새로운 호스트 파일 revision을 만들지 않는다. 제외 항목만 있는\n페이지에서도 커서는 진행한다.\n",
+      "id": "b000377"
+    },
+    {
+      "id": "b000378",
+      "kind": "blank",
+      "start_line": 818,
+      "end_line": 818,
+      "raw": "\n"
+    },
+    {
+      "kind": "paragraph",
+      "start_line": 819,
+      "end_line": 830,
+      "raw": "기존 Helper 바이너리는 새 경계와 과거 이력의 회귀 검사에서 각각 예상한\n검증에 실패했다. 수정된 macOS Helper의 이름공간 전체 시험과 등록 계약,\n나머지 동기화 회귀 9개는 통과했다. 이름공간 묶음의 외부 S3 사례는\n설정하지 않아 건너뛰었다. 최초 동기화 회귀에서는 분류 충돌 사례가\n`classification_rebind_unavailable`로 한 차례 실패했고 별도 전체 재시험과\n최종 회귀에서는 통과했다. 최초 실패 원인은 확인되지 않았다. 최종 합성\nLAN 시험도 한 차례 초기 동기화 시간 초과 후 같은 사례의 재시험과 직접\n호스트 접근 사례가 통과했으며, 시간 초과 원인 역시 확인되지 않았다.\n과거 이력 대조를 처음 준비할 때는 실행 파일을 상대 경로로 전달해 시험이\n시작되지 않았고, 절대 경로와 이전 바이너리 로더 확인 후 유효한 실패\n대조를 얻었다. [검증 기록](../../build/sync-control-boundary-final-validation-20261218.json)에\n각 소스와 결과의 해시 및 실패 기록을 보존한다.\n",
+      "id": "b000379"
+    },
+    {
+      "id": "b000380",
+      "kind": "blank",
+      "start_line": 831,
+      "end_line": 831,
+      "raw": "\n"
+    },
+    {
+      "kind": "paragraph",
+      "start_line": 832,
+      "end_line": 838,
+      "raw": "격리 iiSDKBuilder의 macOS·iOS arm64·Windows x86_64 Helper 빌드가\n성공했다. Windows 산출물은 선택한 파일 공급자 DLL의 8개 명명 심벌\n가져오기 묶음을 정적으로 대조했다. 처음 검사에서는 별도 CoreIO 경로를\n누락했고 이를 포함한 재검사에서 누락 심벌이 없었다. 이 대조는 ABI,\n동적 로더나 Windows 실기기 실행을 보증하지 않는다. Windows 분류 편집은\n기존의 안전한 거절을 유지한다. iOS 크로스 빌드 역시 실기기 실행과\n스토어 제출 검증이 아니다.\n",
+      "id": "b000381"
+    },
+    {
+      "id": "b000382",
+      "kind": "blank",
+      "start_line": 839,
+      "end_line": 839,
+      "raw": "\n"
+    },
+    {
+      "id": "b000383",
+      "kind": "thematic_break",
+      "start_line": 840,
+      "end_line": 840,
+      "raw": "---\n"
+    },
+    {
+      "kind": "paragraph",
+      "start_line": 841,
+      "end_line": 841,
+      "raw": "수정: Codex (GPT-6) · 2026-12-18 02:22 KST · 내부 경로 경계, 과거 이력 보존과 격리 검증의 한계를 기록한다.\n",
+      "id": "b000384"
+    },
+    {
+      "id": "b000385",
+      "kind": "blank",
+      "start_line": 842,
+      "end_line": 842,
+      "raw": "\n"
+    },
+    {
+      "id": "b000386",
+      "kind": "heading",
+      "start_line": 843,
+      "end_line": 843,
+      "raw": "## 작성·변경 기록\n",
+      "level": 2,
+      "title": "작성·변경 기록"
+    },
+    {
+      "id": "b000387",
+      "kind": "blank",
+      "start_line": 844,
+      "end_line": 844,
+      "raw": "\n"
+    },
+    {
+      "kind": "list",
+      "start_line": 845,
+      "end_line": 845,
+      "raw": "- 변경: Codex | 2026-12-18T02:22:00+09:00 | 현재 파일 경로와 과거 해시 이력을 구분하고 실패·재시험 및 플랫폼 빌드 결과를 기록한다.\n",
+      "items": [
+        {
+          "marker": "-",
+          "text": "변경: Codex | 2026-12-18T02:22:00+09:00 | 현재 파일 경로와 과거 해시 이력을 구분하고 실패·재시험 및 플랫폼 빌드 결과를 기록한다.",
+          "checked": null
+        }
+      ],
+      "id": "b000388"
+    },
+    {
+      "id": "b000389",
+      "kind": "blank",
+      "start_line": 846,
+      "end_line": 846,
+      "raw": "\n"
+    },
+    {
+      "id": "b000390",
+      "kind": "thematic_break",
+      "start_line": 847,
+      "end_line": 847,
+      "raw": "---\n"
+    },
+    {
+      "kind": "paragraph",
+      "start_line": 848,
+      "end_line": 848,
+      "raw": "수정: Codex (GPT-6) · 2026-12-18 05:09 KST · 동기화 완료 상태의 범위와 파일 본문·의미 이력의 제한을 명시한다.\n",
+      "id": "b000391"
+    },
+    {
+      "id": "b000392",
+      "kind": "blank",
+      "start_line": 849,
+      "end_line": 849,
+      "raw": "\n"
+    },
+    {
+      "id": "b000393",
+      "kind": "heading",
+      "start_line": 850,
+      "end_line": 850,
+      "raw": "## 작성·변경 기록\n",
+      "level": 2,
+      "title": "작성·변경 기록"
+    },
+    {
+      "id": "b000394",
+      "kind": "blank",
+      "start_line": 851,
+      "end_line": 851,
+      "raw": "\n"
+    },
+    {
+      "kind": "list",
+      "start_line": 852,
+      "end_line": 852,
+      "raw": "- 변경: Codex | 2026-12-18T05:09:00+09:00 | 완료 상태를 해당 공개 파일 회차로 한정하고 메타데이터 우선 정책의 오프라인 범위를 구분한다.\n",
+      "items": [
+        {
+          "marker": "-",
+          "text": "변경: Codex | 2026-12-18T05:09:00+09:00 | 완료 상태를 해당 공개 파일 회차로 한정하고 메타데이터 우선 정책의 오프라인 범위를 구분한다.",
+          "checked": null
+        }
+      ],
+      "id": "b000395"
+    },
+    {
+      "id": "b000396",
+      "kind": "blank",
+      "start_line": 853,
+      "end_line": 853,
+      "raw": "\n"
+    },
+    {
+      "id": "b000397",
+      "kind": "thematic_break",
+      "start_line": 854,
+      "end_line": 854,
+      "raw": "---\n"
+    },
+    {
+      "kind": "paragraph",
+      "start_line": 855,
+      "end_line": 855,
+      "raw": "수정: Codex (GPT-6) · 2026-12-18 14:18 KST · 수신 스냅샷에 속한 요청의 기한 갱신 범위를 명확히 한다.\n",
+      "id": "b000398"
+    },
+    {
+      "id": "b000399",
+      "kind": "blank",
+      "start_line": 856,
+      "end_line": 856,
+      "raw": "\n"
+    },
+    {
+      "id": "b000400",
+      "kind": "heading",
+      "start_line": 857,
+      "end_line": 857,
+      "raw": "## 작성·변경 기록\n",
+      "level": 2,
+      "title": "작성·변경 기록"
+    },
+    {
+      "id": "b000401",
+      "kind": "blank",
+      "start_line": 858,
+      "end_line": 858,
+      "raw": "\n"
+    },
+    {
+      "kind": "list",
+      "start_line": 859,
+      "end_line": 859,
+      "raw": "- 변경: Codex | 2026-12-18T14:18:49+09:00 | 별도의 직접 파일 요청과 스냅샷 진행 기한을 구분한다.\n",
+      "items": [
+        {
+          "marker": "-",
+          "text": "변경: Codex | 2026-12-18T14:18:49+09:00 | 별도의 직접 파일 요청과 스냅샷 진행 기한을 구분한다.",
+          "checked": null
+        }
+      ],
+      "id": "b000402"
+    },
+    {
+      "id": "b000403",
+      "kind": "blank",
+      "start_line": 860,
+      "end_line": 860,
+      "raw": "\n"
+    },
+    {
+      "kind": "heading",
+      "start_line": 861,
+      "end_line": 861,
+      "raw": "### 2026-12-18 선택한 파일의 호스트 갱신\n",
+      "level": 3,
+      "title": "2026-12-18 선택한 파일의 호스트 갱신",
+      "id": "b000404"
+    },
+    {
+      "id": "b000405",
+      "kind": "blank",
+      "start_line": 862,
+      "end_line": 862,
+      "raw": "\n"
+    },
+    {
+      "kind": "paragraph",
+      "start_line": 863,
+      "end_line": 868,
+      "raw": "`MetadataFirst`에서 이미 이 기기에 내려받은 파일의 호스트 내용이 달라지면,\n메타데이터만 수락하면서 기존 파일을 제거하지 않는다. 변경된 본문을 받아\n해시를 확인한 뒤 기존 게시 경로를 이용해 새 판본을 반영한다. 본문이 아직\n없는 원격 전용 파일은 종전처럼 목록과 메타데이터만 받으며, 파일을 한 번\n내려받은 뒤 호스트가 변경하면 그 파일의 새 본문을 자동으로 다시 받으므로\n추가 전송량과 저장 공간이 필요하다.\n",
+      "id": "b000406"
+    },
+    {
+      "id": "b000407",
+      "kind": "blank",
+      "start_line": 869,
+      "end_line": 869,
+      "raw": "\n"
+    },
+    {
+      "kind": "paragraph",
+      "start_line": 870,
+      "end_line": 875,
+      "raw": "`Replica::acceptMetadata`를 직접 호출해도 내용이 다른 기존 로컬 파일은\n제거하지 않고 `resident_payload_requires_transfer`를 반환한다. 관찰 직후\n로컬 파일이 바뀌어 기존 상태를 확인할 수 없을 때는 `local_payload_changed`로\n중단한다. 파일 내용이 같고 상태가 확인되면 본문을 다시 받지 않고 정본\n메타데이터를 반영한다. 이 경로는 계정 인증이나 호스트 권한 계약을 바꾸지\n않는다.\n",
+      "id": "b000408"
+    },
+    {
+      "id": "b000409",
+      "kind": "blank",
+      "start_line": 876,
+      "end_line": 876,
+      "raw": "\n"
+    },
+    {
+      "kind": "paragraph",
+      "start_line": 877,
+      "end_line": 882,
+      "raw": "격리된 두 저장소의 변경 전 시험에서는 메타데이터만 수락하는 경로, 전송 중단,\n전송 중 로컬 편집에 관한 세 사례가 각각 예상한 조건에서 실패했다. 수정 후\n네 사례에서는 직접 제거 거부, 일부 본문 수신 뒤 중단과 재시도, 손상된 본문의\n거부와 재시도, 전송 중 로컬 편집의 충돌 사본 보존 및 호스트 전달을 확인했다.\n원격 전용 파일은 계속 선택 시에만 받는 기존 시험도 통과했다. 이 시험은\n합성 저장소와 메모리 전송을 사용했으며 실제 LAN·중계 기기 시험이 아니다.\n",
+      "id": "b000410"
+    },
+    {
+      "id": "b000411",
+      "kind": "blank",
+      "start_line": 883,
+      "end_line": 883,
+      "raw": "\n"
+    },
+    {
+      "kind": "paragraph",
+      "start_line": 884,
+      "end_line": 892,
+      "raw": "macOS 동기화 관련 CTest는 58/58이 통과했다. 이후 시험 fixture의 상수 소유를\n전역에서 개별 fixture로 옮기고 네 사례를 재실행했다. 전체 회귀와 최종\n재실행이 사용한 Helper 라이브러리의 SHA-256은 같다. 선택하지 않은 S3 외부\n백엔드 사례는 건너뛰었다. [검증 기록](../../build/resident-refresh-validation-20261218.json)은\n변경 전 실패, 최종 네 사례, 전체 회귀와 라이브러리 로더 관찰을 구분한다.\niiSDKBuilder의 [macOS](../../build/iiSDKBuilder/resident-refresh-macos-20261218/report.json),\n[iOS](../../build/iiSDKBuilder/resident-refresh-ios-20261218/report.json),\n[Windows](../../build/iiSDKBuilder/resident-refresh-windows-20261218/report.json)\nHelper 빌드는 성공했으며 iOS·Windows 기기 실행은 확인하지 않았다.\n",
+      "id": "b000412"
+    },
+    {
+      "id": "b000413",
+      "kind": "blank",
+      "start_line": 893,
+      "end_line": 893,
+      "raw": "\n"
+    },
+    {
+      "kind": "paragraph",
+      "start_line": 894,
+      "end_line": 899,
+      "raw": "전송 도중 파일 내용을 바꾸는 한 시점을 확인한 결과를 모든 외부 파일 경합의\n안전성으로 확대하지 않는다. 이 검증 당시의 POSIX 게시 구현은 대상의 복구\n사본을 만든 뒤 별도의 `renameat`으로 경로를 교체했다. 그 사이 다른 앱이 같은\n이름의 다른 파일을 만들면 실제로 교체되는 파일이 복구 사본에 포함되지 않을\n가능성이 소스 분석에서 발견되었다. 이후 합성 시험에서 이 문제가 재현되었고,\n수정과 남은 경계는 아래의 게시 경합 및 복구 절에 기록한다.\n",
+      "id": "b000414"
+    },
+    {
+      "id": "b000415",
+      "kind": "blank",
+      "start_line": 900,
+      "end_line": 900,
+      "raw": "\n"
+    },
+    {
+      "kind": "paragraph",
+      "start_line": 901,
+      "end_line": 903,
+      "raw": "이번 Helper는 새 Society 제품 후보에 연결하거나 설치하지 않았고 App Store와\n운영 서비스에도 반영하지 않았다. 일반 주소의 의미 관계·객체 이력 동기화와\n프로젝트 패키지의 원자적 동기화 역시 이번 변경 범위에 포함되지 않는다.\n",
+      "id": "b000416"
+    },
+    {
+      "id": "b000417",
+      "kind": "blank",
+      "start_line": 904,
+      "end_line": 904,
+      "raw": "\n"
+    },
+    {
+      "id": "b000418",
+      "kind": "thematic_break",
+      "start_line": 905,
+      "end_line": 905,
+      "raw": "---\n"
+    },
+    {
+      "kind": "paragraph",
+      "start_line": 906,
+      "end_line": 906,
+      "raw": "수정: Codex (GPT-6) · 2026-12-18 16:53 KST · 선택한 파일의 갱신 보존과 검증되지 않은 게시 경쟁을 기록한다.\n",
+      "id": "b000419"
+    },
+    {
+      "id": "b000420",
+      "kind": "blank",
+      "start_line": 907,
+      "end_line": 907,
+      "raw": "\n"
+    },
+    {
+      "id": "b000421",
+      "kind": "heading",
+      "start_line": 908,
+      "end_line": 908,
+      "raw": "## 작성·변경 기록\n",
+      "level": 2,
+      "title": "작성·변경 기록"
+    },
+    {
+      "id": "b000422",
+      "kind": "blank",
+      "start_line": 909,
+      "end_line": 909,
+      "raw": "\n"
+    },
+    {
+      "kind": "list",
+      "start_line": 910,
+      "end_line": 910,
+      "raw": "- 변경: Codex | 2026-12-18T16:53:00+09:00 | 선택한 로컬 파일의 갱신, 네 격리 사례와 플랫폼 빌드 및 POSIX 게시 경계를 구분한다.\n",
+      "items": [
+        {
+          "marker": "-",
+          "text": "변경: Codex | 2026-12-18T16:53:00+09:00 | 선택한 로컬 파일의 갱신, 네 격리 사례와 플랫폼 빌드 및 POSIX 게시 경계를 구분한다.",
+          "checked": null
+        }
+      ],
+      "id": "b000423"
+    },
+    {
+      "id": "b000424",
+      "kind": "blank",
+      "start_line": 911,
+      "end_line": 911,
+      "raw": "\n"
+    },
+    {
+      "id": "b000425",
+      "kind": "blank",
+      "start_line": 912,
+      "end_line": 912,
+      "raw": "\n"
+    },
+    {
+      "kind": "heading",
+      "start_line": 913,
+      "end_line": 913,
+      "raw": "### 2026-12-18 게시 대상의 경합과 중단 복구\n",
+      "level": 3,
+      "title": "2026-12-18 게시 대상의 경합과 중단 복구",
+      "id": "b000426"
+    },
+    {
+      "id": "b000427",
+      "kind": "blank",
+      "start_line": 914,
+      "end_line": 914,
+      "raw": "\n"
+    },
+    {
+      "kind": "paragraph",
+      "start_line": 915,
+      "end_line": 922,
+      "raw": "POSIX 파일 게시에서는 기존 대상의 관찰 상태와, 호출자가 제공한 경우 기존\n본문의 SHA-256을 확인한다. 교체 대상이 있으면 복구 위치와 원래 이름을 기록한\n작업 표식을 먼저 남기고, 기존 파일을 같은 이름을 덮어쓰지 않는 이동으로\n확보한 뒤 수신 파일을 같은 조건으로 게시한다. 확보한 파일이 관찰한 상태와\n다르면 게시하지 않는다. 재시작할 때는 표식을 검사해 진행 중이던 게시의\n복구를 시도하며, 서로 다른 내용이 함께 남은 경우 확인 가능한 충돌 파일을\n만든다. 복구 상태가 모호하거나 해당 파일 시스템에서 덮어쓰지 않는 이동을\n지원하지 않으면 조용히 덮어쓰지 않고 실패한다.\n",
+      "id": "b000428"
+    },
+    {
+      "id": "b000429",
+      "kind": "blank",
+      "start_line": 923,
+      "end_line": 923,
+      "raw": "\n"
+    },
+    {
+      "kind": "paragraph",
+      "start_line": 924,
+      "end_line": 932,
+      "raw": "두 이동은 각각 덮어쓰지 않지만 전체 교체가 하나의 원자 연산은 아니다. 그\n사이에 공개 파일 이름이 잠시 없을 수 있다. 파일 해시 확인에는 추가 읽기가\n들며 작업 잠금도 유지한다. 큰 파일의 실제 지연은 측정하지 않았다.\n게시 완료 후 확인을 마친 다음에도 다른 앱이 기존 파일 핸들로 쓰면 보존된\n복구 사본이 바뀔 수 있고, 이 변경을 자동으로 알리거나 전파하는 것은 보장하지\n않는다. 이 검증 당시 일반 파일 삭제 경로와 Windows의 기존 파일 교체에는\n같은 경합 보호가 없었다. 일반 파일 삭제의 후속 변경과 남은 범위는 아래 절을\n따른다. 다른 볼륨 간 게시 코드는 빌드했으나 실제로 서로 다른 볼륨에서 실행해\n검증하지 않았다.\n",
+      "id": "b000430"
+    },
+    {
+      "id": "b000431",
+      "kind": "blank",
+      "start_line": 933,
+      "end_line": 933,
+      "raw": "\n"
+    },
+    {
+      "kind": "paragraph",
+      "start_line": 934,
+      "end_line": 941,
+      "raw": "격리된 합성 시험은 수정 전 복구 사본 생성 직후의 외부 저장이 유실되는 경우와,\n길이와 수정 시간이 같아도 본문이 바뀌는 경우를 각각 재현했다. 구현 초기에는\n기존 충돌 회귀 두 건이 실패했으며 기대값을 바꾸지 않고 소스를 수정했다.\n최종 게시 시험은 외부 저장, 열린 핸들의 편집, 합성 자식 프로세스의 강제 종료\n전후 복구 및 잘못된 표식 거부 등 10개 사례를 통과했다. 별도의 두 합성 복제본\n시험에서는 교체 직전 저장으로 첫 동기화가 안전하게 중단되고, 재시도 시 편집이\n충돌 파일로 보존되어 호스트에 전달되는 것을 확인했다. 이 시험은 메모리 전송을\n사용하며 실제 LAN, 계정 인증 또는 인터넷 중계 시험은 아니다.\n",
+      "id": "b000432"
+    },
+    {
+      "id": "b000433",
+      "kind": "blank",
+      "start_line": 942,
+      "end_line": 942,
+      "raw": "\n"
+    },
+    {
+      "kind": "paragraph",
+      "start_line": 943,
+      "end_line": 951,
+      "raw": "macOS 동기화 CTest 59건이 통과했고 선택적 로컬 S3 백엔드는 건너뛰었다. 그\n뒤 시험 코드에 위 복제본 사례만 추가하여 해당 시험의 5개 사례를 다시 통과했다.\n두 회차의 Helper 라이브러리 SHA-256은 같으며 로더 출력을 별도로 확인했다.\n[검증 기록](../../build/publication-atomicity-validation-20261218.json)에 수정 전\n실패, 초기 회귀 실패, 최종 시험, 사용한 입력 및 한계를 구분했다.\niiSDKBuilder의 [macOS](../../build/iiSDKBuilder/publication-atomicity-macos-20261218/report.json),\n[iOS](../../build/iiSDKBuilder/publication-atomicity-ios-20261218/report.json),\n[Windows](../../build/iiSDKBuilder/publication-atomicity-windows-20261218/report.json)\nHelper 빌드는 성공했다. iOS와 Windows의 기기 실행은 확인하지 않았다.\n",
+      "id": "b000434"
+    },
+    {
+      "id": "b000435",
+      "kind": "blank",
+      "start_line": 952,
+      "end_line": 952,
+      "raw": "\n"
+    },
+    {
+      "kind": "paragraph",
+      "start_line": 953,
+      "end_line": 954,
+      "raw": "이 변경을 포함한 새 Society 제품 빌드·설치, App Store 제출 및 운영 배포는\n하지 않았다. 일반 주소의 의미 관계와 객체 이력 동기화도 미완료이다.\n",
+      "id": "b000436"
+    },
+    {
+      "id": "b000437",
+      "kind": "blank",
+      "start_line": 955,
+      "end_line": 955,
+      "raw": "\n"
+    },
+    {
+      "id": "b000438",
+      "kind": "thematic_break",
+      "start_line": 956,
+      "end_line": 956,
+      "raw": "---\n"
+    },
+    {
+      "kind": "paragraph",
+      "start_line": 957,
+      "end_line": 957,
+      "raw": "수정: Codex (GPT-6) · 2026-12-18 18:03 KST · 파일 게시 경합과 복구 계약 및 남은 경계를 기록한다.\n",
+      "id": "b000439"
+    },
+    {
+      "id": "b000440",
+      "kind": "blank",
+      "start_line": 958,
+      "end_line": 958,
+      "raw": "\n"
+    },
+    {
+      "id": "b000441",
+      "kind": "heading",
+      "start_line": 959,
+      "end_line": 959,
+      "raw": "## 작성·변경 기록\n",
+      "level": 2,
+      "title": "작성·변경 기록"
+    },
+    {
+      "id": "b000442",
+      "kind": "blank",
+      "start_line": 960,
+      "end_line": 960,
+      "raw": "\n"
+    },
+    {
+      "kind": "list",
+      "start_line": 961,
+      "end_line": 961,
+      "raw": "- 변경: Codex | 2026-12-18T18:03:59+09:00 | 합성 경합·중단 복구 시험, 플랫폼 빌드와 미검증 경계를 구분한다.\n",
+      "items": [
+        {
+          "marker": "-",
+          "text": "변경: Codex | 2026-12-18T18:03:59+09:00 | 합성 경합·중단 복구 시험, 플랫폼 빌드와 미검증 경계를 구분한다.",
+          "checked": null
+        }
+      ],
+      "id": "b000443"
+    },
+    {
+      "id": "b000444",
+      "kind": "blank",
+      "start_line": 962,
+      "end_line": 962,
+      "raw": "\n"
+    },
+    {
+      "id": "b000445",
+      "kind": "blank",
+      "start_line": 963,
+      "end_line": 963,
+      "raw": "\n"
+    },
+    {
+      "kind": "heading",
+      "start_line": 964,
+      "end_line": 964,
+      "raw": "### 2026-12-18 일반 파일 삭제 중 외부 편집 보존\n",
+      "level": 3,
+      "title": "2026-12-18 일반 파일 삭제 중 외부 편집 보존",
+      "id": "b000446"
+    },
+    {
+      "id": "b000447",
+      "kind": "blank",
+      "start_line": 965,
+      "end_line": 965,
+      "raw": "\n"
+    },
+    {
+      "kind": "paragraph",
+      "start_line": 966,
+      "end_line": 972,
+      "raw": "POSIX의 공개 일반 파일을 삭제할 때는 관찰한 종류·상태와 본문 해시를 기준으로\n삼는다. 먼저 원래 이름과 복구 위치를 포함한 진행 기록을 저장하고, 해당 이름에\n현재 연결된 파일을 같은 볼륨의 복구 위치로 덮어쓰지 않고 이동한다. 확보한\n파일의 식별자와 길이·수정 시각 및 본문 해시가 기준과 다르면 삭제를 확정하지\n않고 원래 이름으로 복구를 시도한다. 다른 파일이 그 이름을 이미 차지했으면\n덮어쓰지 않고 진행 기록과 확보한 파일을 남긴다. 작업 중 새 파일이 생기면\n복제본은 그 상태를 삭제 완료로 기록하지 않고 다시 관찰한다.\n",
+      "id": "b000448"
+    },
+    {
+      "id": "b000449",
+      "kind": "blank",
+      "start_line": 973,
+      "end_line": 973,
+      "raw": "\n"
+    },
+    {
+      "kind": "paragraph",
+      "start_line": 974,
+      "end_line": 979,
+      "raw": "중단된 진행 기록은 다음 동기화나 복제본 열기에서 확인한다. 공개 이름이 비어\n있으면 확보한 파일을 다시 놓고, 그 이름에 다른 파일이 있는 경우 두 내용을\n보존한다. 당초 관찰한 파일과 확보한 내용이 다르면 별도의 충돌 파일을 만들어\n일반 동기화가 전송할 수 있게 한다. 형식이 잘못되거나 복구 상태가 모호한 기록은\n보존한 채 오류로 남긴다. 운영 체제와 파일 시스템이 덮어쓰지 않는 이동을\n지원하지 않으면 해당 삭제는 실패한다.\n",
+      "id": "b000450"
+    },
+    {
+      "id": "b000451",
+      "kind": "blank",
+      "start_line": 980,
+      "end_line": 980,
+      "raw": "\n"
+    },
+    {
+      "kind": "paragraph",
+      "start_line": 981,
+      "end_line": 987,
+      "raw": "수정 전의 격리 시험은 기존 사본을 만든 뒤 새로 저장된 파일이 현재 이름과\n복구 위치 양쪽에서 사라지는 문제를 재현했다. 수정 후에는 오래된 상태나 새로\n생긴 이름의 거부, 확보 전후 외부 저장, 같은 길이와 수정 시각을 유지한 편집,\n합성 자식 프로세스 중단 후 복구와 손상된 기록 거부를 포함한 7개 삭제 사례가\n통과했다. 두 합성 복제본의 시험은 파일 확보 전과 직후의 저장을 각각 재현하고,\n다음 동기화에서 편집을 충돌 파일로 보존하여 호스트에 전달했다. 자식 프로세스\n종료는 정전 시험이 아니며 이 사례들은 실제 계정이나 기기 시험이 아니다.\n",
+      "id": "b000452"
+    },
+    {
+      "id": "b000453",
+      "kind": "blank",
+      "start_line": 988,
+      "end_line": 988,
+      "raw": "\n"
+    },
+    {
+      "kind": "paragraph",
+      "start_line": 989,
+      "end_line": 996,
+      "raw": "macOS 전체 동기화 CTest는 첫 실행에서 60건 중 59건이 통과했다. 나머지\n`processHandoffDrainsAnActiveFileScan`은 검증 진행 알림을 기다리다 시간 초과가\n났고, 같은 사례의 단독 재실행과 Controller 14개 사례 재실행은 통과했다. 최초\n시간 초과의 원인은 확인하지 못했다. 이후 최종 회귀 재실행에서는 60건이 모두\n통과했다. 선택적 로컬 S3 시험의 환경 변수는 설정하지 않아 해당 하위 사례를\n건너뛰었다. 일부 최초 실행은 필요한 라이브러리 또는 시험 실행 경로를 찾지 못해\n시험 로직 전에 중단되었으며, 경로를 바로잡아 재실행했다. [검증 기록](../../build/removal-atomicity-validation-20261218.json)은\n이 실패와 재실행, 사용한 소스·라이브러리 해시 및 결과를 따로 보존한다.\n",
+      "id": "b000454"
+    },
+    {
+      "id": "b000455",
+      "kind": "blank",
+      "start_line": 997,
+      "end_line": 997,
+      "raw": "\n"
+    },
+    {
+      "kind": "paragraph",
+      "start_line": 998,
+      "end_line": 1001,
+      "raw": "[iiSDKBuilder macOS](../../build/iiSDKBuilder/removal-atomicity-macos-20261218/report.json),\n[iOS](../../build/iiSDKBuilder/removal-atomicity-ios-20261218/report.json),\n[Windows](../../build/iiSDKBuilder/removal-atomicity-windows-20261218/report.json)\nHelper 빌드는 성공했다. iOS·Windows의 실제 실행은 확인하지 않았다.\n",
+      "id": "b000456"
+    },
+    {
+      "id": "b000457",
+      "kind": "blank",
+      "start_line": 1002,
+      "end_line": 1002,
+      "raw": "\n"
+    },
+    {
+      "kind": "paragraph",
+      "start_line": 1003,
+      "end_line": 1009,
+      "raw": "이 검증의 보호는 일반 파일의 POSIX 삭제에 한정된다. 당시 빈 제어 파일을 가진\n디렉터리의 분리 중 새 자식 생성, Windows의 기존 파일 삭제와 교체는 별도 경합\n보호 및 실행 검증이 필요했다. Windows 삭제의 후속 보완과 미검증 범위는 아래\n절을 따른다. 별도 볼륨의 복구 이동도 실제로 실행하지 않았다. 마지막\n검증 뒤 이전 열린 핸들로 추가된 쓰기는 복구된 내용에 반영될 수 있으나 자동\n충돌 통지나 전파를 보장하지 않는다. 본문 확인은 작업 잠금 중 추가 읽기를\n수반하며 큰 파일의 실제 지연은 측정하지 않았다.\n",
+      "id": "b000458"
+    },
+    {
+      "id": "b000459",
+      "kind": "blank",
+      "start_line": 1010,
+      "end_line": 1010,
+      "raw": "\n"
+    },
+    {
+      "kind": "paragraph",
+      "start_line": 1011,
+      "end_line": 1012,
+      "raw": "이번 Helper를 연결한 새 Society 제품 빌드·설치, App Store 제출이나 운영\n배포는 하지 않았다. 일반 주소의 의미 관계 및 객체 이력 동기화도 미완료이다.\n",
+      "id": "b000460"
+    },
+    {
+      "id": "b000461",
+      "kind": "blank",
+      "start_line": 1013,
+      "end_line": 1013,
+      "raw": "\n"
+    },
+    {
+      "id": "b000462",
+      "kind": "thematic_break",
+      "start_line": 1014,
+      "end_line": 1014,
+      "raw": "---\n"
+    },
+    {
+      "kind": "paragraph",
+      "start_line": 1015,
+      "end_line": 1015,
+      "raw": "수정: Codex (GPT-6) · 2026-12-18 18:42 KST · 일반 파일 삭제의 경합 보존과 검증 범위를 기록한다.\n",
+      "id": "b000463"
+    },
+    {
+      "id": "b000464",
+      "kind": "blank",
+      "start_line": 1016,
+      "end_line": 1016,
+      "raw": "\n"
+    },
+    {
+      "id": "b000465",
+      "kind": "heading",
+      "start_line": 1017,
+      "end_line": 1017,
+      "raw": "## 작성·변경 기록\n",
+      "level": 2,
+      "title": "작성·변경 기록"
+    },
+    {
+      "id": "b000466",
+      "kind": "blank",
+      "start_line": 1018,
+      "end_line": 1018,
+      "raw": "\n"
+    },
+    {
+      "kind": "list",
+      "start_line": 1019,
+      "end_line": 1019,
+      "raw": "- 변경: Codex | 2026-12-18T18:42:00+09:00 | 삭제 전 관찰과 중단 복구, 합성 복제본 시험 및 최초 회귀 시간 초과를 구분한다.\n",
+      "items": [
+        {
+          "marker": "-",
+          "text": "변경: Codex | 2026-12-18T18:42:00+09:00 | 삭제 전 관찰과 중단 복구, 합성 복제본 시험 및 최초 회귀 시간 초과를 구분한다.",
+          "checked": null
+        }
+      ],
+      "id": "b000467"
+    },
+    {
+      "id": "b000468",
+      "kind": "blank",
+      "start_line": 1020,
+      "end_line": 1020,
+      "raw": "\n"
+    },
+    {
+      "id": "b000469",
+      "kind": "blank",
+      "start_line": 1021,
+      "end_line": 1021,
+      "raw": "\n"
+    },
+    {
+      "kind": "heading",
+      "start_line": 1022,
+      "end_line": 1022,
+      "raw": "### 2026-12-18 Windows 삭제의 열린 파일 복구\n",
+      "level": 3,
+      "title": "2026-12-18 Windows 삭제의 열린 파일 복구",
+      "id": "b000470"
+    },
+    {
+      "id": "b000471",
+      "kind": "blank",
+      "start_line": 1023,
+      "end_line": 1023,
+      "raw": "\n"
+    },
+    {
+      "kind": "paragraph",
+      "start_line": 1024,
+      "end_line": 1030,
+      "raw": "Windows의 일반 파일 삭제는 삭제 대상으로 이미 연 네이티브 파일 핸들에서\n복구 하드 링크를 만든다. 이전에는 복구할 때 공개 경로를 다시 열었으므로\n그 사이 다른 파일이 같은 이름에 놓이면 실제 삭제 대상과 복구 사본이 달라질\n수 있었다. 복구 링크와 경로 기록을 만들지 못하면 삭제를 진행하지 않는다.\n링크는 만들었으나 기록이 실패한 경우에는 원본을 남기고 기록 없는 링크도\n자동으로 지우지 않는다. [Microsoft의 파일 링크 명세](https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/ntifs/ns-ntifs-_file_link_information)는\n링크 대상이 호출에 전달한 파일 핸들임을 설명한다.\n",
+      "id": "b000472"
+    },
+    {
+      "id": "b000473",
+      "kind": "blank",
+      "start_line": 1031,
+      "end_line": 1031,
+      "raw": "\n"
+    },
+    {
+      "kind": "paragraph",
+      "start_line": 1032,
+      "end_line": 1037,
+      "raw": "독립된 Windows 전용 시험에는 정상 삭제의 복구 내용, 복구 기록 실패 시 원본\n보존, 핸들을 연 뒤 이름이 바뀌고 새 파일이 놓이는 경합의 세 사례를 작성했다.\n수정 전과 후에 시험 실행 파일을 Windows x86-64 대상으로 교차 빌드했고 CTest\n등록을 확인했다. **Windows에서 실행하지 않았으므로 수정 전 실패 재현이나 수정 후\n통과는 확인하지 않았다.** 실행 시에는 사용자 컨테이너가 아닌 별도의 쓰기 가능한\n로컬 시험 폴더와 해당 Windows 런타임이 필요하다.\n",
+      "id": "b000474"
+    },
+    {
+      "id": "b000475",
+      "kind": "blank",
+      "start_line": 1038,
+      "end_line": 1038,
+      "raw": "\n"
+    },
+    {
+      "kind": "paragraph",
+      "start_line": 1039,
+      "end_line": 1048,
+      "raw": "macOS의 파일 접근·게시·삭제·복제본 선택 회귀 4건은 통과했다. 전체 동기화\nCTest 최초 실행에서는 60건 중 58건이 통과했고 스냅샷 처리와 권한 철회 후 재접속\n사례가 시간 초과되었다. 실패한 두 묶음의 재실행과 이후 전체 회귀 60건은 모두\n통과했지만 최초 시간 초과의 원인은 확인하지 못했다. 선택적 로컬 S3 하위 사례는\n환경 변수를 설정하지 않아 건너뛰었다. [검증 기록](../../build/windows-pinned-recovery-validation-20261218.json)은\n최초 실패와 재실행, 소스·라이브러리 및 Windows 시험 실행 파일의 해시를 구분한다.\n[iiSDKBuilder macOS](../../build/iiSDKBuilder/windows-pinned-recovery-macos-20261218/report.json),\n[iOS](../../build/iiSDKBuilder/windows-pinned-recovery-ios-20261218/report.json),\n[Windows](../../build/iiSDKBuilder/windows-pinned-recovery-windows-20261218/report.json)\nHelper 빌드는 성공했으며 iOS·Windows 기기 실행은 수행하지 않았다.\n",
+      "id": "b000476"
+    },
+    {
+      "id": "b000477",
+      "kind": "blank",
+      "start_line": 1049,
+      "end_line": 1049,
+      "raw": "\n"
+    },
+    {
+      "kind": "paragraph",
+      "start_line": 1050,
+      "end_line": 1055,
+      "raw": "이번 변경은 Windows 삭제의 복구 대상을 선택된 파일에 맞추는 보완이다. Windows\n기존 파일의 교체는 여전히 경로로 복구 사본을 만든 뒤 별도로 덮어쓰므로 같은\n이름의 동시 저장 경합이 남는다. Windows 파일 시스템별 동작과 중단 복구,\n디렉터리 분리 중 자식 생성도 검증하지 않았다. 하드 링크는 불변 백업이 아니며\n실제 정전 내구성도 시험하지 않았다. 새 Society 제품 빌드·설치, App Store 제출\n및 운영 배포는 하지 않았고 일반 주소의 의미 관계·객체 이력 동기화도 미완료이다.\n",
+      "id": "b000478"
+    },
+    {
+      "id": "b000479",
+      "kind": "blank",
+      "start_line": 1056,
+      "end_line": 1056,
+      "raw": "\n"
+    },
+    {
+      "id": "b000480",
+      "kind": "thematic_break",
+      "start_line": 1057,
+      "end_line": 1057,
+      "raw": "---\n"
+    },
+    {
+      "kind": "paragraph",
+      "start_line": 1058,
+      "end_line": 1058,
+      "raw": "수정: Codex (GPT-6) · 2026-12-18 19:14 KST · Windows 삭제의 열린 파일 복구와 검증되지 않은 경계를 기록한다.\n",
+      "id": "b000481"
+    },
+    {
+      "id": "b000482",
+      "kind": "blank",
+      "start_line": 1059,
+      "end_line": 1059,
+      "raw": "\n"
+    },
+    {
+      "id": "b000483",
+      "kind": "heading",
+      "start_line": 1060,
+      "end_line": 1060,
+      "raw": "## 작성·변경 기록\n",
+      "level": 2,
+      "title": "작성·변경 기록"
+    },
+    {
+      "id": "b000484",
+      "kind": "blank",
+      "start_line": 1061,
+      "end_line": 1061,
+      "raw": "\n"
+    },
+    {
+      "kind": "list",
+      "start_line": 1062,
+      "end_line": 1062,
+      "raw": "- 변경: Codex | 2026-12-18T19:14:19+09:00 | Windows 시험의 교차 빌드와 미실행, macOS 최초 시간 초과 및 전체 재실행을 구분한다.\n",
+      "items": [
+        {
+          "marker": "-",
+          "text": "변경: Codex | 2026-12-18T19:14:19+09:00 | Windows 시험의 교차 빌드와 미실행, macOS 최초 시간 초과 및 전체 재실행을 구분한다.",
+          "checked": null
+        }
+      ],
+      "id": "b000485"
+    },
+    {
+      "id": "b000486",
+      "kind": "blank",
+      "start_line": 1063,
+      "end_line": 1063,
+      "raw": "\n"
+    },
+    {
+      "id": "b000487",
+      "kind": "blank",
+      "start_line": 1064,
+      "end_line": 1064,
+      "raw": "\n"
+    },
+    {
+      "kind": "heading",
+      "start_line": 1065,
+      "end_line": 1065,
+      "raw": "## 2026-12-18 별도 Files 분리 중 편집 보존\n",
+      "level": 2,
+      "title": "2026-12-18 별도 Files 분리 중 편집 보존",
+      "id": "b000488"
+    },
+    {
+      "id": "b000489",
+      "kind": "blank",
+      "start_line": 1066,
+      "end_line": 1066,
+      "raw": "\n"
+    },
+    {
+      "kind": "paragraph",
+      "start_line": 1067,
+      "end_line": 1075,
+      "raw": "macOS에서 컨테이너와 별도로 선택된 `Files`의 일반 파일을 이전 컨테이너의\n복구 위치로 분리할 때, 기존 코드는 파일을 복사한 뒤 같은 이름을 직접 삭제했다.\n그 사이 다른 앱이 새 파일을 저장하면 복사본은 이전 내용인데 새 파일이 삭제될\n수 있었다. 수정된 경로는 처음 관찰한 파일과 보관본의 내용·파일 식별자를\n검사하고, 다시 관찰한 원본을 기존 복구 기록이 있는 보호 삭제 경로로 확보한다.\n원본이 바뀌었거나 보관본을 확인할 수 없으면 실패한다. 정상 삭제와 달리 분리\n중에는 디렉터리 이동 계획에 들어 있을 수 있는 소유 미리보기를 먼저 지우지\n않는다. 별도 볼륨에서는 원본을 그 볼륨의 `.society-recovery`에 보관하므로\n복구 공간과 컨테이너 안 복사본의 저장 공간이 추가로 필요하다.\n",
+      "id": "b000490"
+    },
+    {
+      "id": "b000491",
+      "kind": "blank",
+      "start_line": 1076,
+      "end_line": 1076,
+      "raw": "\n"
+    },
+    {
+      "kind": "paragraph",
+      "start_line": 1077,
+      "end_line": 1085,
+      "raw": "[수정 전 시험](../../build/public-detach-red-test-20261218.log)은 기존 보관본을\n확인하는 사이 독립적으로 저장된 내용이 공개 위치에서 사라지는 실패를 재현했다.\n초기 수정 중 발견한 [임시 잠금 폴더](../../build/public-detach-lease-red-test-20261218.log)와\n[미리보기 이동 계획](../../build/public-detach-preview-red-test-20261218.log)의 회귀도\n수정했다. 최종 격리 파일 접근 시험은 19개 사례가 통과했다. 새 보관본과 기존\n보관본 각각에서의 원자적 편집, 같은 파일에 크기와 수정 시각을 유지한 편집,\n분리 중 생성된 자식의 재시도 및 정상 분리·재시도를 확인했다. 전체 macOS\n동기화 회귀는 60개 CTest가 통과했으며, 환경 변수가 설정되지 않은 선택적 로컬\nS3 하위 사례는 건너뛰었다. 별도 복제본 시험의 로더도 새 Helper를 확인했다.\n",
+      "id": "b000492"
+    },
+    {
+      "id": "b000493",
+      "kind": "blank",
+      "start_line": 1086,
+      "end_line": 1086,
+      "raw": "\n"
+    },
+    {
+      "kind": "paragraph",
+      "start_line": 1087,
+      "end_line": 1093,
+      "raw": "[iOS](../../build/iiSDKBuilder/public-detach-ios-20261218/report.json)와\n[Windows](../../build/iiSDKBuilder/public-detach-windows-20261218/report.json)는\n교차 빌드, [macOS](../../build/iiSDKBuilder/public-detach-macos-20261218/report.json)는\n빌드와 자동 시험 결과이다. [검증 기록](../../build/public-detach-validation-20261218.json)은\n수정 전 실패, 중간 회귀, 최종 시험, 입력 해시와 플랫폼별 결과를 구분한다.\n시험의 두 디렉터리는 같은 파일 시스템에 있으며 실제 다른 볼륨 사이의 복사,\n실제 정전과 기기 실행을 검증하지 않았다.\n",
+      "id": "b000494"
+    },
+    {
+      "id": "b000495",
+      "kind": "blank",
+      "start_line": 1094,
+      "end_line": 1094,
+      "raw": "\n"
+    },
+    {
+      "kind": "paragraph",
+      "start_line": 1095,
+      "end_line": 1099,
+      "raw": "공급자 제어 파일과 임시 잠금 파일은 기존 복사·이름 삭제 절차를 유지하므로\n그 경합과 잠금 수명은 별도로 해결해야 한다. 최종 확인 뒤 이전 핸들에 쓰인\n내용의 전파, Windows 기존 파일 교체 경합과 의미 관계·객체 이력 동기화도\n미완료이다. 이 기록은 Helper의 격리 검증이며 실제 사용자 컨테이너나 운영\n서비스의 실행 결과가 아니다.\n",
+      "id": "b000496"
+    },
+    {
+      "id": "b000497",
+      "kind": "blank",
+      "start_line": 1100,
+      "end_line": 1100,
+      "raw": "\n"
+    },
+    {
+      "id": "b000498",
+      "kind": "thematic_break",
+      "start_line": 1101,
+      "end_line": 1101,
+      "raw": "---\n"
+    },
+    {
+      "kind": "paragraph",
+      "start_line": 1102,
+      "end_line": 1102,
+      "raw": "수정: Codex (GPT-6) · 2026-12-18 23:12 KST · 별도 Files 분리 중 편집 보존과 검증 한계를 기록한다.\n",
+      "id": "b000499"
+    },
+    {
+      "id": "b000500",
+      "kind": "blank",
+      "start_line": 1103,
+      "end_line": 1103,
+      "raw": "\n"
+    },
+    {
+      "id": "b000501",
+      "kind": "heading",
+      "start_line": 1104,
+      "end_line": 1104,
+      "raw": "## 작성·변경 기록\n",
+      "level": 2,
+      "title": "작성·변경 기록"
+    },
+    {
+      "id": "b000502",
+      "kind": "blank",
+      "start_line": 1105,
+      "end_line": 1105,
+      "raw": "\n"
+    },
+    {
+      "kind": "list",
+      "start_line": 1106,
+      "end_line": 1106,
+      "raw": "- 변경: Codex | 2026-12-18T23:12:37+09:00 | 원본·보관본 검사와 복구 삭제, 회귀 시험 및 제어 파일·실제 볼륨 한계를 기록한다.\n",
+      "items": [
+        {
+          "marker": "-",
+          "text": "변경: Codex | 2026-12-18T23:12:37+09:00 | 원본·보관본 검사와 복구 삭제, 회귀 시험 및 제어 파일·실제 볼륨 한계를 기록한다.",
+          "checked": null
+        }
+      ],
+      "id": "b000503"
+    },
+    {
+      "id": "b000504",
+      "kind": "blank",
+      "start_line": 1107,
+      "end_line": 1107,
+      "raw": "\n"
+    },
+    {
+      "kind": "heading",
+      "start_line": 1108,
+      "end_line": 1108,
+      "raw": "## 분류가 연결된 복제본의 삭제 보호\n",
+      "level": 2,
+      "title": "분류가 연결된 복제본의 삭제 보호",
+      "id": "b000505"
+    },
+    {
+      "id": "b000506",
+      "kind": "blank",
+      "start_line": 1109,
+      "end_line": 1109,
+      "raw": "\n"
+    },
+    {
+      "kind": "paragraph",
+      "start_line": 1110,
+      "end_line": 1116,
+      "raw": "호스트가 보낸 일반 삭제 레코드는 파일과 인접 분류, 복제 소유권 및 로컬\n미확정 편집을 하나의 복구 가능한 작업으로 제거할 증거가 없다. 따라서 기존\n복제 소유권이 있는 원본에 대해서는 `classification_delete_requires_authority`\n오류를 반환하고 로컬 파일과 분류를 유지한다. 소유권을 검사할 수 없는 경우도\n삭제하지 않는다. 이는 삭제 완료가 아니라 데이터 보존을 위한 임시 차단이다.\n호스트의 두 삭제 판본 인증, 로컬 편집 충돌 처리, 중단 뒤 복구와 색인·이력\n정리를 함께 수행하는 삭제 프로토콜은 아직 구현되지 않았다.\n",
+      "id": "b000507"
+    },
+    {
+      "id": "b000508",
+      "kind": "blank",
+      "start_line": 1117,
+      "end_line": 1117,
+      "raw": "\n"
+    },
+    {
+      "id": "b000509",
+      "kind": "thematic_break",
+      "start_line": 1118,
+      "end_line": 1118,
+      "raw": "---\n"
+    },
+    {
+      "kind": "paragraph",
+      "start_line": 1119,
+      "end_line": 1119,
+      "raw": "수정: Codex (GPT-6) · 2026-12-21 15:05 KST · 복제본 일반 삭제의 보호와 미구현 범위를 기록한다.\n",
+      "id": "b000510"
+    },
+    {
+      "id": "b000511",
+      "kind": "blank",
+      "start_line": 1120,
+      "end_line": 1120,
+      "raw": "\n"
+    },
+    {
+      "id": "b000512",
+      "kind": "heading",
+      "start_line": 1121,
+      "end_line": 1121,
+      "raw": "## 작성·변경 기록\n",
+      "level": 2,
+      "title": "작성·변경 기록"
+    },
+    {
+      "id": "b000513",
+      "kind": "blank",
+      "start_line": 1122,
+      "end_line": 1122,
+      "raw": "\n"
+    },
+    {
+      "kind": "list",
+      "start_line": 1123,
+      "end_line": 1123,
+      "raw": "- 변경: Codex | 2026-12-21T15:05:00+09:00 | 미동기화 편집을 보존하는 삭제 차단과 실제 삭제 프로토콜의 필요성을 명시한다.\n",
+      "items": [
+        {
+          "marker": "-",
+          "text": "변경: Codex | 2026-12-21T15:05:00+09:00 | 미동기화 편집을 보존하는 삭제 차단과 실제 삭제 프로토콜의 필요성을 명시한다.",
+          "checked": null
+        }
+      ],
+      "id": "b000514"
     }
   ],
   "outline": [
@@ -517,20 +4141,460 @@
       "start_line": 54
     },
     {
-      "block_id": "b000043",
+      "block_id": "b000045",
       "parent_id": "b000001",
       "level": 2,
       "title": "검증",
       "anchor": "검증",
-      "start_line": 124
+      "start_line": 135
     },
     {
-      "block_id": "b000049",
-      "parent_id": "b000043",
+      "block_id": "b000051",
+      "parent_id": "b000045",
       "level": 3,
       "title": "2026-10-25 검증 기록",
       "anchor": "2026-10-25-검증-기록",
-      "start_line": 137
+      "start_line": 148
+    },
+    {
+      "block_id": "b000057",
+      "parent_id": "b000001",
+      "level": 2,
+      "title": "호스트 변경 목록의 완전성 계약",
+      "anchor": "호스트-변경-목록의-완전성-계약",
+      "start_line": 161
+    },
+    {
+      "block_id": "b000068",
+      "parent_id": "b000001",
+      "level": 2,
+      "title": "작성·변경 기록",
+      "anchor": "작성변경-기록-1-2-3-4-5-6-8-9-10-11-12-13-14-15-16-17-19-20-21-22-22-23-24-25-25-26-27-28-29-30-31-32-33",
+      "start_line": 195
+    },
+    {
+      "block_id": "b000075",
+      "parent_id": "b000001",
+      "level": 2,
+      "title": "작성·변경 기록",
+      "anchor": "작성변경-기록-1-2-3-4-5-6-8-9-10-11-12-13-14-15-16-17-19-20-21-22-22-23-24-25-25-26-27-28-29-30-31-32-33-1",
+      "start_line": 202
+    },
+    {
+      "block_id": "b000080",
+      "parent_id": "b000001",
+      "level": 2,
+      "title": "2026-12-17 복구 이동의 동시 생성과 초기 연결 추적",
+      "anchor": "2026-12-17-복구-이동의-동시-생성과-초기-연결-추적",
+      "start_line": 207
+    },
+    {
+      "block_id": "b000091",
+      "parent_id": "b000001",
+      "level": 2,
+      "title": "작성·변경 기록",
+      "anchor": "작성변경-기록-1-2-3-4-5-6-8-9-10-11-12-13-14-15-16-17-19-20-21-22-22-23-24-25-25-26-27-28-29-30-31-32-33-2",
+      "start_line": 235
+    },
+    {
+      "block_id": "b000096",
+      "parent_id": "b000001",
+      "level": 2,
+      "title": "2026-12-17 복구 중단·재개 회귀의 대기 실패",
+      "anchor": "2026-12-17-복구-중단재개-회귀의-대기-실패",
+      "start_line": 240
+    },
+    {
+      "block_id": "b000103",
+      "parent_id": "b000001",
+      "level": 2,
+      "title": "작성·변경 기록",
+      "anchor": "작성변경-기록-1-2-3-4-5-6-8-9-10-11-12-13-14-15-16-17-19-20-21-22-22-23-24-25-25-26-27-28-29-30-31-32-33-3",
+      "start_line": 253
+    },
+    {
+      "block_id": "b000107",
+      "parent_id": "b000001",
+      "level": 2,
+      "title": "2026-12-17 전체 빌드 시간 초과",
+      "anchor": "2026-12-17-전체-빌드-시간-초과",
+      "start_line": 257
+    },
+    {
+      "block_id": "b000114",
+      "parent_id": "b000001",
+      "level": 2,
+      "title": "작성·변경 기록",
+      "anchor": "작성변경-기록-1-2-3-4-5-6-8-9-10-11-12-13-14-15-16-17-19-20-21-22-22-23-24-25-25-26-27-28-29-30-31-32-33-4",
+      "start_line": 270
+    },
+    {
+      "block_id": "b000121",
+      "parent_id": "b000001",
+      "level": 2,
+      "title": "작성·변경 기록",
+      "anchor": "작성변경-기록-1-2-3-4-5-6-8-9-10-11-12-13-14-15-16-17-19-20-21-22-22-23-24-25-25-26-27-28-29-30-31-32-33-5",
+      "start_line": 277
+    },
+    {
+      "block_id": "b000126",
+      "parent_id": "b000001",
+      "level": 2,
+      "title": "2026-12-17 전체 빌드 재시도와 회귀 결과",
+      "anchor": "2026-12-17-전체-빌드-재시도와-회귀-결과",
+      "start_line": 282
+    },
+    {
+      "block_id": "b000139",
+      "parent_id": "b000001",
+      "level": 2,
+      "title": "작성·변경 기록",
+      "anchor": "작성변경-기록-1-2-3-4-5-6-8-9-10-11-12-13-14-15-16-17-19-20-21-22-22-23-24-25-25-26-27-28-29-30-31-32-33-6",
+      "start_line": 313
+    },
+    {
+      "block_id": "b000144",
+      "parent_id": "b000001",
+      "level": 2,
+      "title": "2026-12-17 복구 재개 재확인과 전체 시험 지연",
+      "anchor": "2026-12-17-복구-재개-재확인과-전체-시험-지연",
+      "start_line": 318
+    },
+    {
+      "block_id": "b000155",
+      "parent_id": "b000001",
+      "level": 2,
+      "title": "작성·변경 기록",
+      "anchor": "작성변경-기록-1-2-3-4-5-6-8-9-10-11-12-13-14-15-16-17-19-20-21-22-22-23-24-25-25-26-27-28-29-30-31-32-33-7",
+      "start_line": 349
+    },
+    {
+      "block_id": "b000160",
+      "parent_id": "b000001",
+      "level": 2,
+      "title": "기기 간 분류 소유권 연결의 후속 구현 계약",
+      "anchor": "기기-간-분류-소유권-연결의-후속-구현-계약",
+      "start_line": 354
+    },
+    {
+      "block_id": "b000170",
+      "parent_id": "b000160",
+      "level": 3,
+      "title": "분류 편집을 위한 확정 단위: 미구현 설계",
+      "anchor": "분류-편집을-위한-확정-단위-미구현-설계",
+      "start_line": 400
+    },
+    {
+      "block_id": "b000183",
+      "parent_id": "b000001",
+      "level": 2,
+      "title": "작성·변경 기록",
+      "anchor": "작성변경-기록-1-2-3-4-5-6-8-9-10-11-12-13-14-15-16-17-19-20-21-22-22-23-24-25-25-26-27-28-29-30-31-32-33-8",
+      "start_line": 435
+    },
+    {
+      "block_id": "b000190",
+      "parent_id": "b000001",
+      "level": 2,
+      "title": "작성·변경 기록",
+      "anchor": "작성변경-기록-1-2-3-4-5-6-8-9-10-11-12-13-14-15-16-17-19-20-21-22-22-23-24-25-25-26-27-28-29-30-31-32-33-9",
+      "start_line": 442
+    },
+    {
+      "block_id": "b000197",
+      "parent_id": "b000001",
+      "level": 2,
+      "title": "작성·변경 기록",
+      "anchor": "작성변경-기록-1-2-3-4-5-6-8-9-10-11-12-13-14-15-16-17-19-20-21-22-22-23-24-25-25-26-27-28-29-30-31-32-33-10",
+      "start_line": 449
+    },
+    {
+      "block_id": "b000202",
+      "parent_id": "b000001",
+      "level": 2,
+      "title": "호스트 분류 연결 확인의 부분 구현",
+      "anchor": "호스트-분류-연결-확인의-부분-구현",
+      "start_line": 454
+    },
+    {
+      "block_id": "b000225",
+      "parent_id": "b000001",
+      "level": 2,
+      "title": "작성·변경 기록",
+      "anchor": "작성변경-기록-1-2-3-4-5-6-8-9-10-11-12-13-14-15-16-17-19-20-21-22-22-23-24-25-25-26-27-28-29-30-31-32-33-11",
+      "start_line": 531
+    },
+    {
+      "block_id": "b000232",
+      "parent_id": "b000001",
+      "level": 2,
+      "title": "작성·변경 기록",
+      "anchor": "작성변경-기록-1-2-3-4-5-6-8-9-10-11-12-13-14-15-16-17-19-20-21-22-22-23-24-25-25-26-27-28-29-30-31-32-33-12",
+      "start_line": 538
+    },
+    {
+      "block_id": "b000239",
+      "parent_id": "b000001",
+      "level": 2,
+      "title": "작성·변경 기록",
+      "anchor": "작성변경-기록-1-2-3-4-5-6-8-9-10-11-12-13-14-15-16-17-19-20-21-22-22-23-24-25-25-26-27-28-29-30-31-32-33-13",
+      "start_line": 545
+    },
+    {
+      "block_id": "b000246",
+      "parent_id": "b000001",
+      "level": 2,
+      "title": "작성·변경 기록",
+      "anchor": "작성변경-기록-1-2-3-4-5-6-8-9-10-11-12-13-14-15-16-17-19-20-21-22-22-23-24-25-25-26-27-28-29-30-31-32-33-14",
+      "start_line": 552
+    },
+    {
+      "block_id": "b000253",
+      "parent_id": "b000001",
+      "level": 2,
+      "title": "작성·변경 기록",
+      "anchor": "작성변경-기록-1-2-3-4-5-6-8-9-10-11-12-13-14-15-16-17-19-20-21-22-22-23-24-25-25-26-27-28-29-30-31-32-33-15",
+      "start_line": 559
+    },
+    {
+      "block_id": "b000260",
+      "parent_id": "b000001",
+      "level": 2,
+      "title": "작성·변경 기록",
+      "anchor": "작성변경-기록-1-2-3-4-5-6-8-9-10-11-12-13-14-15-16-17-19-20-21-22-22-23-24-25-25-26-27-28-29-30-31-32-33-16",
+      "start_line": 566
+    },
+    {
+      "block_id": "b000267",
+      "parent_id": "b000001",
+      "level": 2,
+      "title": "작성·변경 기록",
+      "anchor": "작성변경-기록-1-2-3-4-5-6-8-9-10-11-12-13-14-15-16-17-19-20-21-22-22-23-24-25-25-26-27-28-29-30-31-32-33-17",
+      "start_line": 573
+    },
+    {
+      "block_id": "b000274",
+      "parent_id": "b000001",
+      "level": 2,
+      "title": "작성·변경 기록",
+      "anchor": "작성변경-기록-1-2-3-4-5-6-8-9-10-11-12-13-14-15-16-17-19-20-21-22-22-23-24-25-25-26-27-28-29-30-31-32-33-18",
+      "start_line": 580
+    },
+    {
+      "block_id": "b000281",
+      "parent_id": "b000001",
+      "level": 2,
+      "title": "작성·변경 기록",
+      "anchor": "작성변경-기록-1-2-3-4-5-6-8-9-10-11-12-13-14-15-16-17-19-20-21-22-22-23-24-25-25-26-27-28-29-30-31-32-33-19",
+      "start_line": 587
+    },
+    {
+      "block_id": "b000288",
+      "parent_id": "b000001",
+      "level": 2,
+      "title": "작성·변경 기록",
+      "anchor": "작성변경-기록-1-2-3-4-5-6-8-9-10-11-12-13-14-15-16-17-19-20-21-22-22-23-24-25-25-26-27-28-29-30-31-32-33-20",
+      "start_line": 594
+    },
+    {
+      "block_id": "b000292",
+      "parent_id": "b000288",
+      "level": 3,
+      "title": "호스트 분류 게시의 보호 경계와 남은 동기화",
+      "anchor": "호스트-분류-게시의-보호-경계와-남은-동기화",
+      "start_line": 598
+    },
+    {
+      "block_id": "b000307",
+      "parent_id": "b000001",
+      "level": 2,
+      "title": "작성·변경 기록",
+      "anchor": "작성변경-기록-1-2-3-4-5-6-8-9-10-11-12-13-14-15-16-17-19-20-21-22-22-23-24-25-25-26-27-28-29-30-31-32-33-21",
+      "start_line": 643
+    },
+    {
+      "block_id": "b000311",
+      "parent_id": "b000307",
+      "level": 3,
+      "title": "호스트 제안과 수신 재연결의 최신 격리 검증",
+      "anchor": "호스트-제안과-수신-재연결의-최신-격리-검증",
+      "start_line": 647
+    },
+    {
+      "block_id": "b000328",
+      "parent_id": "b000001",
+      "level": 2,
+      "title": "작성·변경 기록",
+      "anchor": "작성변경-기록-1-2-3-4-5-6-8-9-10-11-12-13-14-15-16-17-19-20-21-22-22-23-24-25-25-26-27-28-29-30-31-32-33-22",
+      "start_line": 701
+    },
+    {
+      "block_id": "b000335",
+      "parent_id": "b000001",
+      "level": 2,
+      "title": "작성·변경 기록",
+      "anchor": "작성변경-기록-1-2-3-4-5-6-8-9-10-11-12-13-14-15-16-17-19-20-21-22-22-23-24-25-25-26-27-28-29-30-31-32-33-23",
+      "start_line": 708
+    },
+    {
+      "block_id": "b000339",
+      "parent_id": "b000335",
+      "level": 3,
+      "title": "iOS 로컬 저장소 확인의 정적 추적",
+      "anchor": "ios-로컬-저장소-확인의-정적-추적",
+      "start_line": 712
+    },
+    {
+      "block_id": "b000352",
+      "parent_id": "b000001",
+      "level": 2,
+      "title": "작성·변경 기록",
+      "anchor": "작성변경-기록-1-2-3-4-5-6-8-9-10-11-12-13-14-15-16-17-19-20-21-22-22-23-24-25-25-26-27-28-29-30-31-32-33-24",
+      "start_line": 747
+    },
+    {
+      "block_id": "b000356",
+      "parent_id": "b000352",
+      "level": 3,
+      "title": "Apple 동기화 저장소의 파일시스템 조회 실패 거부",
+      "anchor": "apple-동기화-저장소의-파일시스템-조회-실패-거부",
+      "start_line": 751
+    },
+    {
+      "block_id": "b000369",
+      "parent_id": "b000001",
+      "level": 2,
+      "title": "작성·변경 기록",
+      "anchor": "작성변경-기록-1-2-3-4-5-6-8-9-10-11-12-13-14-15-16-17-19-20-21-22-22-23-24-25-25-26-27-28-29-30-31-32-33-25",
+      "start_line": 794
+    },
+    {
+      "block_id": "b000373",
+      "parent_id": "b000369",
+      "level": 3,
+      "title": "내부 제어 경로와 과거 동기화 이력",
+      "anchor": "내부-제어-경로와-과거-동기화-이력",
+      "start_line": 799
+    },
+    {
+      "block_id": "b000386",
+      "parent_id": "b000001",
+      "level": 2,
+      "title": "작성·변경 기록",
+      "anchor": "작성변경-기록-1-2-3-4-5-6-8-9-10-11-12-13-14-15-16-17-19-20-21-22-22-23-24-25-25-26-27-28-29-30-31-32-33-26",
+      "start_line": 843
+    },
+    {
+      "block_id": "b000393",
+      "parent_id": "b000001",
+      "level": 2,
+      "title": "작성·변경 기록",
+      "anchor": "작성변경-기록-1-2-3-4-5-6-8-9-10-11-12-13-14-15-16-17-19-20-21-22-22-23-24-25-25-26-27-28-29-30-31-32-33-27",
+      "start_line": 850
+    },
+    {
+      "block_id": "b000400",
+      "parent_id": "b000001",
+      "level": 2,
+      "title": "작성·변경 기록",
+      "anchor": "작성변경-기록-1-2-3-4-5-6-8-9-10-11-12-13-14-15-16-17-19-20-21-22-22-23-24-25-25-26-27-28-29-30-31-32-33-28",
+      "start_line": 857
+    },
+    {
+      "block_id": "b000404",
+      "parent_id": "b000400",
+      "level": 3,
+      "title": "2026-12-18 선택한 파일의 호스트 갱신",
+      "anchor": "2026-12-18-선택한-파일의-호스트-갱신",
+      "start_line": 861
+    },
+    {
+      "block_id": "b000421",
+      "parent_id": "b000001",
+      "level": 2,
+      "title": "작성·변경 기록",
+      "anchor": "작성변경-기록-1-2-3-4-5-6-8-9-10-11-12-13-14-15-16-17-19-20-21-22-22-23-24-25-25-26-27-28-29-30-31-32-33-29",
+      "start_line": 908
+    },
+    {
+      "block_id": "b000426",
+      "parent_id": "b000421",
+      "level": 3,
+      "title": "2026-12-18 게시 대상의 경합과 중단 복구",
+      "anchor": "2026-12-18-게시-대상의-경합과-중단-복구",
+      "start_line": 913
+    },
+    {
+      "block_id": "b000441",
+      "parent_id": "b000001",
+      "level": 2,
+      "title": "작성·변경 기록",
+      "anchor": "작성변경-기록-1-2-3-4-5-6-8-9-10-11-12-13-14-15-16-17-19-20-21-22-22-23-24-25-25-26-27-28-29-30-31-32-33-30",
+      "start_line": 959
+    },
+    {
+      "block_id": "b000446",
+      "parent_id": "b000441",
+      "level": 3,
+      "title": "2026-12-18 일반 파일 삭제 중 외부 편집 보존",
+      "anchor": "2026-12-18-일반-파일-삭제-중-외부-편집-보존",
+      "start_line": 964
+    },
+    {
+      "block_id": "b000465",
+      "parent_id": "b000001",
+      "level": 2,
+      "title": "작성·변경 기록",
+      "anchor": "작성변경-기록-1-2-3-4-5-6-8-9-10-11-12-13-14-15-16-17-19-20-21-22-22-23-24-25-25-26-27-28-29-30-31-32-33-31",
+      "start_line": 1017
+    },
+    {
+      "block_id": "b000470",
+      "parent_id": "b000465",
+      "level": 3,
+      "title": "2026-12-18 Windows 삭제의 열린 파일 복구",
+      "anchor": "2026-12-18-windows-삭제의-열린-파일-복구",
+      "start_line": 1022
+    },
+    {
+      "block_id": "b000483",
+      "parent_id": "b000001",
+      "level": 2,
+      "title": "작성·변경 기록",
+      "anchor": "작성변경-기록-1-2-3-4-5-6-8-9-10-11-12-13-14-15-16-17-19-20-21-22-22-23-24-25-25-26-27-28-29-30-31-32-33-32",
+      "start_line": 1060
+    },
+    {
+      "block_id": "b000488",
+      "parent_id": "b000001",
+      "level": 2,
+      "title": "2026-12-18 별도 Files 분리 중 편집 보존",
+      "anchor": "2026-12-18-별도-files-분리-중-편집-보존",
+      "start_line": 1065
+    },
+    {
+      "block_id": "b000501",
+      "parent_id": "b000001",
+      "level": 2,
+      "title": "작성·변경 기록",
+      "anchor": "작성변경-기록-1-2-3-4-5-6-8-9-10-11-12-13-14-15-16-17-19-20-21-22-22-23-24-25-25-26-27-28-29-30-31-32-33-33",
+      "start_line": 1104
+    },
+    {
+      "block_id": "b000505",
+      "parent_id": "b000001",
+      "level": 2,
+      "title": "분류가 연결된 복제본의 삭제 보호",
+      "anchor": "분류가-연결된-복제본의-삭제-보호",
+      "start_line": 1108
+    },
+    {
+      "block_id": "b000512",
+      "parent_id": "b000001",
+      "level": 2,
+      "title": "작성·변경 기록",
+      "anchor": "작성변경-기록-1-2-3-4-5-6-8-9-10-11-12-13-14-15-16-17-19-20-21-22-22-23-24-25-25-26-27-28-29-30-31-32-33-34",
+      "start_line": 1121
     }
   ],
   "indexes": {
@@ -557,6 +4621,13 @@
         "context": "paragraph"
       },
       {
+        "block_id": "b000017",
+        "line": 38,
+        "text": "기존 충돌 처리로 양쪽 내용을 보존한다. stale 삭제가 새 파일을 지우거나,",
+        "basis": "lexical_match",
+        "context": "paragraph"
+      },
+      {
         "block_id": "b000019",
         "line": 42,
         "text": "파일의 승자나 삭제 권한을 이 시각으로 결정하지 않는다. 호스트의 확정 리비전,",
@@ -565,80 +4636,1271 @@
       },
       {
         "block_id": "b000029",
-        "line": 67,
-        "text": "포함하지 않는다. 같은 상태를 반복 방출하지 않으며, 다음 동기화는 다시 `1`로",
-        "basis": "lexical_match",
-        "context": "paragraph"
-      },
-      {
-        "block_id": "b000029",
-        "line": 70,
-        "text": "컨테이너 간 동기화 완료로 간주하지 않는다. 상세 실패는 송신측의 기존",
+        "line": 69,
+        "text": "이 상태만으로 모든 파일의 오프라인 사본이 준비되었다고 판단하지 않는다.",
         "basis": "lexical_match",
         "context": "paragraph"
       },
       {
         "block_id": "b000031",
-        "line": 77,
-        "text": "반복적인 스냅샷 전체 검사는 수행하지 않는다.",
+        "line": 78,
+        "text": "포함하지 않는다. 같은 상태를 반복 방출하지 않으며, 다음 동기화는 다시 `1`로",
+        "basis": "lexical_match",
+        "context": "paragraph"
+      },
+      {
+        "block_id": "b000031",
+        "line": 81,
+        "text": "컨테이너 간 동기화 완료로 간주하지 않는다. 상세 실패는 송신측의 기존",
         "basis": "lexical_match",
         "context": "paragraph"
       },
       {
         "block_id": "b000033",
-        "line": 80,
+        "line": 88,
+        "text": "반복적인 스냅샷 전체 검사는 수행하지 않는다.",
+        "basis": "lexical_match",
+        "context": "paragraph"
+      },
+      {
+        "block_id": "b000035",
+        "line": 91,
         "text": "기한은 단조 시계로 측정하며, `pending` 응답은 원래의 기한을 연장하지 않는다.",
         "basis": "lexical_match",
         "context": "paragraph"
       },
       {
-        "block_id": "b000037",
-        "line": 100,
+        "block_id": "b000039",
+        "line": 111,
         "text": "이벤트를 무시해야 한다. 구독 자체는 이전 상태를 재생하지 않는다. 한 구독의",
         "basis": "lexical_match",
         "context": "paragraph"
       },
       {
-        "block_id": "b000039",
-        "line": 107,
-        "text": "호스트 큐 항목과 예약 자원도 해제해야 한다. 신호 함수가 다른 스레드에서 이미",
-        "basis": "lexical_match",
-        "context": "paragraph"
-      },
-      {
-        "block_id": "b000039",
-        "line": 110,
-        "text": "호출한다. 타이머로 재시도하지 않는다. `close()`는 대기 콜백을 폐기하고 실행 중인",
+        "block_id": "b000041",
+        "line": 117,
+        "text": "호스트가 살아 있고 신호를 수락한 동안 최종 전달을 보장해야 하며 취소하면 대기 중인",
         "basis": "lexical_match",
         "context": "paragraph"
       },
       {
         "block_id": "b000041",
-        "line": 119,
-        "text": "`changes().subscribe()` 소비자는 새 API로 이전하고 바이너리를 다시 빌드해야 한다.",
+        "line": 118,
+        "text": "호스트 큐 항목과 예약 자원도 해제해야 한다. 신호 함수가 다른 스레드에서 이미",
         "basis": "lexical_match",
         "context": "paragraph"
       },
       {
         "block_id": "b000041",
         "line": 121,
+        "text": "호출한다. 타이머로 재시도하지 않는다. `close()`는 대기 콜백을 폐기하고 실행 중인",
+        "basis": "lexical_match",
+        "context": "paragraph"
+      },
+      {
+        "block_id": "b000043",
+        "line": 130,
+        "text": "`changes().subscribe()` 소비자는 새 API로 이전하고 바이너리를 다시 빌드해야 한다.",
+        "basis": "lexical_match",
+        "context": "paragraph"
+      },
+      {
+        "block_id": "b000043",
+        "line": 132,
         "text": "이는 Helper 전체의 독립성을 의미하지 않는다. 별도 Monitoring 구현 및 기존 기능의",
+        "basis": "lexical_match",
+        "context": "paragraph"
+      },
+      {
+        "block_id": "b000047",
+        "line": 139,
+        "text": "정수 쿼리·수신 루프 구독·실패·취소를 검증한다. 기존 Sync 및 실제 LAN TLS/relay",
+        "basis": "lexical_match",
+        "context": "paragraph"
+      },
+      {
+        "block_id": "b000059",
+        "line": 168,
+        "text": "도달해야 한다. 목록의 끝은 같은 호스트가 연결 설명에서 이미 알린 이력 끝보다",
+        "basis": "lexical_match",
+        "context": "paragraph"
+      },
+      {
+        "block_id": "b000059",
+        "line": 169,
+        "text": "이전일 수 없다. 연결 설명의 순번·이력 식별자 형식 또는 필수 스냅샷 기능이",
+        "basis": "lexical_match",
+        "context": "paragraph"
+      },
+      {
+        "block_id": "b000059",
+        "line": 170,
+        "text": "유효하지 않으면 호스트를 연결하기 전에 거부하여 기존 독립 컨테이너를 보존한다.",
+        "basis": "lexical_match",
+        "context": "paragraph"
+      },
+      {
+        "block_id": "b000059",
+        "line": 171,
+        "text": "연결 설명의 이력 식별자는 해당 순번의 수신 저널과도 일치해야 한다.",
+        "basis": "lexical_match",
+        "context": "paragraph"
+      },
+      {
+        "block_id": "b000061",
+        "line": 182,
+        "text": "이력을 갖는 경우까지 탐지하거나, 별도 기기에서의 실행을 증명하지 않는다.",
+        "basis": "lexical_match",
+        "context": "paragraph"
+      },
+      {
+        "block_id": "b000063",
+        "line": 190,
+        "text": "[연결 기능 수정 전 기록](../../build/host-snapshot-protocol-red-20261217.log)을 보존한다.",
+        "basis": "lexical_match",
+        "context": "paragraph"
+      },
+      {
+        "block_id": "b000084",
+        "line": 221,
+        "text": "합성 저장소의 macOS 시험이며 다른 플랫폼에서의 실행을 뜻하지 않는다.",
+        "basis": "lexical_match",
+        "context": "paragraph"
+      },
+      {
+        "block_id": "b000086",
+        "line": 230,
+        "text": "확정하지 않는다. 원본 보존과 디스크 동기화 요구는 완화하지 않았다.",
+        "basis": "lexical_match",
+        "context": "paragraph"
+      },
+      {
+        "block_id": "b000098",
+        "line": 248,
+        "text": "이 실패는 서로 다른 결과이다. 표준 전체 빌드의 결과도 별도로 확인해야 한다.",
+        "basis": "lexical_match",
+        "context": "paragraph"
+      },
+      {
+        "block_id": "b000109",
+        "line": 262,
+        "text": "[빌드 기록](../../build/recovery-full-build-timeout-20261217.log)을 보존한다.",
+        "basis": "lexical_match",
+        "context": "paragraph"
+      },
+      {
+        "block_id": "b000109",
+        "line": 264,
+        "text": "이 변경은 자동 시험이나 동기화 프로토콜의 대기 제한을 변경하지 않는다.",
+        "basis": "lexical_match",
+        "context": "paragraph"
+      },
+      {
+        "block_id": "b000130",
+        "line": 292,
+        "text": "보존한다. 앞서 통과한 충돌 보존과 경로 제한·Files 복구의 세 선택 사례는",
+        "basis": "lexical_match",
+        "context": "paragraph"
+      },
+      {
+        "block_id": "b000132",
+        "line": 299,
+        "text": "전체 플랫폼 제품 빌드나 해당 기기의 실행을 뜻하지 않는다. iOS 빌드에는",
+        "basis": "lexical_match",
+        "context": "paragraph"
+      },
+      {
+        "block_id": "b000134",
+        "line": 307,
+        "text": "[Windows](../../build/recovery-verified-helper-windows-20261217.dll)에 보존한다.",
+        "basis": "lexical_match",
+        "context": "paragraph"
+      },
+      {
+        "block_id": "b000148",
+        "line": 334,
+        "text": "실패 원인을 증명하지 않는다. [전체 시험 기록](../../build/recovery-full-confined-env-recheck-20261217.log)을",
+        "basis": "lexical_match",
+        "context": "paragraph"
+      },
+      {
+        "block_id": "b000148",
+        "line": 335,
+        "text": "보존하며, 전체 시험이 통과했다고 간주하지 않는다. 처음 의존 라이브러리",
+        "basis": "lexical_match",
+        "context": "paragraph"
+      },
+      {
+        "block_id": "b000162",
+        "line": 358,
+        "text": "동일 계정의 여러 기기에서 파일 분류를 사용할 때에는 다음 조건을 만족해야",
+        "basis": "lexical_match",
+        "context": "paragraph"
+      },
+      {
+        "block_id": "b000164",
+        "line": 364,
+        "text": "호환성을 명시한 확정 관계와 수신 검증 경로를 별도로 정의해야 한다. 저널의",
+        "basis": "lexical_match",
+        "context": "paragraph"
+      },
+      {
+        "block_id": "b000166",
+        "line": 368,
+        "text": "호스트·컨테이너의 확정된 파일 판본과 분류의 관계를 확인해야 한다. 파일과",
+        "basis": "lexical_match",
+        "context": "list"
+      },
+      {
+        "block_id": "b000166",
+        "line": 369,
+        "text": "분류가 각각 다른 시점에 변경되면 서로 맞지 않는 조합을 확정하지 않는다.",
+        "basis": "lexical_match",
+        "context": "list"
+      },
+      {
+        "block_id": "b000166",
+        "line": 371,
+        "text": "확인해야 한다. 경로나 동일한 바이트의 해시만으로 기존 분류의 소유권을",
+        "basis": "lexical_match",
+        "context": "list"
+      },
+      {
+        "block_id": "b000166",
+        "line": 372,
+        "text": "이전하지 않는다. 선택 다운로드로 원본이 아직 없는 경우에는 소유권 확인을",
+        "basis": "lexical_match",
+        "context": "list"
+      },
+      {
+        "block_id": "b000166",
+        "line": 375,
+        "text": "상태를 연결해야 한다. 기존 파일이 우연히 같은 해시를 가진 것만으로는",
+        "basis": "lexical_match",
+        "context": "list"
+      },
+      {
+        "block_id": "b000166",
+        "line": 377,
+        "text": "판본에 묶고, 파일 설치와 저널 기록 사이에서 중단되면 자동 승인하지 않는다.",
+        "basis": "lexical_match",
+        "context": "list"
+      },
+      {
+        "block_id": "b000166",
+        "line": 380,
+        "text": "충돌을 원본·분류의 완료로 표시하지 않는다.",
+        "basis": "lexical_match",
+        "context": "list"
+      },
+      {
+        "block_id": "b000166",
+        "line": 382,
+        "text": "문서가 계속 바뀌는 방식을 사용하지 않는다. 로컬 바인딩의 저장과 복구는",
+        "basis": "lexical_match",
+        "context": "list"
+      },
+      {
+        "block_id": "b000166",
+        "line": 388,
+        "text": "다루며, 현재 복제 대상에 포함되어 있다고 가정하지 않는다.",
+        "basis": "lexical_match",
+        "context": "list"
+      },
+      {
+        "block_id": "b000166",
+        "line": 389,
+        "text": "- 화면과 편집 경로는 확인된 분류만 사용해야 하며, 누락·대기·충돌·실패를",
+        "basis": "lexical_match",
+        "context": "list"
+      },
+      {
+        "block_id": "b000166",
+        "line": 390,
+        "text": "구분해야 한다. 동기화 확인 전 로컬 변경을 호스트 확정 결과로 표시하지",
+        "basis": "lexical_match",
+        "context": "list"
+      },
+      {
+        "block_id": "b000166",
+        "line": 392,
+        "text": "않은 소유권을 자동 승인하지 않는다.",
+        "basis": "lexical_match",
+        "context": "list"
+      },
+      {
+        "block_id": "b000172",
+        "line": 406,
+        "text": "파일·문서의 소유권을 재확인한 경우에만 확정해야 한다.",
+        "basis": "lexical_match",
+        "context": "paragraph"
+      },
+      {
+        "block_id": "b000174",
+        "line": 409,
+        "text": "화면에서도 확정된 분류와 구분해야 한다. 이전 문서와 새 문서의 게시 및",
+        "basis": "lexical_match",
+        "context": "paragraph"
+      },
+      {
+        "block_id": "b000174",
+        "line": 411,
+        "text": "파일과 양쪽 판본을 다시 확인하기 전에는 성공으로 표시하지 않는다.",
+        "basis": "lexical_match",
+        "context": "paragraph"
+      },
+      {
+        "block_id": "b000176",
+        "line": 417,
+        "text": "후속 구현은 요청별 임시 전송과 확정 작업을 구분해야 한다. 동기화 요청 봉투는",
+        "basis": "lexical_match",
+        "context": "paragraph"
+      },
+      {
+        "block_id": "b000176",
+        "line": 420,
+        "text": "지원해야 한다. 계정 범위·호스트·컨테이너와 원본·문서의 두 기준 판본,",
+        "basis": "lexical_match",
+        "context": "paragraph"
+      },
+      {
+        "block_id": "b000176",
+        "line": 423,
+        "text": "확정 관계를 확인하고, 불일치나 동시 변경 시 모든 후보를 보존해야 한다.",
+        "basis": "lexical_match",
+        "context": "paragraph"
+      },
+      {
+        "block_id": "b000178",
+        "line": 430,
+        "text": "명시적 재연결·마감을 호출하며, 새로운 미확정 편집이 생긴 경우 이를 보존한다.",
+        "basis": "lexical_match",
+        "context": "paragraph"
+      },
+      {
+        "block_id": "b000206",
+        "line": 465,
+        "text": "호스트의 실제 파일 경로는 응답에 포함하지 않는다.",
+        "basis": "lexical_match",
+        "context": "paragraph"
+      },
+      {
+        "block_id": "b000210",
+        "line": 482,
+        "text": "파일은 승인하지 않는다. 이전 형식의 기록은 행을 보존하되 파일 식별자가",
+        "basis": "lexical_match",
+        "context": "paragraph"
+      },
+      {
+        "block_id": "b000210",
+        "line": 483,
+        "text": "없으므로 검증된 설치로 자동 승인하지 않는다.",
+        "basis": "lexical_match",
+        "context": "paragraph"
+      },
+      {
+        "block_id": "b000212",
+        "line": 492,
+        "text": "이 결과는 최신 소스의 제품 설치, iOS·Windows 실행 또는 실기기 검증을 뜻하지 않는다.",
+        "basis": "lexical_match",
+        "context": "paragraph"
+      },
+      {
+        "block_id": "b000214",
+        "line": 500,
+        "text": "서로 다른 결과로 보존한다. 시험의 기존 60초 제한은 변경하지 않았다.",
+        "basis": "lexical_match",
+        "context": "paragraph"
+      },
+      {
+        "block_id": "b000216",
+        "line": 504,
+        "text": "내용 해시를 재검증하지만 설치된 파일의 소유권을 자동 연결하지 않는다.",
+        "basis": "lexical_match",
+        "context": "paragraph"
+      },
+      {
+        "block_id": "b000218",
+        "line": 511,
+        "text": "새 편집을 지우지 않는 조건을 포함한다. 이 API는 인증을 수행하지 않는다.",
+        "basis": "lexical_match",
+        "context": "paragraph"
+      },
+      {
+        "block_id": "b000220",
+        "line": 521,
+        "text": "두 실행을 합쳐 7개를 확인한 결과이며 첫 로더 오류는 별도로 보존한다.",
+        "basis": "lexical_match",
+        "context": "paragraph"
+      },
+      {
+        "block_id": "b000220",
+        "line": 526,
+        "text": "복제 문서의 조정되지 않은 편집을 거부하며 실패했다. [선택 실행 기록](../../build/classification-provider-recovery-end-to-end-20261217.log)을 보존한다.",
+        "basis": "lexical_match",
+        "context": "paragraph"
+      },
+      {
+        "block_id": "b000296",
+        "line": 604,
+        "text": "인덱서가 분류 문서를 저널에 반영하거나 일반 파일 응답으로 제공하지 않는다.",
+        "basis": "lexical_match",
+        "context": "paragraph"
+      },
+      {
+        "block_id": "b000296",
+        "line": 610,
+        "text": "이 제한은 분류 편집 동기화의 완료를 뜻하지 않는다.",
+        "basis": "lexical_match",
+        "context": "paragraph"
+      },
+      {
+        "block_id": "b000298",
+        "line": 613,
+        "text": "정확한 문서와 판본을 교체 전에 보존해야 한다. 현재 재연결 API는 호출자가",
+        "basis": "lexical_match",
+        "context": "paragraph"
+      },
+      {
+        "block_id": "b000298",
+        "line": 614,
+        "text": "이전 문서를 공급해야 하지만 일반 수신 경로에는 중단 뒤 그 근거를 복구하는",
+        "basis": "lexical_match",
+        "context": "paragraph"
+      },
+      {
+        "block_id": "b000298",
+        "line": 617,
+        "text": "표시를 완성하기 전에는 이 경로를 운영 동기화로 제공하지 않는다.",
+        "basis": "lexical_match",
+        "context": "paragraph"
+      },
+      {
+        "block_id": "b000300",
+        "line": 629,
+        "text": "각각 보존한다. 단일 전체 회귀가 통과했다는 의미는 아니다.",
+        "basis": "lexical_match",
+        "context": "paragraph"
+      },
+      {
+        "block_id": "b000313",
+        "line": 651,
+        "text": "추가하지 않는다. 호스트는 원본과 분류 문서의 기준 판본, 실제 소유권 및",
+        "basis": "lexical_match",
+        "context": "paragraph"
+      },
+      {
+        "block_id": "b000313",
+        "line": 655,
+        "text": "해당 컨테이너의 미확정 분류를 확정본으로 공개하지 않는다.",
+        "basis": "lexical_match",
+        "context": "paragraph"
+      },
+      {
+        "block_id": "b000315",
+        "line": 658,
+        "text": "재연결을 복구한 뒤 원본 해시·파일 식별자·이전 문서와 새 문서를 다시 검증한다.",
+        "basis": "lexical_match",
+        "context": "paragraph"
+      },
+      {
+        "block_id": "b000315",
+        "line": 659,
+        "text": "호스트가 확정한 바로 그 제안만 마감하며 그 사이 작성된 다른 제안은 보존한다.",
+        "basis": "lexical_match",
+        "context": "paragraph"
+      },
+      {
+        "block_id": "b000315",
+        "line": 662,
+        "text": "해결 UI는 아직 제공하지 않는다. 이전 호스트가 해당 계약을 지원하지 않으면",
+        "basis": "lexical_match",
+        "context": "paragraph"
+      },
+      {
+        "block_id": "b000319",
+        "line": 680,
+        "text": "보존한다.",
+        "basis": "lexical_match",
+        "context": "paragraph"
+      },
+      {
+        "block_id": "b000321",
+        "line": 684,
+        "text": "확인한 결과이다. 첫 실패를 지우거나 단일 전체 실행 통과로 간주하지 않는다.",
+        "basis": "lexical_match",
+        "context": "paragraph"
+      },
+      {
+        "block_id": "b000321",
+        "line": 688,
+        "text": "각각 보존한다. 최신 소스는 아직 설치 앱이나 운영 서비스에 적용하지 않았으며,",
+        "basis": "lexical_match",
+        "context": "paragraph"
+      },
+      {
+        "block_id": "b000321",
+        "line": 689,
+        "text": "제품 편집 화면이 대기 제안을 생성하는지도 별도로 확인해야 한다.",
+        "basis": "lexical_match",
+        "context": "paragraph"
+      },
+      {
+        "block_id": "b000323",
+        "line": 696,
+        "text": "[제품 입력 사전 검사](../../../../Product/Society/build/classification-recovery-product-ios-preflight-20261217.log)를 보존한다.",
+        "basis": "lexical_match",
+        "context": "paragraph"
+      },
+      {
+        "block_id": "b000343",
+        "line": 728,
+        "text": "[관련 arm64 코드 발췌](../../../../Product/Society/build/classification-ios-qt-storage-disassembly-excerpt-20261217.log)를 보존한다.",
+        "basis": "lexical_match",
+        "context": "paragraph"
+      },
+      {
+        "block_id": "b000345",
+        "line": 735,
+        "text": "따른다. 사용자에게 사실과 다른 개인정보 사유를 선언하지 않는다.",
+        "basis": "lexical_match",
+        "context": "paragraph"
+      },
+      {
+        "block_id": "b000347",
+        "line": 740,
+        "text": "원격·문서 공급자 볼륨의 처리 및 기존 로컬 전용 불변 조건이 보존되는지 확인해야",
+        "basis": "lexical_match",
+        "context": "paragraph"
+      },
+      {
+        "block_id": "b000358",
+        "line": 757,
+        "text": "파일시스템이 반드시 식별된다는 뜻은 아니다. Android 등 다른 POSIX 대상의 빈",
+        "basis": "lexical_match",
+        "context": "paragraph"
+      },
+      {
+        "block_id": "b000360",
+        "line": 768,
+        "text": "[복제 전체 사례](../../build/apple-volume-check-replica-selected-runtime-20261217.log)를 보존한다.",
+        "basis": "lexical_match",
+        "context": "paragraph"
+      },
+      {
+        "block_id": "b000362",
+        "line": 780,
+        "text": "보존한다.",
+        "basis": "lexical_match",
+        "context": "paragraph"
+      },
+      {
+        "block_id": "b000364",
+        "line": 785,
+        "text": "부재까지 증명하지 않는다. 이 관찰은 해당 복제 시험 프로세스에만 적용된다.",
+        "basis": "lexical_match",
+        "context": "paragraph"
+      },
+      {
+        "block_id": "b000364",
+        "line": 787,
+        "text": "보존한다. iOS SDK의 크로스 빌드는 실행·기기 설치·스토어 검증이 아니다.",
+        "basis": "lexical_match",
+        "context": "paragraph"
+      },
+      {
+        "block_id": "b000375",
+        "line": 803,
+        "text": "영문 대소문자 차이로 내부 파일을 우회하지 않는다. 사용자가 편집한",
+        "basis": "lexical_match",
+        "context": "paragraph"
+      },
+      {
+        "block_id": "b000377",
+        "line": 810,
+        "text": "로컬 행과 파일을 보존한다. 새로 교환하는 현재 파일 목록과 복제 제안,",
+        "basis": "lexical_match",
+        "context": "paragraph"
+      },
+      {
+        "block_id": "b000377",
+        "line": 813,
+        "text": "검사를 거쳐 보존한다. 따라서 인증된 기기는 과거 이력의 경로·해시 등",
+        "basis": "lexical_match",
+        "context": "paragraph"
+      },
+      {
+        "block_id": "b000377",
+        "line": 815,
+        "text": "설치하지 않는다. 이전 스키마에서 이행할 때도 해당 로컬 행과 파일은",
+        "basis": "lexical_match",
+        "context": "paragraph"
+      },
+      {
+        "block_id": "b000379",
+        "line": 830,
+        "text": "각 소스와 결과의 해시 및 실패 기록을 보존한다.",
+        "basis": "lexical_match",
+        "context": "paragraph"
+      },
+      {
+        "block_id": "b000381",
+        "line": 836,
+        "text": "동적 로더나 Windows 실기기 실행을 보증하지 않는다. Windows 분류 편집은",
+        "basis": "lexical_match",
+        "context": "paragraph"
+      },
+      {
+        "block_id": "b000406",
+        "line": 864,
+        "text": "메타데이터만 수락하면서 기존 파일을 제거하지 않는다. 변경된 본문을 받아",
+        "basis": "lexical_match",
+        "context": "paragraph"
+      },
+      {
+        "block_id": "b000414",
+        "line": 895,
+        "text": "안전성으로 확대하지 않는다. 이 검증 당시의 POSIX 게시 구현은 대상의 복구",
+        "basis": "lexical_match",
+        "context": "paragraph"
+      },
+      {
+        "block_id": "b000428",
+        "line": 919,
+        "text": "다르면 게시하지 않는다. 재시작할 때는 표식을 검사해 진행 중이던 게시의",
+        "basis": "lexical_match",
+        "context": "paragraph"
+      },
+      {
+        "block_id": "b000450",
+        "line": 976,
+        "text": "보존한다. 당초 관찰한 파일과 확보한 내용이 다르면 별도의 충돌 파일을 만들어",
+        "basis": "lexical_match",
+        "context": "paragraph"
+      },
+      {
+        "block_id": "b000454",
+        "line": 996,
+        "text": "이 실패와 재실행, 사용한 소스·라이브러리 해시 및 결과를 따로 보존한다.",
+        "basis": "lexical_match",
+        "context": "paragraph"
+      },
+      {
+        "block_id": "b000458",
+        "line": 1008,
+        "text": "충돌 통지나 전파를 보장하지 않는다. 본문 확인은 작업 잠금 중 추가 읽기를",
+        "basis": "lexical_match",
+        "context": "paragraph"
+      },
+      {
+        "block_id": "b000472",
+        "line": 1027,
+        "text": "수 있었다. 복구 링크와 경로 기록을 만들지 못하면 삭제를 진행하지 않는다.",
+        "basis": "lexical_match",
+        "context": "paragraph"
+      },
+      {
+        "block_id": "b000496",
+        "line": 1096,
+        "text": "그 경합과 잠금 수명은 별도로 해결해야 한다. 최종 확인 뒤 이전 핸들에 쓰인",
+        "basis": "lexical_match",
+        "context": "paragraph"
+      },
+      {
+        "block_id": "b000507",
+        "line": 1114,
+        "text": "삭제하지 않는다. 이는 삭제 완료가 아니라 데이터 보존을 위한 임시 차단이다.",
         "basis": "lexical_match",
         "context": "paragraph"
       }
     ],
     "commands": [
       {
-        "block_id": "b000047",
+        "block_id": "b000049",
         "language": "sh",
         "code": "cmake -S . -B build\ncmake --build build --parallel 4\nctest --test-dir build --output-on-failure\n"
       }
     ],
-    "links": [],
+    "links": [
+      {
+        "block_id": "b000029",
+        "label": "시멘틱 저장소 계약",
+        "target": "../../../../Product/Society/docs/SemanticRelations.md#여러-기기의-저장-범위",
+        "kind": "relative",
+        "line": 75
+      },
+      {
+        "block_id": "b000063",
+        "label": "회귀 기록",
+        "target": "../../build/host-changes-final-regression-ctest-20261217.log",
+        "kind": "relative",
+        "line": 189
+      },
+      {
+        "block_id": "b000063",
+        "label": "연결 기능 수정 전 기록",
+        "target": "../../build/host-snapshot-protocol-red-20261217.log",
+        "kind": "relative",
+        "line": 190
+      },
+      {
+        "block_id": "b000084",
+        "label": "수정 전 실패",
+        "target": "../../build/recovery-collision-red-20261217.log",
+        "kind": "relative",
+        "line": 217
+      },
+      {
+        "block_id": "b000084",
+        "label": "수정 후 통과",
+        "target": "../../build/recovery-collision-green-20261217.log",
+        "kind": "relative",
+        "line": 218
+      },
+      {
+        "block_id": "b000084",
+        "label": "통과",
+        "target": "../../build/recovery-confined-regression-20261217.log",
+        "kind": "relative",
+        "line": 220
+      },
+      {
+        "block_id": "b000086",
+        "label": "표본",
+        "target": "../../build/sync-adoption-focused-sample-20261217.txt",
+        "kind": "relative",
+        "line": 224
+      },
+      {
+        "block_id": "b000086",
+        "label": "추적",
+        "target": "../../build/sync-adoption-focused-trace-20261217.log",
+        "kind": "relative",
+        "line": 227
+      },
+      {
+        "block_id": "b000098",
+        "label": "실행 기록",
+        "target": "../../build/recovery-interrupted-regression-20261217.log",
+        "kind": "relative",
+        "line": 246
+      },
+      {
+        "block_id": "b000109",
+        "label": "시간 초과 보고서",
+        "target": "../../build/recovery-full-build-timeout-20261217.json",
+        "kind": "relative",
+        "line": 261
+      },
+      {
+        "block_id": "b000109",
+        "label": "빌드 기록",
+        "target": "../../build/recovery-full-build-timeout-20261217.log",
+        "kind": "relative",
+        "line": 262
+      },
+      {
+        "block_id": "b000128",
+        "label": "성공 보고서",
+        "target": "../../build/iiSDKBuilder/recovery-no-overwrite-macos-20261217/report.json",
+        "kind": "relative",
+        "line": 286
+      },
+      {
+        "block_id": "b000130",
+        "label": "전체 회귀 기록",
+        "target": "../../build/recovery-full-confined-ctest-20261217.log",
+        "kind": "relative",
+        "line": 291
+      },
+      {
+        "block_id": "b000132",
+        "label": "iOS 빌드",
+        "target": "../../build/recovery-ios-target-20261217.log",
+        "kind": "relative",
+        "line": 297
+      },
+      {
+        "block_id": "b000132",
+        "label": "Windows 빌드",
+        "target": "../../build/recovery-windows-target-20261217.log",
+        "kind": "relative",
+        "line": 298
+      },
+      {
+        "block_id": "b000134",
+        "label": "macOS",
+        "target": "../../build/recovery-verified-helper-macos-20261217.dylib",
+        "kind": "relative",
+        "line": 305
+      },
+      {
+        "block_id": "b000134",
+        "label": "iOS",
+        "target": "../../build/recovery-verified-helper-ios-20261217.a",
+        "kind": "relative",
+        "line": 306
+      },
+      {
+        "block_id": "b000134",
+        "label": "Windows",
+        "target": "../../build/recovery-verified-helper-windows-20261217.dll",
+        "kind": "relative",
+        "line": 307
+      },
+      {
+        "block_id": "b000146",
+        "label": "재실행 기록",
+        "target": "../../build/recovery-resume-focused-recheck-20261217.log",
+        "kind": "relative",
+        "line": 324
+      },
+      {
+        "block_id": "b000146",
+        "label": "표본",
+        "target": "../../build/recovery-resume-recheck-sample-20261217.txt",
+        "kind": "relative",
+        "line": 325
+      },
+      {
+        "block_id": "b000148",
+        "label": "표본",
+        "target": "../../build/recovery-confined-recheck-sample-20261217.txt",
+        "kind": "relative",
+        "line": 331
+      },
+      {
+        "block_id": "b000148",
+        "label": "전체 시험 기록",
+        "target": "../../build/recovery-full-confined-env-recheck-20261217.log",
+        "kind": "relative",
+        "line": 334
+      },
+      {
+        "block_id": "b000148",
+        "label": "예비 실행",
+        "target": "../../build/recovery-full-confined-recheck-20261217.log",
+        "kind": "relative",
+        "line": 336
+      },
+      {
+        "block_id": "b000150",
+        "label": "선택 실행",
+        "target": "../../build/recovery-enumeration-focused-recheck-20261217.log",
+        "kind": "relative",
+        "line": 341
+      },
+      {
+        "block_id": "b000214",
+        "label": "변경 전 기록",
+        "target": "../../build/classification-final-hostdrive-all-20261217.log",
+        "kind": "relative",
+        "line": 498
+      },
+      {
+        "block_id": "b000214",
+        "label": "변경 후 기록",
+        "target": "../../build/classification-final-hostdrive-after-authorized-fixture-20261217.log",
+        "kind": "relative",
+        "line": 499
+      },
+      {
+        "block_id": "b000218",
+        "label": "디렉터리 메타데이터 문서",
+        "target": "../../../iiFileProvider/docs/DIRECTORY_METADATA_PATHS.md",
+        "kind": "relative",
+        "line": 515
+      },
+      {
+        "block_id": "b000220",
+        "label": "빌드 보고서",
+        "target": "../../build/iiSDKBuilder/classification-provider-recovery-macos-20261217/report.json",
+        "kind": "relative",
+        "line": 522
+      },
+      {
+        "block_id": "b000220",
+        "label": "첫 시험",
+        "target": "../../build/classification-provider-recovery-helper-tests-20261217.log",
+        "kind": "relative",
+        "line": 523
+      },
+      {
+        "block_id": "b000220",
+        "label": "파일 경계 재시도",
+        "target": "../../build/classification-provider-recovery-confined-retry-20261217.log",
+        "kind": "relative",
+        "line": 524
+      },
+      {
+        "block_id": "b000220",
+        "label": "선택 실행 기록",
+        "target": "../../build/classification-provider-recovery-end-to-end-20261217.log",
+        "kind": "relative",
+        "line": 526
+      },
+      {
+        "block_id": "b000300",
+        "label": "별도 실행 대상",
+        "target": "../../tests/sync/classification.cpp",
+        "kind": "relative",
+        "line": 620
+      },
+      {
+        "block_id": "b000300",
+        "label": "최초 동기화 회귀",
+        "target": "../../build/classification-host-edit-gated-sync-regression-20261217.log",
+        "kind": "relative",
+        "line": 626
+      },
+      {
+        "block_id": "b000300",
+        "label": "분리 후 회귀",
+        "target": "../../build/classification-host-edit-separated-regression-20261217.log",
+        "kind": "relative",
+        "line": 627
+      },
+      {
+        "block_id": "b000300",
+        "label": "승인된 Controller 시험",
+        "target": "../../build/classification-host-edit-gated-controller-updated-20261217.log",
+        "kind": "relative",
+        "line": 628
+      },
+      {
+        "block_id": "b000302",
+        "label": "한 차례 표본",
+        "target": "../../build/classification-host-edit-manifest-sample-20261217.txt",
+        "kind": "relative",
+        "line": 632
+      },
+      {
+        "block_id": "b000319",
+        "label": "분류 시험",
+        "target": "../../build/classification-full-protocol-suite-first-20261217.log",
+        "kind": "relative",
+        "line": 678
+      },
+      {
+        "block_id": "b000319",
+        "label": "빌드 보고서",
+        "target": "../../build/iiSDKBuilder/classification-provider-recovery-macos-20261217/report.json",
+        "kind": "relative",
+        "line": 679
+      },
+      {
+        "block_id": "b000321",
+        "label": "첫 회귀",
+        "target": "../../build/classification-full-protocol-sync-regression-20261217.log",
+        "kind": "relative",
+        "line": 686
+      },
+      {
+        "block_id": "b000321",
+        "label": "단독 재실행",
+        "target": "../../build/classification-on-demand-isolated-retry-20261217.log",
+        "kind": "relative",
+        "line": 687
+      },
+      {
+        "block_id": "b000323",
+        "label": "iOS Helper 빌드",
+        "target": "../../build/iiSDKBuilder/classification-recovery-ios-20261217/report.json",
+        "kind": "relative",
+        "line": 695
+      },
+      {
+        "block_id": "b000323",
+        "label": "제품 입력 사전 검사",
+        "target": "../../../../Product/Society/build/classification-recovery-product-ios-preflight-20261217.log",
+        "kind": "relative",
+        "line": 696
+      },
+      {
+        "block_id": "b000343",
+        "label": "Qt 6.8.3 공개 원본",
+        "target": "https://github.com/qt/qtbase/blob/v6.8.3/src/corelib/io/qstorageinfo_mac.cpp",
+        "kind": "external",
+        "line": 724
+      },
+      {
+        "block_id": "b000343",
+        "label": "분석 기록",
+        "target": "../../../../Product/Society/build/classification-ios-qt-storage-audit-20261217.json",
+        "kind": "relative",
+        "line": 727
+      },
+      {
+        "block_id": "b000343",
+        "label": "관련 arm64 코드 발췌",
+        "target": "../../../../Product/Society/build/classification-ios-qt-storage-disassembly-excerpt-20261217.log",
+        "kind": "relative",
+        "line": 728
+      },
+      {
+        "block_id": "b000345",
+        "label": "Apple의 사유 목록",
+        "target": "https://developer.apple.com/documentation/bundleresources/app-privacy-configuration/nsprivacyaccessedapitypes/nsprivacyaccessedapitype",
+        "kind": "external",
+        "line": 734
+      },
+      {
+        "block_id": "b000347",
+        "label": "`NSURLVolumeIsLocalKey`",
+        "target": "https://developer.apple.com/documentation/foundation/urlresourcekey/volumeislocalkey?language=objc",
+        "kind": "external",
+        "line": 738
+      },
+      {
+        "block_id": "b000360",
+        "label": "변경 전 대조",
+        "target": "../../build/apple-volume-check-old-helper-red-20261217.log",
+        "kind": "relative",
+        "line": 766
+      },
+      {
+        "block_id": "b000360",
+        "label": "변경 후 단일 사례",
+        "target": "../../build/apple-volume-check-unknown-case-20261217.log",
+        "kind": "relative",
+        "line": 767
+      },
+      {
+        "block_id": "b000360",
+        "label": "복제 전체 사례",
+        "target": "../../build/apple-volume-check-replica-selected-runtime-20261217.log",
+        "kind": "relative",
+        "line": 768
+      },
+      {
+        "block_id": "b000362",
+        "label": "macOS 빌드",
+        "target": "../../build/iiSDKBuilder/apple-volume-check-macos-20261217/report.json",
+        "kind": "relative",
+        "line": 770
+      },
+      {
+        "block_id": "b000362",
+        "label": "iOS arm64 빌드",
+        "target": "../../build/iiSDKBuilder/apple-volume-check-ios-20261217/report.json",
+        "kind": "relative",
+        "line": 771
+      },
+      {
+        "block_id": "b000362",
+        "label": "최초 전체 실행",
+        "target": "../../build/apple-volume-check-sync-regression-20261217.log",
+        "kind": "relative",
+        "line": 776
+      },
+      {
+        "block_id": "b000362",
+        "label": "누락 경로 단독 검증",
+        "target": "../../build/apple-volume-check-confined-selected-runtime-20261217.log",
+        "kind": "relative",
+        "line": 777
+      },
+      {
+        "block_id": "b000362",
+        "label": "최종 전체 실행",
+        "target": "../../build/apple-volume-check-sync-regression-selected-runtime-20261217.log",
+        "kind": "relative",
+        "line": 778
+      },
+      {
+        "block_id": "b000362",
+        "label": "소스·라이브러리·결과 해시 대조",
+        "target": "../../build/apple-volume-check-validation-20261217.json",
+        "kind": "relative",
+        "line": 779
+      },
+      {
+        "block_id": "b000364",
+        "label": "런타임 관찰",
+        "target": "../../build/apple-volume-check-sqlite-runtime-audit-20261217.json",
+        "kind": "relative",
+        "line": 786
+      },
+      {
+        "block_id": "b000379",
+        "label": "검증 기록",
+        "target": "../../build/sync-control-boundary-final-validation-20261218.json",
+        "kind": "relative",
+        "line": 829
+      },
+      {
+        "block_id": "b000412",
+        "label": "검증 기록",
+        "target": "../../build/resident-refresh-validation-20261218.json",
+        "kind": "relative",
+        "line": 887
+      },
+      {
+        "block_id": "b000412",
+        "label": "macOS",
+        "target": "../../build/iiSDKBuilder/resident-refresh-macos-20261218/report.json",
+        "kind": "relative",
+        "line": 889
+      },
+      {
+        "block_id": "b000412",
+        "label": "iOS",
+        "target": "../../build/iiSDKBuilder/resident-refresh-ios-20261218/report.json",
+        "kind": "relative",
+        "line": 890
+      },
+      {
+        "block_id": "b000412",
+        "label": "Windows",
+        "target": "../../build/iiSDKBuilder/resident-refresh-windows-20261218/report.json",
+        "kind": "relative",
+        "line": 891
+      },
+      {
+        "block_id": "b000434",
+        "label": "검증 기록",
+        "target": "../../build/publication-atomicity-validation-20261218.json",
+        "kind": "relative",
+        "line": 946
+      },
+      {
+        "block_id": "b000434",
+        "label": "macOS",
+        "target": "../../build/iiSDKBuilder/publication-atomicity-macos-20261218/report.json",
+        "kind": "relative",
+        "line": 948
+      },
+      {
+        "block_id": "b000434",
+        "label": "iOS",
+        "target": "../../build/iiSDKBuilder/publication-atomicity-ios-20261218/report.json",
+        "kind": "relative",
+        "line": 949
+      },
+      {
+        "block_id": "b000434",
+        "label": "Windows",
+        "target": "../../build/iiSDKBuilder/publication-atomicity-windows-20261218/report.json",
+        "kind": "relative",
+        "line": 950
+      },
+      {
+        "block_id": "b000454",
+        "label": "검증 기록",
+        "target": "../../build/removal-atomicity-validation-20261218.json",
+        "kind": "relative",
+        "line": 995
+      },
+      {
+        "block_id": "b000456",
+        "label": "iiSDKBuilder macOS",
+        "target": "../../build/iiSDKBuilder/removal-atomicity-macos-20261218/report.json",
+        "kind": "relative",
+        "line": 998
+      },
+      {
+        "block_id": "b000456",
+        "label": "iOS",
+        "target": "../../build/iiSDKBuilder/removal-atomicity-ios-20261218/report.json",
+        "kind": "relative",
+        "line": 999
+      },
+      {
+        "block_id": "b000456",
+        "label": "Windows",
+        "target": "../../build/iiSDKBuilder/removal-atomicity-windows-20261218/report.json",
+        "kind": "relative",
+        "line": 1000
+      },
+      {
+        "block_id": "b000472",
+        "label": "Microsoft의 파일 링크 명세",
+        "target": "https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/ntifs/ns-ntifs-_file_link_information",
+        "kind": "external",
+        "line": 1029
+      },
+      {
+        "block_id": "b000476",
+        "label": "검증 기록",
+        "target": "../../build/windows-pinned-recovery-validation-20261218.json",
+        "kind": "relative",
+        "line": 1043
+      },
+      {
+        "block_id": "b000476",
+        "label": "iiSDKBuilder macOS",
+        "target": "../../build/iiSDKBuilder/windows-pinned-recovery-macos-20261218/report.json",
+        "kind": "relative",
+        "line": 1045
+      },
+      {
+        "block_id": "b000476",
+        "label": "iOS",
+        "target": "../../build/iiSDKBuilder/windows-pinned-recovery-ios-20261218/report.json",
+        "kind": "relative",
+        "line": 1046
+      },
+      {
+        "block_id": "b000476",
+        "label": "Windows",
+        "target": "../../build/iiSDKBuilder/windows-pinned-recovery-windows-20261218/report.json",
+        "kind": "relative",
+        "line": 1047
+      },
+      {
+        "block_id": "b000492",
+        "label": "수정 전 시험",
+        "target": "../../build/public-detach-red-test-20261218.log",
+        "kind": "relative",
+        "line": 1077
+      },
+      {
+        "block_id": "b000492",
+        "label": "임시 잠금 폴더",
+        "target": "../../build/public-detach-lease-red-test-20261218.log",
+        "kind": "relative",
+        "line": 1079
+      },
+      {
+        "block_id": "b000492",
+        "label": "미리보기 이동 계획",
+        "target": "../../build/public-detach-preview-red-test-20261218.log",
+        "kind": "relative",
+        "line": 1080
+      },
+      {
+        "block_id": "b000494",
+        "label": "iOS",
+        "target": "../../build/iiSDKBuilder/public-detach-ios-20261218/report.json",
+        "kind": "relative",
+        "line": 1087
+      },
+      {
+        "block_id": "b000494",
+        "label": "Windows",
+        "target": "../../build/iiSDKBuilder/public-detach-windows-20261218/report.json",
+        "kind": "relative",
+        "line": 1088
+      },
+      {
+        "block_id": "b000494",
+        "label": "macOS",
+        "target": "../../build/iiSDKBuilder/public-detach-macos-20261218/report.json",
+        "kind": "relative",
+        "line": 1089
+      },
+      {
+        "block_id": "b000494",
+        "label": "검증 기록",
+        "target": "../../build/public-detach-validation-20261218.json",
+        "kind": "relative",
+        "line": 1090
+      }
+    ],
     "tables": []
   },
   "provenance": {
-    "generator": "workspace-docs",
+    "generator": "codex-document-projection",
     "version": "1.0.0",
     "profile": "lossless-blocks-v1",
     "derived": true

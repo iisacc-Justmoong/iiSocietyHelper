@@ -10,9 +10,9 @@
   },
   "source": {
     "path": "docs/SyncStartup.md",
-    "sha256": "360edc8a680e252e461656dba0ee68417c911006531b12f5ac73f1ede2738435",
-    "bytes": 5136,
-    "line_count": 37,
+    "sha256": "a5c4c34ceab08e1ec3f6dae4247c4025577298470051e5d4c6737f9866a246f5",
+    "bytes": 12638,
+    "line_count": 87,
     "encoding": "utf-8",
     "language": "ko"
   },
@@ -165,71 +165,408 @@
       "id": "b000020",
       "kind": "blank",
       "start_line": 27,
-      "end_line": 28,
-      "raw": "\n\n"
+      "end_line": 27,
+      "raw": "\n"
     },
     {
       "id": "b000021",
+      "kind": "blank",
+      "start_line": 28,
+      "end_line": 28,
+      "raw": "\n"
+    },
+    {
+      "id": "b000022",
       "kind": "paragraph",
       "start_line": 29,
       "end_line": 29,
       "raw": "동기화 삭제에서 빈 디렉터리에 남은 `.iisacc-temporary.lock`은 사용자 콘텐츠로 판정하지 않는다. 실제 제거는 기존 ConfinedFiles 경로를 사용하여 빈 일반 파일·단일 링크·배타 잠금을 검증하고 안정된 잠금 inode를 보존한 채 디렉터리를 분리한다. 다른 사용자 파일이나 활성 작성자는 계속 삭제를 막는다. Synchronizer 회귀 검사는 유휴 잠금 파일이 있는 디렉터리 삭제를 검사한다.\n"
     },
     {
-      "id": "b000022",
+      "id": "b000023",
       "kind": "blank",
       "start_line": 30,
       "end_line": 30,
       "raw": "\n"
     },
     {
-      "id": "b000023",
+      "id": "b000024",
       "kind": "paragraph",
       "start_line": 31,
       "end_line": 31,
       "raw": "변경 없는 파일 순회와 이미 삭제된 항목의 재확인, 빈 네임스페이스 페이지 확인은 읽기 경로로 처리한다. 변경이 있을 때만 작업 잠금을 취득하고 파일 상태를 다시 검사한 뒤 기존 FULL 동기화 트랜잭션을 수행한다. 빈 페이지도 기존 권한·해시·커서 검증을 그대로 거친다. 회귀 검사는 외부 작업 잠금이 유지된 상태의 무변경 순회와 빈 페이지 확인, 잘못된 권한 거부를 검증한다.\n"
     },
     {
-      "id": "b000024",
+      "id": "b000025",
       "kind": "blank",
       "start_line": 32,
       "end_line": 32,
       "raw": "\n"
     },
     {
-      "id": "b000025",
+      "id": "b000026",
       "kind": "paragraph",
       "start_line": 33,
       "end_line": 33,
       "raw": "64 KiB 이하 파일은 상대의 `describe.inlineBytes` 지원 선언이 있을 때 `commit.inlineData`에 담아 단일 커밋한다. Base64 형식·정확한 크기·SHA-256·여유 공간을 검증한 뒤 기존 임시 전송·충돌 병합·내구성 경로로 커밋하고 응답한다. 상대가 이 기능을 알리지 않으면 기존 begin/chunk/commit 경로를 사용하며 대용량 청크 재개 방식은 유지한다. 회귀 검사는 협상·기존 상대와의 호환·손상 거부·기존 파일 보존을 검사한다.\n"
     },
     {
-      "id": "b000026",
+      "id": "b000027",
       "kind": "blank",
       "start_line": 34,
       "end_line": 34,
       "raw": "\n"
     },
     {
-      "id": "b000027",
+      "id": "b000028",
       "kind": "paragraph",
       "start_line": 35,
       "end_line": 35,
       "raw": "반복 핸드셰이크의 mirror.json 내용이 이미 동일하면 기존 파일과 수정 시각을 보존한다. 바인딩 파일이 없거나 내용이 달라졌을 때만 기존 원자적 저장을 수행한다. 잠금·호스트 검증·복구 절차는 유지하며, 회귀 검사는 반복 바인딩의 무쓰기 동작과 사라진 바인딩 파일의 복구를 검사한다.\n"
     },
     {
-      "id": "b000028",
+      "id": "b000029",
       "kind": "blank",
       "start_line": 36,
       "end_line": 36,
       "raw": "\n"
     },
     {
-      "id": "b000029",
+      "id": "b000030",
       "kind": "paragraph",
       "start_line": 37,
       "end_line": 37,
       "raw": "단일 요청 전송도 기존 commit 확인 단계로 전달하므로, 확인 도중 발생한 로컬 변경과 응답 유실 시의 재처리 검사를 그대로 적용한다.\n"
+    },
+    {
+      "id": "b000031",
+      "kind": "blank",
+      "start_line": 38,
+      "end_line": 38,
+      "raw": "\n"
+    },
+    {
+      "id": "b000032",
+      "kind": "heading",
+      "start_line": 39,
+      "end_line": 39,
+      "raw": "## 계정으로 인증된 데스크톱의 최초 병합\n",
+      "level": 2,
+      "title": "계정으로 인증된 데스크톱의 최초 병합"
+    },
+    {
+      "id": "b000033",
+      "kind": "blank",
+      "start_line": 40,
+      "end_line": 40,
+      "raw": "\n"
+    },
+    {
+      "id": "b000034",
+      "kind": "paragraph",
+      "start_line": 41,
+      "end_line": 41,
+      "raw": "호출자가 `Controller::setMergeInitialLocalFiles(true)`를 설정하고 인증 계정의 호스트 ID와 컨테이너 ID를 명시한 최초 연결에서만 독립 데스크톱의 기존 파일을 변경 제안으로 보존한다. 원격 스냅샷을 받기 전에 로컬 파일을 스캔하고 `initialScan` 완료를 저널에 기록하여, 중단 후 일부만 받은 스냅샷을 로컬 삭제로 다시 해석하지 않는다. 충돌의 최종 확정은 호스트가 담당한다. 이미 바인딩된 호스트를 교체할 때와 정책을 사용하지 않는 소비자에게는 기존 분리 복구 정책을 유지한다.\n"
+    },
+    {
+      "id": "b000035",
+      "kind": "blank",
+      "start_line": 42,
+      "end_line": 42,
+      "raw": "\n"
+    },
+    {
+      "kind": "paragraph",
+      "start_line": 43,
+      "end_line": 43,
+      "raw": "Society가 관리형 중계 발견을 켤 때 온라인으로 검증된 계정의 페어링 응답을 확인한다. 실패하면 유효한 기존 LAN 증명을 유지하면서 60초 뒤 재시도하고, 성공하면 15분 뒤 다시 확인하여 중계 주소의 추가·변경·해제를 반영한다. 네트워크 실행이 일시 중지되거나 계정이 로그아웃되면 주기적 확인을 중단한다. 계정 쿠키는 계정 origin 또는 계정이 안내한 정확한 TLS 하위 도메인에만 전달한다.\n",
+      "id": "b000036"
+    },
+    {
+      "id": "b000037",
+      "kind": "blank",
+      "start_line": 44,
+      "end_line": 44,
+      "raw": "\n"
+    },
+    {
+      "kind": "paragraph",
+      "start_line": 45,
+      "end_line": 45,
+      "raw": "암호화된 캐시에서 복원된 로그인은 오프라인 계정 상태를 제공하지만 현재 실행에서 서버가 검증한 것으로 간주하지 않는다. 네트워크 소유자가 관리형 중계 발견을 활성화하면 계정 세션을 온라인으로 검증한 뒤 새로운 페어링 응답에서 중계 주소를 발견한다. 서버에 일시적으로 연결할 수 없으면 기존 LAN 증명을 유지하고 60초 뒤 다시 검증하며, 중지하거나 로그아웃하면 재시도를 중단한다. 저장 세션의 자동 발견과 장애 복구는 `restoredAccountVerifiesBeforeManagedRelayDiscovery`, `restoredAccountRetriesManagedRelayVerification`에서 격리된 계정 서버로 검사한다.\n",
+      "id": "b000038"
+    },
+    {
+      "id": "b000039",
+      "kind": "blank",
+      "start_line": 46,
+      "end_line": 46,
+      "raw": "\n"
+    },
+    {
+      "kind": "paragraph",
+      "start_line": 47,
+      "end_line": 47,
+      "raw": "그룹 세션 저장소는 인스턴스가 실제로 커밋한 암호문과 세대의 해시를 메모리에 기록한다. `ownsRecordRevision()`은 정확히 일치하는 자신 소유 리비전만 확인하며, 다른 프로세스가 같은 평문을 다시 저장한 경우도 암호문이 달라 외부 변경으로 구별한다. 제거·폐기된 기록은 소유한 리비전으로 간주하지 않는다. 이 조회에는 복호화 키나 계정 자격 증명을 사용하지 않는다.\n",
+      "id": "b000040"
+    },
+    {
+      "id": "b000041",
+      "kind": "blank",
+      "start_line": 48,
+      "end_line": 48,
+      "raw": "\n"
+    },
+    {
+      "kind": "heading",
+      "start_line": 49,
+      "end_line": 49,
+      "raw": "## 회귀 시험의 저장소 격리\n",
+      "level": 2,
+      "title": "회귀 시험의 저장소 격리",
+      "id": "b000042"
+    },
+    {
+      "id": "b000043",
+      "kind": "blank",
+      "start_line": 50,
+      "end_line": 50,
+      "raw": "\n"
+    },
+    {
+      "kind": "paragraph",
+      "start_line": 51,
+      "end_line": 51,
+      "raw": "리소스 실행기는 시험마다 별도 작업 디렉터리를 만들고 Society 저장소 설정 경로와 공유 저장소 루트를 그 안으로 제한한다. 부모 환경의 `SOCIETY_CONTAINER_PATH`는 제거하므로 시험이 사용자의 마지막 선택이나 공유 등록을 자동으로 열지 않는다. 개별 시험은 필요한 가상 컨테이너를 명시적으로 선택할 수 있다. 회귀 검사는 부모에 설정된 세 경로가 전파되지 않는지와 작업 디렉터리 정리를 확인한다. 이 격리를 적용하기 전 실행에서는 시험 프로세스가 실제 사용자 컨테이너의 파일을 읽기 모드로 연 것을 발견하여 해당 실행을 중단했다. 이후 격리 실행 중에는 보호 대상 컨테이너의 열린 파일이 관찰되지 않았다.\n",
+      "id": "b000044"
+    },
+    {
+      "id": "b000045",
+      "kind": "blank",
+      "start_line": 52,
+      "end_line": 52,
+      "raw": "\n"
+    },
+    {
+      "kind": "paragraph",
+      "start_line": 53,
+      "end_line": 53,
+      "raw": "2026-12-15 격리 회귀에서 실행기 계약 검사 6건과 개별 계정·리비전 시험은 통과했다. 전체 세션의 26개 사례 중 하나는 최초 미리보기 요청이 약 4.96초 걸려 5초 초기 동기화 기한을 넘겼다. 앞서 실패한 LAN·중계 3개 사례는 각각 별도 실행했을 때 통과했으나 전체 세션 회귀 성공으로 간주하지 않는다.\n",
+      "id": "b000046"
+    },
+    {
+      "id": "b000047",
+      "kind": "blank",
+      "start_line": 54,
+      "end_line": 54,
+      "raw": "\n"
+    },
+    {
+      "kind": "paragraph",
+      "start_line": 55,
+      "end_line": 55,
+      "raw": "이후 저장된 서버 사례의 별도 실행은 통과했다. 전체 회귀의 다음 실행은 CTest의 300초 제한에 도달했고, 제품 빌드가 끝난 뒤 다시 실행한 전체 회귀는 270.13초에 26개 사례 모두 통과했다. 이전 지연과 시간 초과의 원인은 확정하지 않는다. 결과는 [전체 회귀 로그](../build/society-relay-session-quiet-retry-20261215.log)와 [이전 시간 초과 로그](../build/society-relay-session-retry-20261215.log)에서 구분한다. 격리 전 중단한 실행의 전체 쓰기 여부는 사전 스냅샷이 없어 확정할 수 없다.\n",
+      "id": "b000048"
+    },
+    {
+      "id": "b000049",
+      "kind": "blank",
+      "start_line": 56,
+      "end_line": 56,
+      "raw": "\n"
+    },
+    {
+      "kind": "heading",
+      "start_line": 57,
+      "end_line": 57,
+      "raw": "## 현재 실행에서의 중계 증명 재사용\n",
+      "level": 2,
+      "title": "현재 실행에서의 중계 증명 재사용",
+      "id": "b000050"
+    },
+    {
+      "id": "b000051",
+      "kind": "blank",
+      "start_line": 58,
+      "end_line": 58,
+      "raw": "\n"
+    },
+    {
+      "kind": "paragraph",
+      "start_line": 59,
+      "end_line": 59,
+      "raw": "현재 프로세스에서 온라인으로 확인했고 중계 주소가 포함된 유효한 v2 페어링 응답은 발견을 켤 때 다시 요청하지 않는다. 단조 시계로 잰 나이를 사용하여 기존 15분 갱신 주기의 남은 시간만 기다린다. 응답에 중계 주소가 없으면 그 사이 새로 배포된 중계를 놓치지 않도록 발견 활성화 시 서버에 다시 요청한다. 실패의 60초 재시도, 복원 계정의 온라인 검증, 일시 중지와 로그아웃 시 중단은 유지한다.\n",
+      "id": "b000052"
+    },
+    {
+      "id": "b000053",
+      "kind": "blank",
+      "start_line": 60,
+      "end_line": 60,
+      "raw": "\n"
+    },
+    {
+      "kind": "paragraph",
+      "start_line": 61,
+      "end_line": 61,
+      "raw": "주소가 없는 응답까지 재사용한 첫 구현은 뒤늦게 생긴 중계의 발견을 지연했고 제품 회귀에서 실패했다. 주소 존재 조건을 추가하고 누락 주소의 재탐색을 검사한 뒤 관련 Helper 시험 8건이 통과했다. [관련 시험 로그](../build/managed-relay-advertisement-tests-20261215.log)와 [수정 전 실패 로그](../build/managed-relay-missing-advertisement-red-20261215.log)를 구분해 보존한다.\n",
+      "id": "b000054"
+    },
+    {
+      "id": "b000055",
+      "kind": "blank",
+      "start_line": 62,
+      "end_line": 62,
+      "raw": "\n"
+    },
+    {
+      "id": "b000056",
+      "kind": "blank",
+      "start_line": 63,
+      "end_line": 63,
+      "raw": "\n"
+    },
+    {
+      "id": "b000057",
+      "kind": "thematic_break",
+      "start_line": 64,
+      "end_line": 64,
+      "raw": "---\n"
+    },
+    {
+      "kind": "paragraph",
+      "start_line": 65,
+      "end_line": 68,
+      "raw": "수정: Codex (GPT-6) · 2026-12-15 01:37 KST · 인증된 최초 병합의 내구성 및 계정 중계 발견을 기록\n수정: Codex (GPT-6) · 2026-12-15 02:20 KST · 계정 중계 재탐색 주기와 실행 수명을 기록\n수정: Codex (GPT-6) · 2026-12-15 12:15 KST · 복원된 계정의 온라인 검증과 중계 발견 계약 추가\n수정: Codex (GPT-6) · 2026-12-15 12:25 KST · 그룹 세션 저장소의 자체 기록 리비전 구분 추가\n",
+      "id": "b000058"
+    },
+    {
+      "id": "b000059",
+      "kind": "blank",
+      "start_line": 69,
+      "end_line": 69,
+      "raw": "\n"
+    },
+    {
+      "kind": "paragraph",
+      "start_line": 70,
+      "end_line": 70,
+      "raw": "수정: Codex (GPT-6) · 2026-12-15 12:59 KST · 시험 실행기의 사용자 저장소 선택 격리 계약 기록\n",
+      "id": "b000060"
+    },
+    {
+      "id": "b000061",
+      "kind": "blank",
+      "start_line": 71,
+      "end_line": 71,
+      "raw": "\n"
+    },
+    {
+      "kind": "paragraph",
+      "start_line": 72,
+      "end_line": 72,
+      "raw": "수정: Codex (GPT-6) · 2026-12-15 13:11 KST · 사용자 저장소 읽기 발견과 격리 회귀의 남은 시간 초과를 기록\n",
+      "id": "b000062"
+    },
+    {
+      "id": "b000063",
+      "kind": "blank",
+      "start_line": 73,
+      "end_line": 73,
+      "raw": "\n"
+    },
+    {
+      "kind": "paragraph",
+      "start_line": 74,
+      "end_line": 74,
+      "raw": "수정: Codex (GPT-6) · 2026-12-15 14:26 KST · 격리된 전체 세션 회귀의 재실행 결과와 이전 시간 초과를 기록\n",
+      "id": "b000064"
+    },
+    {
+      "id": "b000065",
+      "kind": "blank",
+      "start_line": 75,
+      "end_line": 75,
+      "raw": "\n"
+    },
+    {
+      "kind": "paragraph",
+      "start_line": 76,
+      "end_line": 76,
+      "raw": "수정: Codex (GPT-6) · 2026-12-15 23:10 KST · 중계 주소가 있는 최신 증명의 재사용과 누락 주소 재탐색 계약을 기록\n",
+      "id": "b000066"
+    },
+    {
+      "id": "b000067",
+      "kind": "blank",
+      "start_line": 77,
+      "end_line": 77,
+      "raw": "\n"
+    },
+    {
+      "id": "b000068",
+      "kind": "heading",
+      "start_line": 78,
+      "end_line": 78,
+      "raw": "## 작성·변경 기록\n",
+      "level": 2,
+      "title": "작성·변경 기록"
+    },
+    {
+      "id": "b000069",
+      "kind": "blank",
+      "start_line": 79,
+      "end_line": 79,
+      "raw": "\n"
+    },
+    {
+      "kind": "list",
+      "start_line": 80,
+      "end_line": 87,
+      "raw": "- 변경: Codex | 2026-12-15T01:37:37+09:00 | 인증된 최초 병합의 내구성 및 계정 중계 발견을 기록.\n- 변경: Codex | 2026-12-15T02:20:44+09:00 | 중계 탐색의 실패 재시도, 주기적 갱신과 중단 조건을 기록.\n- 변경: Codex | 2026-12-15T12:15:00+09:00 | 복원된 계정의 온라인 검증, 장애 후 재시도와 회귀 시험을 기록한다.\n- 변경: Codex | 2026-12-15T12:25:35+09:00 | 실제 커밋한 암호문을 기준으로 자체 변경과 외부 변경을 구분하는 계약을 기록한다.\n- 변경: Codex | 2026-12-15T12:59:33+09:00 | 회귀 시험의 저장소 선택과 공유 루트를 임시 자원에 격리한다.\n- 변경: Codex | 2026-12-15T13:11:23+09:00 | 실사용 경로 읽기 중단 및 격리 후 세션 회귀의 미해결 시간 초과를 기록한다.\n- 변경: Codex | 2026-12-15T14:26:46+09:00 | 전체 26개 세션 사례의 재실행 결과와 이전 실패의 검증 한계를 기록한다.\n- 변경: Codex | 2026-12-15T23:10:00+09:00 | 중계 응답 재사용 조건과 누락 주소 재탐색의 실패 및 수정 검증을 기록한다.\n",
+      "items": [
+        {
+          "marker": "-",
+          "text": "변경: Codex | 2026-12-15T01:37:37+09:00 | 인증된 최초 병합의 내구성 및 계정 중계 발견을 기록.",
+          "checked": null
+        },
+        {
+          "marker": "-",
+          "text": "변경: Codex | 2026-12-15T02:20:44+09:00 | 중계 탐색의 실패 재시도, 주기적 갱신과 중단 조건을 기록.",
+          "checked": null
+        },
+        {
+          "marker": "-",
+          "text": "변경: Codex | 2026-12-15T12:15:00+09:00 | 복원된 계정의 온라인 검증, 장애 후 재시도와 회귀 시험을 기록한다.",
+          "checked": null
+        },
+        {
+          "marker": "-",
+          "text": "변경: Codex | 2026-12-15T12:25:35+09:00 | 실제 커밋한 암호문을 기준으로 자체 변경과 외부 변경을 구분하는 계약을 기록한다.",
+          "checked": null
+        },
+        {
+          "marker": "-",
+          "text": "변경: Codex | 2026-12-15T12:59:33+09:00 | 회귀 시험의 저장소 선택과 공유 루트를 임시 자원에 격리한다.",
+          "checked": null
+        },
+        {
+          "marker": "-",
+          "text": "변경: Codex | 2026-12-15T13:11:23+09:00 | 실사용 경로 읽기 중단 및 격리 후 세션 회귀의 미해결 시간 초과를 기록한다.",
+          "checked": null
+        },
+        {
+          "marker": "-",
+          "text": "변경: Codex | 2026-12-15T14:26:46+09:00 | 전체 26개 세션 사례의 재실행 결과와 이전 실패의 검증 한계를 기록한다.",
+          "checked": null
+        },
+        {
+          "marker": "-",
+          "text": "변경: Codex | 2026-12-15T23:10:00+09:00 | 중계 응답 재사용 조건과 누락 주소 재탐색의 실패 및 수정 검증을 기록한다.",
+          "checked": null
+        }
+      ],
+      "id": "b000070"
     }
   ],
   "outline": [
@@ -256,6 +593,38 @@
       "title": "WAL 읽기와 파일 변경 잠금",
       "anchor": "wal-읽기와-파일-변경-잠금",
       "start_line": 22
+    },
+    {
+      "block_id": "b000032",
+      "parent_id": "b000001",
+      "level": 2,
+      "title": "계정으로 인증된 데스크톱의 최초 병합",
+      "anchor": "계정으로-인증된-데스크톱의-최초-병합",
+      "start_line": 39
+    },
+    {
+      "block_id": "b000042",
+      "parent_id": "b000001",
+      "level": 2,
+      "title": "회귀 시험의 저장소 격리",
+      "anchor": "회귀-시험의-저장소-격리",
+      "start_line": 49
+    },
+    {
+      "block_id": "b000050",
+      "parent_id": "b000001",
+      "level": 2,
+      "title": "현재 실행에서의 중계 증명 재사용",
+      "anchor": "현재-실행에서의-중계-증명-재사용",
+      "start_line": 57
+    },
+    {
+      "block_id": "b000068",
+      "parent_id": "b000001",
+      "level": 2,
+      "title": "작성·변경 기록",
+      "anchor": "작성변경-기록",
+      "start_line": 78
     }
   ],
   "indexes": {
@@ -289,19 +658,111 @@
         "context": "paragraph"
       },
       {
-        "block_id": "b000021",
+        "block_id": "b000022",
         "line": 29,
         "text": "동기화 삭제에서 빈 디렉터리에 남은 `.iisacc-temporary.lock`은 사용자 콘텐츠로 판정하지 않는다. 실제 제거는 기존 ConfinedFiles 경로를 사용하여 빈 일반 파일·단일 링크·배타 잠금을 검증하고 안정된 잠금 inode를 보존한 채 디렉터리를 분리한다. 다른 사용자 파일이나 활성 작성자는 계속 삭제를 막는다. Synchronizer 회귀 검사는 유휴 잠금 파일이 있는 디렉터리 삭제를 검사한다.",
+        "basis": "lexical_match",
+        "context": "paragraph"
+      },
+      {
+        "block_id": "b000024",
+        "line": 31,
+        "text": "변경 없는 파일 순회와 이미 삭제된 항목의 재확인, 빈 네임스페이스 페이지 확인은 읽기 경로로 처리한다. 변경이 있을 때만 작업 잠금을 취득하고 파일 상태를 다시 검사한 뒤 기존 FULL 동기화 트랜잭션을 수행한다. 빈 페이지도 기존 권한·해시·커서 검증을 그대로 거친다. 회귀 검사는 외부 작업 잠금이 유지된 상태의 무변경 순회와 빈 페이지 확인, 잘못된 권한 거부를 검증한다.",
+        "basis": "lexical_match",
+        "context": "paragraph"
+      },
+      {
+        "block_id": "b000028",
+        "line": 35,
+        "text": "반복 핸드셰이크의 mirror.json 내용이 이미 동일하면 기존 파일과 수정 시각을 보존한다. 바인딩 파일이 없거나 내용이 달라졌을 때만 기존 원자적 저장을 수행한다. 잠금·호스트 검증·복구 절차는 유지하며, 회귀 검사는 반복 바인딩의 무쓰기 동작과 사라진 바인딩 파일의 복구를 검사한다.",
+        "basis": "lexical_match",
+        "context": "paragraph"
+      },
+      {
+        "block_id": "b000034",
+        "line": 41,
+        "text": "호출자가 `Controller::setMergeInitialLocalFiles(true)`를 설정하고 인증 계정의 호스트 ID와 컨테이너 ID를 명시한 최초 연결에서만 독립 데스크톱의 기존 파일을 변경 제안으로 보존한다. 원격 스냅샷을 받기 전에 로컬 파일을 스캔하고 `initialScan` 완료를 저널에 기록하여, 중단 후 일부만 받은 스냅샷을 로컬 삭제로 다시 해석하지 않는다. 충돌의 최종 확정은 호스트가 담당한다. 이미 바인딩된 호스트를 교체할 때와 정책을 사용하지 않는 소비자에게는 기존 분리 복구 정책을 유지한다.",
+        "basis": "lexical_match",
+        "context": "paragraph"
+      },
+      {
+        "block_id": "b000038",
+        "line": 45,
+        "text": "암호화된 캐시에서 복원된 로그인은 오프라인 계정 상태를 제공하지만 현재 실행에서 서버가 검증한 것으로 간주하지 않는다. 네트워크 소유자가 관리형 중계 발견을 활성화하면 계정 세션을 온라인으로 검증한 뒤 새로운 페어링 응답에서 중계 주소를 발견한다. 서버에 일시적으로 연결할 수 없으면 기존 LAN 증명을 유지하고 60초 뒤 다시 검증하며, 중지하거나 로그아웃하면 재시도를 중단한다. 저장 세션의 자동 발견과 장애 복구는 `restoredAccountVerifiesBeforeManagedRelayDiscovery`, `restoredAccountRetriesManagedRelayVerification`에서 격리된 계정 서버로 검사한다.",
+        "basis": "lexical_match",
+        "context": "paragraph"
+      },
+      {
+        "block_id": "b000040",
+        "line": 47,
+        "text": "그룹 세션 저장소는 인스턴스가 실제로 커밋한 암호문과 세대의 해시를 메모리에 기록한다. `ownsRecordRevision()`은 정확히 일치하는 자신 소유 리비전만 확인하며, 다른 프로세스가 같은 평문을 다시 저장한 경우도 암호문이 달라 외부 변경으로 구별한다. 제거·폐기된 기록은 소유한 리비전으로 간주하지 않는다. 이 조회에는 복호화 키나 계정 자격 증명을 사용하지 않는다.",
+        "basis": "lexical_match",
+        "context": "paragraph"
+      },
+      {
+        "block_id": "b000046",
+        "line": 53,
+        "text": "2026-12-15 격리 회귀에서 실행기 계약 검사 6건과 개별 계정·리비전 시험은 통과했다. 전체 세션의 26개 사례 중 하나는 최초 미리보기 요청이 약 4.96초 걸려 5초 초기 동기화 기한을 넘겼다. 앞서 실패한 LAN·중계 3개 사례는 각각 별도 실행했을 때 통과했으나 전체 세션 회귀 성공으로 간주하지 않는다.",
+        "basis": "lexical_match",
+        "context": "paragraph"
+      },
+      {
+        "block_id": "b000048",
+        "line": 55,
+        "text": "이후 저장된 서버 사례의 별도 실행은 통과했다. 전체 회귀의 다음 실행은 CTest의 300초 제한에 도달했고, 제품 빌드가 끝난 뒤 다시 실행한 전체 회귀는 270.13초에 26개 사례 모두 통과했다. 이전 지연과 시간 초과의 원인은 확정하지 않는다. 결과는 [전체 회귀 로그](../build/society-relay-session-quiet-retry-20261215.log)와 [이전 시간 초과 로그](../build/society-relay-session-retry-20261215.log)에서 구분한다. 격리 전 중단한 실행의 전체 쓰기 여부는 사전 스냅샷이 없어 확정할 수 없다.",
+        "basis": "lexical_match",
+        "context": "paragraph"
+      },
+      {
+        "block_id": "b000052",
+        "line": 59,
+        "text": "현재 프로세스에서 온라인으로 확인했고 중계 주소가 포함된 유효한 v2 페어링 응답은 발견을 켤 때 다시 요청하지 않는다. 단조 시계로 잰 나이를 사용하여 기존 15분 갱신 주기의 남은 시간만 기다린다. 응답에 중계 주소가 없으면 그 사이 새로 배포된 중계를 놓치지 않도록 발견 활성화 시 서버에 다시 요청한다. 실패의 60초 재시도, 복원 계정의 온라인 검증, 일시 중지와 로그아웃 시 중단은 유지한다.",
+        "basis": "lexical_match",
+        "context": "paragraph"
+      },
+      {
+        "block_id": "b000054",
+        "line": 61,
+        "text": "주소가 없는 응답까지 재사용한 첫 구현은 뒤늦게 생긴 중계의 발견을 지연했고 제품 회귀에서 실패했다. 주소 존재 조건을 추가하고 누락 주소의 재탐색을 검사한 뒤 관련 Helper 시험 8건이 통과했다. [관련 시험 로그](../build/managed-relay-advertisement-tests-20261215.log)와 [수정 전 실패 로그](../build/managed-relay-missing-advertisement-red-20261215.log)를 구분해 보존한다.",
         "basis": "lexical_match",
         "context": "paragraph"
       }
     ],
     "commands": [],
-    "links": [],
+    "links": [
+      {
+        "block_id": "b000048",
+        "label": "전체 회귀 로그",
+        "target": "../build/society-relay-session-quiet-retry-20261215.log",
+        "kind": "relative",
+        "line": 55
+      },
+      {
+        "block_id": "b000048",
+        "label": "이전 시간 초과 로그",
+        "target": "../build/society-relay-session-retry-20261215.log",
+        "kind": "relative",
+        "line": 55
+      },
+      {
+        "block_id": "b000054",
+        "label": "관련 시험 로그",
+        "target": "../build/managed-relay-advertisement-tests-20261215.log",
+        "kind": "relative",
+        "line": 61
+      },
+      {
+        "block_id": "b000054",
+        "label": "수정 전 실패 로그",
+        "target": "../build/managed-relay-missing-advertisement-red-20261215.log",
+        "kind": "relative",
+        "line": 61
+      }
+    ],
     "tables": []
   },
   "provenance": {
-    "generator": "workspace-docs",
+    "generator": "codex-document-projection",
     "version": "1.0.0",
     "profile": "lossless-blocks-v1",
     "derived": true

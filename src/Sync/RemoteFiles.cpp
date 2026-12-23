@@ -1,31 +1,49 @@
 #include <iiFileProviderDevice.h>
+#include <iiFileProviderNativeDevice.h>
 #include "RemoteFiles.h"
 #include "FilePresentation_p.h"
 #include <SharedStorage.h>
 #include <QJsonArray>
 #include <QThread>
 #include <atomic>
-#include <optional>
 #ifdef Q_OS_WIN
 #include "ConfinedFiles.h"
-#include <TemporaryLease.h>
-#include <QUuid>
 #endif
 
 namespace iiSocietyHelper::Sync {
-#ifdef Q_OS_WIN
 namespace {
+// Publication and metadata registration are separate effects. Once a write
+// is published, keep its destination and identify it so the caller can inspect
+// the file instead of assuming that retrying a create-only write is safe.
+QJsonObject receivedButIndexFailed(const QString &path) {
+    return {{"ok", false}, {"error", "received_but_index_failed"}, {"path", path}};
+}
 QJsonObject fileError(const QString &error) { return {{"ok", false}, {"error", error}}; }
+// Both platform backends expose the same public Files namespace. In particular,
+// their listing cursors must never make internal names available to a caller.
 bool sharePath(const QString &path) {
     if (path.size() > 3500 || !path.isValidUtf16() || iiFileProvider::Directory::isAbsolutePath(path)
         || path.contains('\\') || path.contains(':') || path.contains(QChar::Null)) return false;
     if (path.isEmpty()) return true;
     if (detail::providerControlPath(path)) return false;
     for (const auto &part : path.split('/'))
-        if (part.isEmpty() || part == "." || part == ".." || part.startsWith(".iiwebserver-") || part.startsWith(".society-")
-            || part == ".iisacc-temporary.lock") return false;
+        if (part.isEmpty() || part == "." || part == ".." || detail::indexControlName(part)) return false;
     return true;
 }
+// Reads retain their existing Files-relative limit. New files and directories
+// must also fit the replica's logical path including the Files section key.
+bool shareCreationPath(const QJsonObject &request) {
+    const auto operation = request.value("op").toString();
+    if (operation != "write" && operation != "mkdir") return true;
+    const auto path = request.value("path").toString();
+    if (!detail::publicSyncOrdinaryPathLength(path)) return false;
+    const auto logical = iiSocietyContainer::storeSectionKey(iiSocietyContainer::StoreSection::Files)
+        + '/' + path;
+    return detail::publicSyncOrdinaryPathLength(logical);
+}
+}
+#ifdef Q_OS_WIN
+namespace {
 // The generic ServerHost FileShare is POSIX-only. Society's Windows Files
 // projection uses the same native confinement as its full-container replica,
 // without making the transport SDK depend on Society or exposing other sections.
@@ -71,18 +89,10 @@ QJsonObject windowsFiles(detail::ConfinedFiles &files, const QJsonObject &reques
         if (!data.isString() || data.toString().size() > ((iiWebServer::FileShare::ChunkBytes + 2) / 3) * 4) return fileError("invalid_data");
         const auto decoded = QByteArray::fromBase64Encoding(data.toString().toLatin1(), QByteArray::AbortOnBase64DecodingErrors);
         if (!decoded || decoded.decoded.size() > iiWebServer::FileShare::ChunkBytes) return fileError("invalid_data");
-        const auto temporary = ".society-sync/uploads/" + QUuid::createUuid().toString(QUuid::WithoutBraces);
-        if (!files.mkdir(".society-sync/uploads")) return fileError("write_failed_or_exists");
-        std::optional<iiFileProvider::TemporaryLease> temporaryLease;
-        try {
-            temporaryLease.emplace(std::filesystem::path(iiFileProvider::Directory(files.root).filePath(".society-sync/uploads").toStdU16String()),
-                iiFileProvider::TemporaryLease::Mode::Shared);
-        } catch (...) { return fileError("temporary_area_unavailable"); }
-        if (!temporaryLease->locked()) return fileError("temporary_area_unavailable");
-        const bool saved = files.append(temporary, 0, decoded.decoded)
-            && files.preserve(temporary, native); // A native no-replace hard link publishes the complete file.
-        const bool removed = files.remove(temporary);
-        if (!saved || !removed) return fileError("write_failed_or_exists");
+        // Use the same pinned, no-replace publication as chunked uploads.
+        // Its cleanup cannot turn a file already published into a failed write.
+        auto upload = files.beginUpload(native);
+        if (!upload || !upload->append(decoded.decoded) || !upload->publish()) return fileError("write_failed_or_exists");
         return {{"ok", true}, {"size", QString::number(decoded.decoded.size())}};
     }
     return fileError("unsupported_operation");
@@ -98,20 +108,36 @@ iiWebServer::RequestHandler filesHandler(const QString &container) {
     if (!files->open(pinned.drive().rootPath())) return [](const auto &, const auto &) { return fileError("container_unavailable"); };
     return [files, pinned](const auto &, const auto &message) {
         if (!pinned.drive().isReady()) return fileError("container_unavailable");
+        if (!shareCreationPath(message)) return fileError("invalid_path");
         auto result = windowsFiles(*files, message);
         if (result.value("ok").toBool() && message.value("op") == "write") {
             QString error;
-            if (!pinned.recordFile(iiSocietyContainer::StoreSection::Files, message.value("path").toString(), &error)) return fileError(error);
+            const auto path = message.value("path").toString();
+            if (!pinned.recordFile(iiSocietyContainer::StoreSection::Files, path, &error)) return receivedButIndexFailed(path);
         }
         return result;
     };
 #else
     const auto share = std::make_shared<iiWebServer::FileShare>(pinned.filePath(iiSocietyContainer::StoreSection::Files), [pinned] { return pinned.drive().isValid(); });
     return [share, pinned](const auto &, const auto &message) {
+        const auto path = message.value("path").toString();
+        if ((message.contains("path") && !message.value("path").isString()) || !sharePath(path))
+            return fileError("invalid_path");
+        if (!shareCreationPath(message)) return fileError("invalid_path");
         auto result = share->handle(message);
+        if (message.value("op") == "list" && result.value("ok").toBool() && result.value("entries").isArray()) {
+            QJsonArray visible;
+            for (const auto &value : result.value("entries").toArray()) {
+                const auto entry = value.toObject();
+                if (entry.value("name").isString() && sharePath(entry.value("name").toString())) visible.append(value);
+            }
+            // Keep the underlying cursor: it counts raw entries, not the
+            // filtered page, and is still needed when an entire page is private.
+            result.insert("entries", visible);
+        }
         if (result.value("ok").toBool() && message.value("op") == "write") {
             QString error;
-            if (!pinned.recordFile(iiSocietyContainer::StoreSection::Files, message.value("path").toString(), &error)) return QJsonObject{{"ok", false}, {"error", error}};
+            if (!pinned.recordFile(iiSocietyContainer::StoreSection::Files, path, &error)) return receivedButIndexFailed(path);
         }
         return result;
     };
@@ -124,33 +150,67 @@ class DownloadWorker final : public QObject {
 public:
     std::shared_ptr<std::atomic_bool> cancelled;
     std::unique_ptr<iiFileProvider::SaveFile> file;
+    std::unique_ptr<iiFileProvider::native::AtomicSave> newFile;
+    bool exclusive = false;
+    QString target;
     void open(const QString &path) {
         if (*cancelled) return;
-        file = std::make_unique<iiFileProvider::SaveFile>(path);
-        file->setDirectWriteFallback(false);
-        const bool ok = file->open(QIODevice::WriteOnly);
+        target = path;
+        bool ok = false;
+        if (exclusive) {
+            try {
+                newFile = std::make_unique<iiFileProvider::native::AtomicSave>();
+                newFile->open(std::filesystem::path(path.toStdU16String()));
+                ok = true;
+            } catch (...) { newFile.reset(); }
+        } else {
+            file = std::make_unique<iiFileProvider::SaveFile>(path);
+            file->setDirectWriteFallback(false);
+            ok = file->open(QIODevice::WriteOnly);
+        }
         if (!*cancelled) emit opened(ok);
     }
     void write(const QJsonObject &result, qint64 received, qint64 expected, const QString &version) {
         if (*cancelled) return;
         const auto fail = [this](const QString &error) { emit stored(0, {}, error); };
-        const auto decoded = QByteArray::fromBase64Encoding(result.value("data").toString().toLatin1(), QByteArray::AbortOnBase64DecodingErrors);
+        // Validate the wire representation before decoding. In particular,
+        // an absent/non-string value must not be interpreted as a valid empty
+        // file, and an oversized encoded chunk must not allocate its decoded
+        // form before the advertised per-request limit is enforced.
+        const auto data = result.value("data"), eof = result.value("eof");
+        if (!data.isString() || !eof.isBool()) {
+            fail(RemoteFiles::tr("The file changed or the transfer is incomplete.")); return;
+        }
+        const auto encoded = data.toString();
+        constexpr auto MaximumEncodedBytes = ((iiWebServer::FileShare::ChunkBytes + 2) / 3) * 4;
+        if (encoded.size() > MaximumEncodedBytes) {
+            fail(RemoteFiles::tr("The file changed or the transfer is incomplete.")); return;
+        }
+        const auto decoded = QByteArray::fromBase64Encoding(encoded.toLatin1(), QByteArray::AbortOnBase64DecodingErrors);
         bool validOffset, validSize;
         const auto offset = result.value("offset").toString().toLongLong(&validOffset);
         const auto size = result.value("size").toString().toLongLong(&validSize);
         if (!decoded || !validOffset || !validSize || offset != received || size != expected || result.value("version").toString() != version
             || decoded.decoded.size() > iiWebServer::FileShare::ChunkBytes || decoded.decoded.size() > expected - received
-            || (decoded.decoded.isEmpty() && received != expected) || !file
-            || file->write(decoded.decoded) != decoded.decoded.size()) {
+            || (decoded.decoded.isEmpty() && received != expected) || (!file && !newFile)) {
+            fail(RemoteFiles::tr("The file changed or the transfer is incomplete.")); return;
+        }
+        qint64 written = -1;
+        try {
+            written = newFile ? newFile->device().write(decoded.decoded.constData(), decoded.decoded.size())
+                              : file->write(decoded.decoded);
+        } catch (...) { written = -1; }
+        if (written != decoded.decoded.size()) {
             fail(RemoteFiles::tr("The file changed or the transfer is incomplete.")); return;
         }
         received += decoded.decoded.size();
         if (*cancelled) return;
-        if (result.value("eof").toBool()) {
+        if (eof.toBool()) {
             if (received != expected) { fail(RemoteFiles::tr("The transfer ended before the file was complete.")); return; }
-            const auto destination = QUrl::fromLocalFile(file->fileName());
-            if (!file->commit()) { fail(RemoteFiles::tr("The downloaded file could not be saved.")); return; }
-            file.reset(); emit stored(received, destination, {}); return;
+            const auto destination = QUrl::fromLocalFile(target);
+            const bool committed = newFile ? newFile->commit(false).succeeded : file->commit();
+            if (!committed) { fail(RemoteFiles::tr("The downloaded file could not be saved; the destination may already exist.")); return; }
+            file.reset(); newFile.reset(); emit stored(received, destination, {}); return;
         }
         if (received == expected) { fail(RemoteFiles::tr("The host returned an invalid end-of-file marker.")); return; }
         emit stored(received, {}, {});
@@ -164,8 +224,8 @@ public:
     QThread *thread = new QThread;
     DownloadWorker *worker = new DownloadWorker;
     std::shared_ptr<std::atomic_bool> cancelled = std::make_shared<std::atomic_bool>(false);
-    Download() {
-        worker->cancelled = cancelled; worker->moveToThread(thread);
+    explicit Download(bool exclusive) {
+        worker->cancelled = cancelled; worker->exclusive = exclusive; worker->moveToThread(thread);
         thread->setObjectName("iiSocietyHelper::Sync-download");
         QObject::connect(thread, &QThread::finished, worker, &QObject::deleteLater);
         QObject::connect(thread, &QThread::finished, thread, &QObject::deleteLater);
@@ -173,7 +233,7 @@ public:
     }
     ~Download() {
         *cancelled = true;
-        QMetaObject::invokeMethod(worker, [w = worker] { w->file.reset(); QThread::currentThread()->quit(); });
+        QMetaObject::invokeMethod(worker, [w = worker] { w->file.reset(); w->newFile.reset(); QThread::currentThread()->quit(); });
     }
 };
 RemoteFiles::RemoteFiles(RequestSender sender, QObject *parent) : QObject(parent), m_send(std::move(sender)) {}
@@ -187,16 +247,29 @@ void RemoteFiles::reset() {
 }
 void RemoteFiles::browse(const QString &host, const QString &path, const QString &cursor) {
     if (busy()) return;
-    m_host = host; m_path = path; m_cursor.clear(); m_operation = "list";
-    if (cursor.isEmpty()) m_entries.clear();
-    QJsonObject request{{"op", "list"}, {"path", path}}; if (!cursor.isEmpty()) request.insert("cursor", cursor);
-    m_request = this->request(host, request); emit entriesChanged(); emit stateChanged();
+    // Only the exact continuation of the currently displayed listing may
+    // append to it or forward its cursor. A different host, path or cursor
+    // starts at the first page. Keep a valid cursor until a successful reply
+    // so a rejected or failed request can be retried without losing pages.
+    const bool continuation = !cursor.isEmpty() && host == m_host && path == m_path && cursor == m_cursor;
+    m_host = host; m_path = path; m_operation = "list"; m_status.clear(); m_transport.clear();
+    if (!continuation) { m_entries.clear(); m_cursor.clear(); }
+    QJsonObject request{{"op", "list"}, {"path", path}}; if (continuation) request.insert("cursor", cursor);
+    m_request = this->request(host, request); emit entriesChanged();
+    if (m_request.isEmpty()) { fail(tr("The file request failed.")); return; }
+    emit stateChanged();
 }
 void RemoteFiles::download(const QString &path, const QUrl &destination) {
+    beginDownload(path, destination, false);
+}
+void RemoteFiles::downloadNew(const QString &path, const QUrl &destination) {
+    beginDownload(path, destination, true);
+}
+void RemoteFiles::beginDownload(const QString &path, const QUrl &destination, bool exclusive) {
     if (busy() || m_host.isEmpty()) return;
     if (!destination.isLocalFile() || !iiFileProvider::Directory::isAbsolutePath(destination.toLocalFile())) { fail(tr("Choose a local destination file.")); return; }
     m_downloadPath = path; m_received = 0; m_operation = "opening";
-    m_download = std::make_unique<Download>();
+    m_download = std::make_unique<Download>(exclusive);
     const auto cancelled = m_download->cancelled;
     connect(m_download->worker, &DownloadWorker::opened, this, [this, cancelled](bool ok) {
         if (*cancelled) return;
@@ -230,6 +303,12 @@ void RemoteFiles::receive(const QString &id, const QJsonObject &result, const QS
     m_request.clear(); m_transport = transport;
     if (!result.value("ok").toBool()) { fail(result.value("error").toString(tr("The file request failed."))); return; }
     if (m_operation == "list") {
+        // A malformed successful response must not advance the continuation
+        // or turn an incomplete page into a completed listing.
+        if (!result.value("entries").isArray()
+            || (result.contains("nextCursor") && !result.value("nextCursor").isString())) {
+            fail(tr("The host returned an invalid file listing.")); return;
+        }
         m_entries.append(result.value("entries").toArray().toVariantList()); m_cursor = result.value("nextCursor").toString();
         m_status = tr("Files on your device."); emit entriesChanged(); emit stateChanged(); return;
     }

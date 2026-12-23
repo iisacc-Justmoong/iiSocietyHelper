@@ -20,6 +20,9 @@ public:
     // Society interactive clients use MetadataFirst.
     enum class ContentPolicy { FullReplica, MetadataFirst };
     bool setContentPolicy(ContentPolicy policy);
+    // Applies only to the first join of an explicitly authenticated account
+    // host. Existing host replacements retain the established recovery policy.
+    bool setMergeInitialLocalFiles(bool enabled);
     // Bound memory and outstanding chunk requests. Negotiated down to one for
     // older hosts; may only change while idle. TCP preserves upload order.
     bool setTransferWindow(int chunks);

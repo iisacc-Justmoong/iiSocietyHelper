@@ -204,6 +204,10 @@ public:
     Q_INVOKABLE QVariantMap searchFiles(const QVariantMap &request = {});
     Q_INVOKABLE QVariantList fileJournal(const QString &afterSequence = {}, int limit = 128,
         const QString &objectKey = {});
+    /// Return committed metadata revisions for one resident file without
+    /// retaining its native contents. The caller owns paging and I/O scheduling.
+    Q_INVOKABLE QVariantList fileMetadataHistory(const QString &sectionKey, const QString &relativePath,
+        const QString &afterRevision = {}, int limit = 256);
     Q_INVOKABLE QVariantList workSessions(const QString &afterSequence = {}, int limit = 64);
     Q_INVOKABLE bool setFileMetadata(const QString &sectionKey, const QString &relativePath, const QVariantMap &metadata);
     // Typed native ontology edits use the same provider session and CAS contract.

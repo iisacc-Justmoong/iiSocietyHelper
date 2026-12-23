@@ -15,6 +15,8 @@ public:
     QList<QByteArray> headers;
     int status = 200;
     int pairingVersion = 2;
+    QString relayPath;
+    quint16 relayPort = 0;
     bool hang = false;
     QJsonObject profile;
     AccountServer() {
@@ -34,6 +36,17 @@ public:
                         if (line.toLower().startsWith("content-length:")) length = line.mid(15).trimmed().toInt();
                     if (bytes.size() < offset + 4 + length) return;
                     socket->setProperty("handled", true);
+                    if (relayPort && bytes.startsWith("GET " + relayPath.toUtf8() + " ")) {
+                        // The synthetic account origin forwards only the test
+                        // WebSocket path to its isolated loopback relay.
+                        auto *upstream = new QTcpSocket(socket);
+                        connect(upstream, &QTcpSocket::connected, upstream, [upstream, bytes] { upstream->write(bytes); });
+                        connect(upstream, &QTcpSocket::readyRead, socket, [upstream, socket] { socket->write(upstream->readAll()); });
+                        connect(socket, &QTcpSocket::readyRead, upstream, [socket, upstream] { upstream->write(socket->readAll()); });
+                        connect(upstream, &QTcpSocket::disconnected, socket, &QTcpSocket::disconnectFromHost);
+                        upstream->connectToHost(QHostAddress::LocalHost, relayPort);
+                        return;
+                    }
                     const auto wire = QJsonDocument::fromJson(bytes.mid(offset + 4, length)).object();
                     if (!bytes.startsWith("POST /Account/GraphQL ") || !wire.value("query").toString().contains("appSession(input: $input)")) {
                         socket->write("HTTP/1.1 400 Bad Request\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
@@ -73,6 +86,7 @@ public:
                                 proof.insert("refreshAt", QDateTime::currentDateTimeUtc().addSecs(200).toString(Qt::ISODate));
                             proof.insert("deviceId", input.value("device").toObject().value("id"));
                             proof.insert("sessionId", QString(32, 'a'));
+                            if (!relayPath.isEmpty()) proof.insert("relayEndpoint", relayPath);
                             payload = {{"pairing", proof}}; cookies.clear();
                         }
                     }

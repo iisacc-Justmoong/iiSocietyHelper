@@ -135,6 +135,30 @@ public:
         DeliveryStore privateStore; CTEST_CHECK(privateStore.open(privateDirectory));
         CTEST_CHECK(privateStore.receivePending() > 0);
     }
+    void privateRuntimeRejectsRedirectsAndDamagedPackages()
+    {
+        QTemporaryDir parent(society_test::root(QString::fromUtf8(HELPER_TEST_DIRECTORY)) + "/runtime-boundary-XXXXXX");
+        const auto package = parent.filePath("selected.societycontainer");
+        const auto outside = parent.filePath("outside");
+        CTEST_CHECK(parent.isValid() && QDir().mkdir(package) && QDir().mkdir(outside));
+        CTEST_CHECK(iiSocietyContainer::SocietyDrive::create(package));
+        const auto runtime = package + "/.society-runtime";
+        const auto privateDirectory = runtime + "/helpers/missing-tail";
+        DeliveryStore valid; CTEST_CHECK(valid.open(privateDirectory)); valid.close();
+        DeliveryStore escaped; CTEST_CHECK(!escaped.open(runtime + "/../Files/outside"));
+#if defined(Q_OS_UNIX)
+        CTEST_CHECK(QFile::link(outside, runtime + "/redirect"));
+        DeliveryStore redirected; CTEST_CHECK(!redirected.open(runtime + "/redirect/transport"));
+        CTEST_CHECK(!QFileInfo::exists(outside + "/transport"));
+        const auto alias = parent.filePath("alias.societycontainer");
+        CTEST_CHECK(QFile::link(package, alias));
+        DeliveryStore aliasStore; CTEST_CHECK(!aliasStore.open(alias + "/.society-runtime/helpers/alias"));
+#endif
+        QFile manifest(package + "/.society-drive.json");
+        CTEST_CHECK(manifest.open(QIODevice::WriteOnly | QIODevice::Truncate));
+        CTEST_CHECK(manifest.write("invalid") == 7); manifest.close();
+        DeliveryStore damaged; CTEST_CHECK(!damaged.open(privateDirectory));
+    }
     void queueSurvivesSenderAndReceiverRestarts()
     {
         QTemporaryDir root((society_test::root(QString::fromUtf8(HELPER_TEST_DIRECTORY)) + QStringLiteral("/delivery-XXXXXX")));
@@ -257,6 +281,7 @@ int main(int argc, char** argv)
     runner.run("firstSchemaCreationStillRequiresItsInitializationLease", [&] { std::cout << "running firstSchemaCreationStillRequiresItsInitializationLease\n" << std::flush; tests.firstSchemaCreationStillRequiresItsInitializationLease(); });
     runner.run("unsupportedSchemaIsNotAcceptedByReadyOpen", [&] { std::cout << "running unsupportedSchemaIsNotAcceptedByReadyOpen\n" << std::flush; tests.unsupportedSchemaIsNotAcceptedByReadyOpen(); });
     runner.run("localMessagesNeverLiveInsideAReplicatedDrive", [&] { std::cout << "running localMessagesNeverLiveInsideAReplicatedDrive\n" << std::flush; tests.localMessagesNeverLiveInsideAReplicatedDrive(); });
+    runner.run("privateRuntimeRejectsRedirectsAndDamagedPackages", [&] { tests.privateRuntimeRejectsRedirectsAndDamagedPackages(); });
     runner.run("queueSurvivesSenderAndReceiverRestarts", [&] { std::cout << "running queueSurvivesSenderAndReceiverRestarts\n" << std::flush; tests.queueSurvivesSenderAndReceiverRestarts(); });
     runner.run("runningLocalQueueStopsIfItsDirectoryBecomesReplicated", [&] { std::cout << "running runningLocalQueueStopsIfItsDirectoryBecomesReplicated\n" << std::flush; tests.runningLocalQueueStopsIfItsDirectoryBecomesReplicated(); });
     runner.run("acknowledgementsNeverSkipUnreceivedOrGoBackwards", [&] { std::cout << "running acknowledgementsNeverSkipUnreceivedOrGoBackwards\n" << std::flush; tests.acknowledgementsNeverSkipUnreceivedOrGoBackwards(); });

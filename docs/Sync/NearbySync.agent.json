@@ -10,9 +10,9 @@
   },
   "source": {
     "path": "docs/Sync/NearbySync.md",
-    "sha256": "b8575ef09783e4640c2a70bb35b83e76c6947633a8014240a592a00c39bb8f49",
-    "bytes": 7808,
-    "line_count": 58,
+    "sha256": "85a148b14532d73f296c469114486f436943410032fd58be03cb3ab6b16ec4aa",
+    "bytes": 29772,
+    "line_count": 321,
     "encoding": "utf-8",
     "language": "ko"
   },
@@ -131,7 +131,7 @@
       "kind": "paragraph",
       "start_line": 22,
       "end_line": 22,
-      "raw": "Society의 `HybridDiscoveryService`가 BLE와 기존 Bonjour/NSD 후보를 `NearbyDevices`에 전달한다. 계정 필터와 페어링 정책은 두 발견 경로에서 동일하다. BLE 권한 거부·하드웨어 부재가 LAN 발견을 막지 않는다. `status()`/`statusChanged()`로 BLE 상태를 조회한다. 5초 스캔을 12초 간격으로 실행하고 최대 16개 연결 후보, 한 번에 한 GATT 연결, 6초 연결 제한을 적용한다. 앱이 실행 중일 때만 동작하며 새로운 백그라운드 실행 권한을 만들지 않는다.\n"
+      "raw": "Society의 `HybridDiscoveryService`가 BLE, Bonjour/NSD와 데스크톱 LAN 멀티캐스트 후보를 `NearbyDevices`에 전달한다. 계정 필터와 페어링 정책은 발견 경로마다 동일하다. BLE 권한 거부·하드웨어 부재가 LAN 발견을 막지 않는다. `status()`/`statusChanged()`로 BLE 상태를 조회한다. 5초 스캔을 12초 간격으로 실행하고 최대 16개 연결 후보, 한 번에 한 GATT 연결, 6초 연결 제한을 적용한다. 앱이 실행 중일 때만 동작하며 새로운 백그라운드 실행 권한을 만들지 않는다.\n"
     },
     {
       "id": "b000012",
@@ -219,7 +219,7 @@
       "kind": "paragraph",
       "start_line": 34,
       "end_line": 34,
-      "raw": "Qt 6.8.3 Bluetooth 백엔드를 사용한다. macOS/iOS는 CoreBluetooth, Android는 해당 OS Bluetooth 백엔드를 사용한다. CMake 기본값 `IISOCIETYSYNC_WITH_BLE=ON`은 Bluetooth 모듈이 없으면 구성을 실패시킨다. Bluetooth가 필요 없는 서버는 명시적으로 `OFF`로 빌드할 수 있다. Windows에서는 Qt의 peripheral 역할을 지원하지 않아 BLE 스캔과 기존 LAN 발견을 사용한다. `IISOCIETYSYNC_DISABLE_BLE=1`은 테스트·headless 환경의 라디오 사용을 끈다.\n"
+      "raw": "Qt 6.8.3 Bluetooth 백엔드를 사용한다. macOS/iOS는 CoreBluetooth, Android는 해당 OS Bluetooth 백엔드를 사용한다. CMake 기본값 `IISOCIETYHELPER_WITH_BLE=ON`은 Bluetooth 모듈이 없으면 구성을 실패시킨다. Bluetooth가 필요 없는 서버는 명시적으로 `OFF`로 빌드할 수 있다. Windows에서는 Qt의 peripheral 역할을 지원하지 않아 BLE 스캔과 LAN 발견을 사용한다. `IISOCIETYSYNC_DISABLE_BLE=1`은 테스트·headless 환경의 라디오 사용을 끈다.\n"
     },
     {
       "id": "b000024",
@@ -392,6 +392,932 @@
       "start_line": 58,
       "end_line": 58,
       "raw": "Qt -free `iiSocietyHelper::Sync.WatchPaths` 회귀는 선택 및 탐색 예산, 숨겨진 파일, 제외 트리, 심볼릭 링크 루트, 0 예산 및 취소를 포함합니다.\n"
+    },
+    {
+      "id": "b000048",
+      "kind": "blank",
+      "start_line": 59,
+      "end_line": 59,
+      "raw": "\n"
+    },
+    {
+      "id": "b000049",
+      "kind": "heading",
+      "start_line": 60,
+      "end_line": 60,
+      "raw": "## 2026-12-14 데스크톱 LAN 보조 발견\n",
+      "level": 2,
+      "title": "2026-12-14 데스크톱 LAN 보조 발견"
+    },
+    {
+      "id": "b000050",
+      "kind": "blank",
+      "start_line": 61,
+      "end_line": 61,
+      "raw": "\n"
+    },
+    {
+      "id": "b000051",
+      "kind": "paragraph",
+      "start_line": 62,
+      "end_line": 67,
+      "raw": "데스크톱의 `LanBeaconDiscovery`는 Bonjour 또는 BLE와 별도로 같은 링크의\n사설 IPv4 인터페이스에서 멀티캐스트 그룹 `239.255.42.67:45967`에 발견\n후보를 4초마다 알린다. 전송 TTL은 1이며 인터페이스와 주소 변경을 다음\n발표에서 다시 확인한다. 도착한 패킷의 송신 주소와 초대 포트를 후보로\n사용한다. 쿠키·계정 비밀키·파일 내용·파일 경로는 넣지 않지만 기기 이름과\n공개 계정 범위, 회전하는 발견 증명 등은 같은 링크에서 관찰될 수 있다.\n"
+    },
+    {
+      "id": "b000052",
+      "kind": "blank",
+      "start_line": 68,
+      "end_line": 68,
+      "raw": "\n"
+    },
+    {
+      "id": "b000053",
+      "kind": "paragraph",
+      "start_line": 69,
+      "end_line": 75,
+      "raw": "발견 레코드는 신뢰할 수 없는 입력이다. 같은 범위로 보이는 후보라도 기존\n`NearbyDevices`의 계정 HMAC 검증, 초대 검증과 TLS 인증서 지문 확인을 거쳐야\n인증된 파일 채널이 열린다. Windows에서 Bonjour 런타임 서비스가 실패해도\n멀티캐스트 그룹에 참가했다면 Bonjour만 5초 뒤 재시도하고 다른 발견 경로를\n중단하지 않는다. 사용할 수 있는 멀티캐스트 인터페이스가 없으면 기존 발견\n오류를 전달한다. 공유 네트워크의 멀티캐스트 차단이나 방화벽을 우회하지\n않으며, 기존 Windows 빌드에 이 기능이 자동으로 추가되는 것은 아니다.\n"
+    },
+    {
+      "id": "b000054",
+      "kind": "blank",
+      "start_line": 76,
+      "end_line": 76,
+      "raw": "\n"
+    },
+    {
+      "id": "b000055",
+      "kind": "paragraph",
+      "start_line": 77,
+      "end_line": 84,
+      "raw": "`LanBeaconCodec`은 네트워크 없이 입력 제한을 검사한다. 환경 변수\n`IISOCIETYHELPER_DISCOVERY_NETWORK_TEST=1`로 실행하는 `LanBeaconNetwork`,\n`LanBeaconProcesses`, `LanBeaconBonjourFailure`는 합성 계정 범위와 키를\n사용한다. 같은 Mac의 실제 LAN 소켓을 통해 서명 일치·불일치와 별도 프로세스\n발견을 확인하고, 주입한 Bonjour 실패에서 다른 경로를 중단하지 않고\n재시도하는지 검사한다. 기본 실행에서는 세 LAN 시험을 건너뛴다. macOS에서\n이 세 시험과 기존 Bonjour, 페어링, 업로드, 소켓 전송 등 관련 검사 10건이\n통과했다. Windows 제품 전체 빌드·실행과 두 물리 기기 연결은 아직 확인하지 않았다.\n"
+    },
+    {
+      "id": "b000056",
+      "kind": "blank",
+      "start_line": 85,
+      "end_line": 85,
+      "raw": "\n"
+    },
+    {
+      "id": "b000057",
+      "kind": "paragraph",
+      "start_line": 86,
+      "end_line": 92,
+      "raw": "Windows 분기의 조기 확인을 위해 `LanBeaconDiscovery.cpp`,\n`HybridDiscoveryService.cpp`, `DiscoveryFactory.cpp`,\n`DnsSdDiscoveryService.cpp`와 `tests/discovery/beacon.cpp`를 macOS의 MinGW\nWindows x86-64 대상 컴파일러와 macOS Qt 6.8.3 헤더 조합으로 각각 컴파일하고\n생성된 객체의 COFF x86-64 식별자를 확인했다. DNS-SD에는 macOS SDK 헤더를\n사용했다. 임시 객체와 헤더 링크는 검사 후 삭제했다. 이는 Windows용 Qt·SDK와\nMSVC를 사용한 전체 제품 빌드, 링크 또는 Windows 실행을 대신하지 않는다.\n"
+    },
+    {
+      "id": "b000058",
+      "kind": "blank",
+      "start_line": 93,
+      "end_line": 93,
+      "raw": "\n"
+    },
+    {
+      "id": "b000059",
+      "kind": "paragraph",
+      "start_line": 94,
+      "end_line": 99,
+      "raw": "추가로 같은 Mac의 별도 Society 데몬과 클라이언트에서 시험 전용 동적\n라이브러리로 Bonjour 등록을 각각 실패시키고 BLE를 끈 뒤, 새 Helper가 두\n프로세스에서 사용되는지 확인했다. 합성 계정·컨테이너에서 멀티캐스트로\n발견한 뒤 TLS 연결과 각 방향 700,123바이트 파일 전송이 통과했다. 실제\n기기의 Bonjour 서비스는 변경하지 않았고, 이 검사는 Windows 실행이나 두\n물리 기기의 통신을 입증하지 않는다.\n"
+    },
+    {
+      "id": "b000060",
+      "kind": "blank",
+      "start_line": 100,
+      "end_line": 100,
+      "raw": "\n"
+    },
+    {
+      "id": "b000061",
+      "kind": "heading",
+      "start_line": 101,
+      "end_line": 101,
+      "raw": "## 인증된 중복 발견 후보\n",
+      "level": 2,
+      "title": "인증된 중복 발견 후보"
+    },
+    {
+      "id": "b000062",
+      "kind": "blank",
+      "start_line": 102,
+      "end_line": 102,
+      "raw": "\n"
+    },
+    {
+      "id": "b000063",
+      "kind": "paragraph",
+      "start_line": 103,
+      "end_line": 109,
+      "raw": "같은 기기가 여러 발견 경로·주소로 보이면 유효한 계정 서명이 있는 최신\n후보를 목록과 초대 경로에서 우선한다. 같은 서비스의 미검증 광고는 아직\n유효한 인증 후보를 덮어쓰거나 그 수명을 연장하지 못한다. 후보가 128개로\n가득 찬 경우 인증된 새 후보를 위해 가장 오래된 미검증 후보를 제거할 수\n있다. 인증 후보가 없으면 기존과 같이 미검증 후보로 표시하며 자동 초대와\n인증된 연결 주소에는 사용하지 않는다. 이 정책은 계정 서명·초대·TLS 확인을\n대체하지 않으며 유효한 광고의 재전송 자체를 구별하는 수단도 아니다.\n"
+    },
+    {
+      "id": "b000064",
+      "kind": "blank",
+      "start_line": 110,
+      "end_line": 110,
+      "raw": "\n"
+    },
+    {
+      "id": "b000065",
+      "kind": "paragraph",
+      "start_line": 111,
+      "end_line": 116,
+      "raw": "`verifiedDiscoveryOutranksInvalidCopies`는 합성 계정으로 같은 주소의 변조\n광고, 다른 주소의 변조 광고, 중복 후보와 128개 상한을 검사한다. 정상\n후보가 자동 초대에 사용되고 수신측에서도 인증된 후보를 선택하는지 실제\nloopback UDP로 확인한다. 인증 후보가 사라진 후에는 미검증 후보가 남더라도\n자동 초대를 거부한다. 수정 전에는 정상 후보가 미검증 상태로 바뀌어\n회귀가 실패했고 수정 후에는 통과했다.\n"
+    },
+    {
+      "id": "b000066",
+      "kind": "blank",
+      "start_line": 117,
+      "end_line": 117,
+      "raw": "\n"
+    },
+    {
+      "id": "b000067",
+      "kind": "paragraph",
+      "start_line": 118,
+      "end_line": 129,
+      "raw": "2026-12-14 macOS 전체 빌드와 iiSDKBuilder 라이브러리 빌드·전용 스테이징,\n관련 CTest 12건이 통과했다. 세션 시험은 22개 사례를 실행했고 Bonjour와\n멀티캐스트는 합성 기기와 실제 로컬 소켓을 사용했다. 시험 프로세스가 처음에는\n호환되지 않는 설치된 SharedCanvas 라이브러리를 불러와 시작하지 못해 시험에만\n기존 호환 스테이지 경로를 지정했다. `NearbyDevices.cpp`는 macOS Qt 헤더와\nMinGW Windows x86-64 컴파일러 조합으로 COFF 객체 생성도 통과했다. 임시\n교차 컴파일 입력과 객체는 정리했다. 이는 Windows Qt·MSVC 전체 빌드나\nWindows 실행, 실제 두 기기의 전송 검증이 아니다. 13:28 KST 당시 실행\n중이던 임시 Mac 호스트에는 이 후속 변경을 적용하지 않은 상태였다.\n13:39 KST에 변경된 Helper를 포함한 별도 후보를 합성 전송으로 확인한 뒤\n유휴 상태의 Mac 호스트를 정상 전환했다. 후보 시험과 실제 호스트의 범위는\n[Society 자동 페어링 기록](../../../../Product/Society/docs/AutomaticPairing.md)을 따른다.\n"
+    },
+    {
+      "id": "b000068",
+      "kind": "blank",
+      "start_line": 130,
+      "end_line": 130,
+      "raw": "\n"
+    },
+    {
+      "id": "b000069",
+      "kind": "thematic_break",
+      "start_line": 131,
+      "end_line": 131,
+      "raw": "---\n"
+    },
+    {
+      "id": "b000070",
+      "kind": "paragraph",
+      "start_line": 132,
+      "end_line": 137,
+      "raw": "수정: Codex (GPT-6) · 2026-12-14 12:09 KST · 데스크톱 멀티캐스트 발견과 인증·검증 범위 기록\n수정: Codex (GPT-6) · 2026-12-14 12:22 KST · Bonjour 차단 상태의 합성 양방향 전송 기록\n수정: Codex (GPT-6) · 2026-12-14 12:48 KST · LAN 발견 소스의 Windows 대상 교차 컴파일 범위 기록\n수정: Codex (GPT-6) · 2026-12-14 12:50 KST · DNS-SD와 발견 테스트의 Windows 대상 객체 생성 추가\n수정: Codex (GPT-6) · 2026-12-14 13:28 KST · 인증된 중복 발견 후보 우선과 회귀 검증 기록\n수정: Codex (GPT-6) · 2026-12-14 13:43 KST · 검증된 변경의 Mac 임시 호스트 전환 기록\n"
+    },
+    {
+      "id": "b000071",
+      "kind": "blank",
+      "start_line": 138,
+      "end_line": 138,
+      "raw": "\n"
+    },
+    {
+      "id": "b000072",
+      "kind": "heading",
+      "start_line": 139,
+      "end_line": 139,
+      "raw": "## 작성·변경 기록\n",
+      "level": 2,
+      "title": "작성·변경 기록"
+    },
+    {
+      "id": "b000073",
+      "kind": "blank",
+      "start_line": 140,
+      "end_line": 140,
+      "raw": "\n"
+    },
+    {
+      "id": "b000074",
+      "kind": "list",
+      "start_line": 141,
+      "end_line": 146,
+      "raw": "- 변경: Codex | 2026-12-14T12:09:00+09:00 | Bonjour 실패 시 독립적으로 재시도하는 LAN 발견과 실제 검증 범위를 추가.\n- 변경: Codex | 2026-12-14T12:22:31+09:00 | Bonjour를 시험 프로세스에서 차단한 양방향 전송 결과와 검증 한계를 추가.\n- 변경: Codex | 2026-12-14T12:48:25+09:00 | Windows 대상 객체 생성과 전체 제품 빌드의 차이를 명시.\n- 변경: Codex | 2026-12-14T12:50:00+09:00 | Windows DNS-SD와 발견 테스트의 교차 컴파일 범위를 추가.\n- 변경: Codex | 2026-12-14T13:28:24+09:00 | 변조 광고에 대한 인증 후보 보존과 검증 범위를 기록.\n- 변경: Codex | 2026-12-14T13:43:08+09:00 | 후보 검증과 실제 Mac 임시 호스트 전환 상태를 갱신.\n",
+      "items": [
+        {
+          "marker": "-",
+          "text": "변경: Codex | 2026-12-14T12:09:00+09:00 | Bonjour 실패 시 독립적으로 재시도하는 LAN 발견과 실제 검증 범위를 추가.",
+          "checked": null
+        },
+        {
+          "marker": "-",
+          "text": "변경: Codex | 2026-12-14T12:22:31+09:00 | Bonjour를 시험 프로세스에서 차단한 양방향 전송 결과와 검증 한계를 추가.",
+          "checked": null
+        },
+        {
+          "marker": "-",
+          "text": "변경: Codex | 2026-12-14T12:48:25+09:00 | Windows 대상 객체 생성과 전체 제품 빌드의 차이를 명시.",
+          "checked": null
+        },
+        {
+          "marker": "-",
+          "text": "변경: Codex | 2026-12-14T12:50:00+09:00 | Windows DNS-SD와 발견 테스트의 교차 컴파일 범위를 추가.",
+          "checked": null
+        },
+        {
+          "marker": "-",
+          "text": "변경: Codex | 2026-12-14T13:28:24+09:00 | 변조 광고에 대한 인증 후보 보존과 검증 범위를 기록.",
+          "checked": null
+        },
+        {
+          "marker": "-",
+          "text": "변경: Codex | 2026-12-14T13:43:08+09:00 | 후보 검증과 실제 Mac 임시 호스트 전환 상태를 갱신.",
+          "checked": null
+        }
+      ]
+    },
+    {
+      "id": "b000075",
+      "kind": "blank",
+      "start_line": 147,
+      "end_line": 147,
+      "raw": "\n"
+    },
+    {
+      "id": "b000076",
+      "kind": "heading",
+      "start_line": 148,
+      "end_line": 148,
+      "raw": "## 2026-12-14 Windows Bonjour 선택적 로딩\n",
+      "level": 2,
+      "title": "2026-12-14 Windows Bonjour 선택적 로딩"
+    },
+    {
+      "id": "b000077",
+      "kind": "blank",
+      "start_line": 149,
+      "end_line": 149,
+      "raw": "\n"
+    },
+    {
+      "id": "b000078",
+      "kind": "paragraph",
+      "start_line": 150,
+      "end_line": 156,
+      "raw": "Windows Helper의 일반 DLL 가져오기에서 Bonjour를 제거했다. DNS-SD 경로를\n시작할 때 `dnssd.dll`과 필요한 함수 전체를 확인하고, DLL이나 함수가 없으면\n부분 함수표를 호출하지 않고 발견 실패를 알린다. 사용 가능한 멀티캐스트\n인터페이스가 있으면 기존 복합 발견은 그 경로를 계속 사용하고 Bonjour만\n재시도한다. 불완전한 DLL은 재시도 전에 해제하며, 진행 중인 DNS-SD 작업은\n자신의 참조를 해제할 때까지 해당 라이브러리를 유지한다. 중단된 이전 세대의\n지연 오류는 새 발견 세션에 전달하지 않는다.\n"
+    },
+    {
+      "id": "b000079",
+      "kind": "blank",
+      "start_line": 157,
+      "end_line": 157,
+      "raw": "\n"
+    },
+    {
+      "id": "b000080",
+      "kind": "paragraph",
+      "start_line": 158,
+      "end_line": 163,
+      "raw": "Windows의 DLL 검색은 실행 파일 디렉터리, 프로그램이 명시적으로 추가한\n디렉터리와 System32로 제한한다. 사용 중인 API의 검색 플래그는\n[Microsoft 설명](https://learn.microsoft.com/en-us/windows/win32/api/libloaderapi/nf-libloaderapi-loadlibraryexw)을\n따른다. macOS와 다른 기존 시스템의 DNS-SD 연결 방식은 유지한다. 발견된\n후보의 계정 증명과 TLS 인증은 그대로 필요하다. 이 변경은 새로운 Windows\n빌드에 포함되어야 하며 기존 설치본을 자동으로 바꾸지 않는다.\n"
+    },
+    {
+      "id": "b000081",
+      "kind": "blank",
+      "start_line": 164,
+      "end_line": 164,
+      "raw": "\n"
+    },
+    {
+      "id": "b000082",
+      "kind": "paragraph",
+      "start_line": 165,
+      "end_line": 169,
+      "raw": "함수 누락, 라이브러리 수명, 재시도와 이전 오류 폐기를 자동 검사했다. 별도의\nopt-in 통합 시험은 실제 DNS-SD 서비스에 비어 있는 함수표를 주입하고 합성\n계정으로 두 로컬 발견자가 서명을 확인하며 Bonjour 재시도 중 멀티캐스트를\n유지하는지 검사한다. macOS iiSDKBuilder 빌드와 발견 관련 CTest 8건이\n통과했다. 계정 세션, 원격 업로드와 소켓 전송도 통과했다.\n"
+    },
+    {
+      "id": "b000083",
+      "kind": "blank",
+      "start_line": 170,
+      "end_line": 170,
+      "raw": "\n"
+    },
+    {
+      "id": "b000084",
+      "kind": "paragraph",
+      "start_line": 171,
+      "end_line": 176,
+      "raw": "넓은 `Sync.Controller` 회귀에서는 12개 사례 중 외부 파일 이력 상태를 기다리는\n한 사례가 시간 초과되었다. 같은 단독 사례가 변경 전과 변경 후 Helper를 각각\n불러온 실행에서 동일하게 실패했다. 현재 컨테이너의 이력 계약과 시험 기대값이\n다르다는 기존 조사도 위 [동기화 문서](README.md)에 기록되어 있으나, 이것만으로\n시간 초과 원인을 확정하지는 않는다. 해당 실패를 수정하거나 시험을 교체하지\n않았다.\n"
+    },
+    {
+      "id": "b000085",
+      "kind": "blank",
+      "start_line": 177,
+      "end_line": 177,
+      "raw": "\n"
+    },
+    {
+      "id": "b000086",
+      "kind": "paragraph",
+      "start_line": 178,
+      "end_line": 181,
+      "raw": "Windows 대상 Helper와 시험 실행 파일은 교차 컴파일·링크되었다. 기존 Helper의\nPE 검사에서는 `dnssd.dll` 필수 가져오기 때문에 실패했고 새 Helper의 같은\n검사는 통과했다. 이 검사는 Windows에서의 실제 DLL 로딩이나 네트워크 실행이\n아니다. 두 물리 기기의 전송과 Windows 호스트 받기도 미검증이다.\n"
+    },
+    {
+      "id": "b000087",
+      "kind": "blank",
+      "start_line": 182,
+      "end_line": 182,
+      "raw": "\n"
+    },
+    {
+      "id": "b000088",
+      "kind": "thematic_break",
+      "start_line": 183,
+      "end_line": 183,
+      "raw": "---\n"
+    },
+    {
+      "id": "b000089",
+      "kind": "paragraph",
+      "start_line": 184,
+      "end_line": 184,
+      "raw": "수정: Codex (GPT-6) · 2026-12-14 18:20 KST · Windows Bonjour 선택적 로딩과 회귀 검증 범위 기록\n"
+    },
+    {
+      "id": "b000090",
+      "kind": "blank",
+      "start_line": 185,
+      "end_line": 185,
+      "raw": "\n"
+    },
+    {
+      "id": "b000091",
+      "kind": "heading",
+      "start_line": 186,
+      "end_line": 186,
+      "raw": "## 작성·변경 기록\n",
+      "level": 2,
+      "title": "작성·변경 기록"
+    },
+    {
+      "id": "b000092",
+      "kind": "blank",
+      "start_line": 187,
+      "end_line": 187,
+      "raw": "\n"
+    },
+    {
+      "id": "b000093",
+      "kind": "list",
+      "start_line": 188,
+      "end_line": 188,
+      "raw": "- 변경: Codex | 2026-12-14T18:20:40+09:00 | 선택적 DLL 로딩, 재시도·라이브러리 수명 시험과 기존 컨트롤러 실패를 기록.\n",
+      "items": [
+        {
+          "marker": "-",
+          "text": "변경: Codex | 2026-12-14T18:20:40+09:00 | 선택적 DLL 로딩, 재시도·라이브러리 수명 시험과 기존 컨트롤러 실패를 기록.",
+          "checked": null
+        }
+      ]
+    },
+    {
+      "id": "b000094",
+      "kind": "blank",
+      "start_line": 189,
+      "end_line": 189,
+      "raw": "\n"
+    },
+    {
+      "id": "b000095",
+      "kind": "heading",
+      "start_line": 190,
+      "end_line": 190,
+      "raw": "## 2026-12-14 데스크톱의 저장된 호스트 경로 재발견\n",
+      "level": 2,
+      "title": "2026-12-14 데스크톱의 저장된 호스트 경로 재발견"
+    },
+    {
+      "id": "b000096",
+      "kind": "blank",
+      "start_line": 191,
+      "end_line": 191,
+      "raw": "\n"
+    },
+    {
+      "id": "b000097",
+      "kind": "paragraph",
+      "start_line": 192,
+      "end_line": 195,
+      "raw": "동일 계정에 등록된 주 호스트가 아닌 데스크톱도 이전에 인증된 연결에서 저장한\n로컬 주소와 포트로 주 호스트에 새 발견 요청을 보낼 수 있다. 기기가 데스크톱을\n호스팅할 수 있다는 사실과 현재 계정의 주 호스트라는 역할은 다르다. 현재 주\n호스트 자신이나 호스트로 광고 중인 기기는 이 클라이언트 경로를 사용하지 않는다.\n"
+    },
+    {
+      "id": "b000098",
+      "kind": "blank",
+      "start_line": 196,
+      "end_line": 196,
+      "raw": "\n"
+    },
+    {
+      "id": "b000099",
+      "kind": "paragraph",
+      "start_line": 197,
+      "end_line": 203,
+      "raw": "저장된 경로는 발견을 재개하기 위한 단서일 뿐 접근 권한이 아니다. 요청과 응답은\n현재 계정 키로 서명하고 요청 난수, 만료 시각, 송신 주소와 포트, 주 호스트 ID를\n검사한다. 응답이 도착하기 전에 계정의 주 호스트가 바뀌었다면 이전 응답은\n폐기한다. 이후의 자동 초대, 기기 확인 및 TLS 페어링은 기존 계약대로 수행한다.\n이 경로는 저장 당시 호스트의 주소와 발견 포트가 여전히 유효해야 한다. 호스트의\n재시작이나 네트워크 변경으로 경로가 바뀌면 기존 Bonjour 또는 LAN 멀티캐스트\n발견으로 새 경로를 얻어야 한다.\n"
+    },
+    {
+      "id": "b000100",
+      "kind": "blank",
+      "start_line": 204,
+      "end_line": 204,
+      "raw": "\n"
+    },
+    {
+      "id": "b000101",
+      "kind": "paragraph",
+      "start_line": 205,
+      "end_line": 210,
+      "raw": "[계정 세션 시험](../../tests/client/client.cpp)은 데스크톱과 모바일의 저장 경로,\n다른 계정 키의 거부, 호스트 교체 중 늦게 도착한 이전 응답의 폐기와 새 호스트\n응답의 수용을 검사한다. 같은 새 데스크톱 시험을 변경 전 Helper에 연결했을 때는\n시간 초과되었고 변경 후에는 통과했다. macOS·Windows 대상 iiSDKBuilder Helper\n빌드는 완료되었으며 macOS의 관련 발견·자동 페어링 CTest 11건이 통과했다.\nWindows 바이너리는 실제 Windows에서 실행하지 않았다.\n"
+    },
+    {
+      "id": "b000102",
+      "kind": "blank",
+      "start_line": 211,
+      "end_line": 211,
+      "raw": "\n"
+    },
+    {
+      "id": "b000103",
+      "kind": "thematic_break",
+      "start_line": 212,
+      "end_line": 212,
+      "raw": "---\n"
+    },
+    {
+      "id": "b000104",
+      "kind": "paragraph",
+      "start_line": 213,
+      "end_line": 213,
+      "raw": "수정: Codex (GPT-6) · 2026-12-14 19:48 KST · 데스크톱 저장 경로 재발견과 호스트 변경 경합 기록\n"
+    },
+    {
+      "id": "b000105",
+      "kind": "blank",
+      "start_line": 214,
+      "end_line": 214,
+      "raw": "\n"
+    },
+    {
+      "id": "b000106",
+      "kind": "heading",
+      "start_line": 215,
+      "end_line": 215,
+      "raw": "## 작성·변경 기록\n",
+      "level": 2,
+      "title": "작성·변경 기록"
+    },
+    {
+      "id": "b000107",
+      "kind": "blank",
+      "start_line": 216,
+      "end_line": 216,
+      "raw": "\n"
+    },
+    {
+      "id": "b000108",
+      "kind": "list",
+      "start_line": 217,
+      "end_line": 217,
+      "raw": "- 변경: Codex | 2026-12-14T19:48:09+09:00 | 데스크톱 재발견의 계정 증명과 호스트 교체 경계를 기록.\n",
+      "items": [
+        {
+          "marker": "-",
+          "text": "변경: Codex | 2026-12-14T19:48:09+09:00 | 데스크톱 재발견의 계정 증명과 호스트 교체 경계를 기록.",
+          "checked": null
+        }
+      ]
+    },
+    {
+      "id": "b000109",
+      "kind": "blank",
+      "start_line": 218,
+      "end_line": 219,
+      "raw": "\n\n"
+    },
+    {
+      "id": "b000110",
+      "kind": "heading",
+      "start_line": 220,
+      "end_line": 220,
+      "raw": "## 2026-12-16 계정 전환 중 로컬 발견 수명\n",
+      "level": 2,
+      "title": "2026-12-16 계정 전환 중 로컬 발견 수명"
+    },
+    {
+      "id": "b000111",
+      "kind": "blank",
+      "start_line": 221,
+      "end_line": 221,
+      "raw": "\n"
+    },
+    {
+      "id": "b000112",
+      "kind": "paragraph",
+      "start_line": 222,
+      "end_line": 222,
+      "raw": "`NearbyDevices`의 계정 종료와 발견 상태 갱신은 동일한 객체 스레드에서 처리한다. 종료 알림이나 상태 알림의 직접 수신자가 그 자리에서 새 계정의 발견을 시작하면, 앞서 시작된 정리나 설정 요청은 이후 상태를 지우거나 덮어쓰지 않는다. 정리 중 같은 계정과 기기를 다시 지정한 경우에도 종료 중인 인스턴스가 아닌 새 발견으로 취급한다. 계정이 바뀐 뒤 이전 초대가 계속 전송되거나 새 계정의 초대가 취소되지 않도록 구분한다. 자격 증명과 계정 서명 확인은 기존 계약을 따른다.\n"
+    },
+    {
+      "id": "b000113",
+      "kind": "blank",
+      "start_line": 223,
+      "end_line": 223,
+      "raw": "\n"
+    },
+    {
+      "id": "b000114",
+      "kind": "paragraph",
+      "start_line": 224,
+      "end_line": 224,
+      "raw": "주입한 가짜 발견 서비스와 loopback 소켓의 회귀 시험은 계정 교체, 동일 계정 재지정, 최신 요청 우선, 직접 알림의 재진입, 초대 취소와 종료 중 객체 소멸 등 8개 사례를 확인한다. 변경 전의 핵심 네 사례는 실패했고 변경 후 모두 통과했다. 관련 SDK 회귀에서는 기존 세션 29개 사례를 포함해 12개 CTest 항목이 통과했으며, 실제 LAN 발견을 사용하는 선택 항목 1개는 실행하지 않았다. macOS·iOS arm64·Windows x64 Helper 빌드는 성공했다. 이는 실제 iOS·Windows 기기나 무선 발견의 새 실행 결과가 아니다.\n"
+    },
+    {
+      "id": "b000115",
+      "kind": "blank",
+      "start_line": 225,
+      "end_line": 225,
+      "raw": "\n"
+    },
+    {
+      "id": "b000116",
+      "kind": "paragraph",
+      "start_line": 226,
+      "end_line": 226,
+      "raw": "앞선 0.12.1 후보에서는 `NearbyDevices` 인스턴스의 내부 크기가 바뀌었지만 macOS 공유 라이브러리의 설치 이름이 이전과 같은 `libiiSocietyHelper.0.12.dylib`였다. 이후 아래 기록처럼 0.13에서 분리했다. 당시에는 이전에 컴파일된 소비 프로그램과 해당 후보 라이브러리를 섞어 쓸 수 없었고, 공유 SDK의 독립 배포 전 ABI 분리가 필요했다. [ABI 대조 증거](../../build/nearby-lifecycle-abi-evidence-20261216.json)는 헤더와 설치 이름을 기록한다.\n"
+    },
+    {
+      "id": "b000117",
+      "kind": "blank",
+      "start_line": 227,
+      "end_line": 227,
+      "raw": "\n"
+    },
+    {
+      "id": "b000118",
+      "kind": "thematic_break",
+      "start_line": 228,
+      "end_line": 228,
+      "raw": "---\n"
+    },
+    {
+      "id": "b000119",
+      "kind": "paragraph",
+      "start_line": 229,
+      "end_line": 229,
+      "raw": "수정: Codex (GPT-6) · 2026-12-16 13:27 KST · 발견 상태의 계정 전환 재진입과 바이너리 호환성 경계 기록\n"
+    },
+    {
+      "id": "b000120",
+      "kind": "blank",
+      "start_line": 230,
+      "end_line": 230,
+      "raw": "\n"
+    },
+    {
+      "id": "b000121",
+      "kind": "heading",
+      "start_line": 231,
+      "end_line": 231,
+      "raw": "## 작성·변경 기록\n",
+      "level": 2,
+      "title": "작성·변경 기록"
+    },
+    {
+      "id": "b000122",
+      "kind": "blank",
+      "start_line": 232,
+      "end_line": 232,
+      "raw": "\n"
+    },
+    {
+      "id": "b000123",
+      "kind": "list",
+      "start_line": 233,
+      "end_line": 233,
+      "raw": "- 변경: Codex | 2026-12-16T13:27:40+09:00 | 발견 상태의 계정 전환 재진입과 바이너리 호환성 경계 기록.\n",
+      "items": [
+        {
+          "marker": "-",
+          "text": "변경: Codex | 2026-12-16T13:27:40+09:00 | 발견 상태의 계정 전환 재진입과 바이너리 호환성 경계 기록.",
+          "checked": null
+        }
+      ]
+    },
+    {
+      "id": "b000124",
+      "kind": "blank",
+      "start_line": 234,
+      "end_line": 235,
+      "raw": "\n\n"
+    },
+    {
+      "id": "b000125",
+      "kind": "heading",
+      "start_line": 236,
+      "end_line": 236,
+      "raw": "## 2026-12-16 Helper 0.13 ABI와 계정 앱 버전\n",
+      "level": 2,
+      "title": "2026-12-16 Helper 0.13 ABI와 계정 앱 버전"
+    },
+    {
+      "id": "b000126",
+      "kind": "blank",
+      "start_line": 237,
+      "end_line": 237,
+      "raw": "\n"
+    },
+    {
+      "id": "b000127",
+      "kind": "paragraph",
+      "start_line": 238,
+      "end_line": 238,
+      "raw": "Helper Core를 0.13.0으로 올려 macOS의 설치 이름을 `libiiSocietyHelper.0.13.dylib`로 분리했다. Windows 공유 라이브러리는 `iiSocietyHelper-0.13.dll`을 사용하며 도구 체인에 따라 `lib` 접두사가 붙는다. Society는 Helper 0.13.0 이상을 요구한다. iOS Core는 계속 정적 링크이고 별도 ResidentClient 패키지의 0.12.1 계약은 유지한다.\n"
+    },
+    {
+      "id": "b000128",
+      "kind": "blank",
+      "start_line": 239,
+      "end_line": 239,
+      "raw": "\n"
+    },
+    {
+      "id": "b000129",
+      "kind": "paragraph",
+      "start_line": 240,
+      "end_line": 240,
+      "raw": "격리된 임시 설치 경로에 0.12 다음 0.13을 설치했을 때 이전 Core 파일의 해시가 보존되고 새 Core가 별도 파일로 존재함을 macOS와 Windows 산출물에서 확인했다. macOS의 두 설치 이름 및 Windows의 두 DLL 이름도 구분된다. 이는 파일과 바이너리 메타데이터 검사이며 두 ABI를 한 프로세스에서 함께 로드한 검증이 아니다. 전역 SDK는 설치하지 않았다. [버전 판정과 이름 증거](../../build/abi-013-version-evidence-20261216.json), [격리 설치 증거](../../build/abi-013-coinstall-evidence-20261216.json)를 보존한다.\n"
+    },
+    {
+      "id": "b000130",
+      "kind": "blank",
+      "start_line": 241,
+      "end_line": 241,
+      "raw": "\n"
+    },
+    {
+      "id": "b000131",
+      "kind": "paragraph",
+      "start_line": 242,
+      "end_line": 242,
+      "raw": "`societyAccountDevice()`는 호출자가 제공한 애플리케이션 버전을 유지한다. 값이 없으면 `unknown`을 사용하며, 독립적인 Helper 버전으로 덮어쓰지 않는다. 새 자동 회귀에서는 이 계약과 발견 수명 9개 사례, 기존 계정 세션 29개 사례 및 ABI 이름을 검사했다. 관련 CTest 14개 중 13개가 통과했고 실제 LAN을 사용하는 선택 항목 1개는 건너뛰었다. 기존 `Sync.HostDrive` 두 사례의 기본 모델 폴더 기대 차이는 [새 빌드 재검증](../../build/abi-013-host-drive-20261216.log)에서도 미해결이다.\n"
+    },
+    {
+      "id": "b000132",
+      "kind": "blank",
+      "start_line": 243,
+      "end_line": 243,
+      "raw": "\n"
+    },
+    {
+      "id": "b000133",
+      "kind": "thematic_break",
+      "start_line": 244,
+      "end_line": 244,
+      "raw": "---\n"
+    },
+    {
+      "id": "b000134",
+      "kind": "paragraph",
+      "start_line": 245,
+      "end_line": 245,
+      "raw": "수정: Codex (GPT-6) · 2026-12-16 14:03 KST · Helper 0.13 ABI와 호출자 앱 버전의 격리 검증 기록\n"
+    },
+    {
+      "id": "b000135",
+      "kind": "blank",
+      "start_line": 246,
+      "end_line": 246,
+      "raw": "\n"
+    },
+    {
+      "id": "b000136",
+      "kind": "heading",
+      "start_line": 247,
+      "end_line": 247,
+      "raw": "## 작성·변경 기록\n",
+      "level": 2,
+      "title": "작성·변경 기록"
+    },
+    {
+      "id": "b000137",
+      "kind": "blank",
+      "start_line": 248,
+      "end_line": 248,
+      "raw": "\n"
+    },
+    {
+      "id": "b000138",
+      "kind": "list",
+      "start_line": 249,
+      "end_line": 249,
+      "raw": "- 변경: Codex | 2026-12-16T14:03:56+09:00 | Helper 0.13 ABI와 호출자 앱 버전의 격리 검증 기록.\n",
+      "items": [
+        {
+          "marker": "-",
+          "text": "변경: Codex | 2026-12-16T14:03:56+09:00 | Helper 0.13 ABI와 호출자 앱 버전의 격리 검증 기록.",
+          "checked": null
+        }
+      ]
+    },
+    {
+      "id": "b000139",
+      "kind": "blank",
+      "start_line": 250,
+      "end_line": 250,
+      "raw": "\n"
+    },
+    {
+      "id": "b000140",
+      "kind": "heading",
+      "start_line": 251,
+      "end_line": 251,
+      "raw": "## 2026-12-16 발견 인증 만료와 초대 수명\n",
+      "level": 2,
+      "title": "2026-12-16 발견 인증 만료와 초대 수명"
+    },
+    {
+      "id": "b000141",
+      "kind": "blank",
+      "start_line": 252,
+      "end_line": 252,
+      "raw": "\n"
+    },
+    {
+      "id": "b000142",
+      "kind": "paragraph",
+      "start_line": 253,
+      "end_line": 258,
+      "raw": "발견 인증 만료, 초대 만료·수신·거절 및 상대 기기 재시작을 알리는 직접\n수신자는 그 자리에서 계정을 교체하거나 같은 기기의 인증을 갱신하고 새 초대를\n시작할 수 있다. 이전 알림을 처리하던 작업은 새 인증이나 초대를 지우거나 이전\n초대의 종료를 새 상태에 알리지 않는다. 초대 전 기존 작업을 취소한 뒤에는\n대상 기기의 현재 발견 경로와 초대의 유효 시간을 다시 확인한다. 알림을 받는\n도중 발견 객체가 소멸하면 이전 작업은 해당 객체에 다시 접근하지 않는다.\n"
+    },
+    {
+      "id": "b000143",
+      "kind": "blank",
+      "start_line": 259,
+      "end_line": 259,
+      "raw": "\n"
+    },
+    {
+      "id": "b000144",
+      "kind": "paragraph",
+      "start_line": 260,
+      "end_line": 264,
+      "raw": "UDP 수신은 Qt가 소켓의 읽기 준비 알림을 마친 다음 해당 객체의 스레드에서\n처리한다. 이는 수신 알림 중 객체가 소멸할 때 소켓의 내부 알림이 해제된\n객체에 접근하지 않도록 하기 위한 것이다. 인증이나 발견 상태가 바뀌어 이전\n수신 작업이 중단되면 남은 데이터그램은 현재 상태의 새 수신 작업에서 처리한다.\n계정 증명, 기기 확인과 TLS 요구는 변경하지 않는다.\n"
+    },
+    {
+      "id": "b000145",
+      "kind": "blank",
+      "start_line": 265,
+      "end_line": 265,
+      "raw": "\n"
+    },
+    {
+      "id": "b000146",
+      "kind": "paragraph",
+      "start_line": 266,
+      "end_line": 275,
+      "raw": "합성 계정과 loopback을 사용하는 발견 수명 검사의 20개 사례가 통과했다.\n인증 만료 중 새 초대가 지워지거나 다른 초대의 종료가 전달되는 사례 등은\n수정 전에 실패했다. 수신 알림에서 시험 객체를 즉시 소멸시키는 격리 시험은\n처음에 시험 프로세스가 충돌했고, 소켓 알림을 분리한 뒤 통과했다. 이 충돌은\n사용자 앱이나 iPad의 충돌을 재현했다는 뜻이 아니다.\n[충돌 스택 증거](../../build/nearby-receive-crash-evidence-20261216.json),\n[발견 수명 회귀](../../build/nearby-same-identity-green-test-20261216.log),\n[인접 회귀 15개](../../build/nearby-same-identity-regression-20261216.log),\n[저장 경로와 LAN 파일 전송 회귀](../../build/nearby-same-identity-selected-lan-20261216.log)를\n보존한다. 실제 무선 LAN이나 사용자 계정은 이 검사에 사용하지 않았다.\n"
+    },
+    {
+      "id": "b000147",
+      "kind": "blank",
+      "start_line": 276,
+      "end_line": 276,
+      "raw": "\n"
+    },
+    {
+      "id": "b000148",
+      "kind": "paragraph",
+      "start_line": 277,
+      "end_line": 283,
+      "raw": "최종 Helper는 iiSDKBuilder로 macOS arm64, iOS arm64와 Windows x64 빌드를\n통과했다. macOS에서 이전 0.13과 최종 빌드가 내보낸 전역 심볼 690개는 같고 공개 헤더\n배치는 바뀌지 않았으나, 이는 모든 런타임 ABI 조합의 실행 검증이 아니다. iOS\n설치 단계에서 아카이브 전체 해시는 달랐지만 내부 객체 48개는 빌드 결과와 각각\n일치했다. [소스·시험 증거](../../build/nearby-final-source-evidence-20261216.json)와\n[iOS 객체 대조](../../build/nearby-final-ios-archive-evidence-20261216.json)를\n참고한다. 이 빌드를 실행 중인 호스트나 실제 기기에 적용하지 않았다.\n"
+    },
+    {
+      "id": "b000149",
+      "kind": "blank",
+      "start_line": 284,
+      "end_line": 284,
+      "raw": "\n"
+    },
+    {
+      "id": "b000150",
+      "kind": "heading",
+      "start_line": 285,
+      "end_line": 285,
+      "raw": "## 2026-12-16 동기화 알림 중 중단과 재시작\n",
+      "level": 2,
+      "title": "2026-12-16 동기화 알림 중 중단과 재시작"
+    },
+    {
+      "id": "b000151",
+      "kind": "blank",
+      "start_line": 286,
+      "end_line": 286,
+      "raw": "\n"
+    },
+    {
+      "id": "b000152",
+      "kind": "paragraph",
+      "start_line": 287,
+      "end_line": 293,
+      "raw": "`Synchronizer`의 미러 상태, 호스트 확인과 전송 진행 알림은 같은 스레드의\n수신자가 그 자리에서 동기화를 중단하거나 다시 시작할 수 있다. 알림이 돌아온\n뒤에는 객체의 유효성과 동기화 세대를 다시 확인한다. 중단된 실행이 뒤늦게\n호스트 확인을 알리거나, 새로운 실행의 협상 전에 이전 다운로드·업로드 청크나\n스냅샷 완료 요청을 보내지 않도록 한다. 최초 미러 완성 알림에서 중단한 경우\n완료된 바인딩을 유지하고 다음 동기화에서 다시 진행할 수 있다. 인증, 전송\n프로토콜과 저장 형식은 변경하지 않는다.\n"
+    },
+    {
+      "id": "b000153",
+      "kind": "blank",
+      "start_line": 294,
+      "end_line": 294,
+      "raw": "\n"
+    },
+    {
+      "id": "b000154",
+      "kind": "paragraph",
+      "start_line": 295,
+      "end_line": 302,
+      "raw": "수정 전에는 기존 미러 알림에서 중단한 뒤 호스트 확인이 전달되는 사례와,\n진행 알림에서 중단 후 재시작할 때 다운로드·작은 파일 업로드·청크 업로드의\n이전 요청이 새 실행에 섞이는 사례가 각각 실패했다. 수정 후 이 네 사례와\n최초 미러 완성 시 중단, 호스트 확인 시 재시작까지 모두 여섯 사례가 통과했다.\n전체 동기화 시험 29개 사례를 포함해 상태·스냅샷·요청형 다운로드·네임스페이스·\n부트스트랩·복제 관련 CTest 7개가 통과했다. 이전에 간헐적으로 시간 초과된\n초기 다운로드 중단 사례도 이번 전체 실행에서 통과했으나, 한 번의 통과로\n그 간헐적 원인이 해결되었다고 판단하지 않는다.\n"
+    },
+    {
+      "id": "b000155",
+      "kind": "blank",
+      "start_line": 303,
+      "end_line": 303,
+      "raw": "\n"
+    },
+    {
+      "id": "b000156",
+      "kind": "paragraph",
+      "start_line": 304,
+      "end_line": 308,
+      "raw": "macOS arm64, iOS arm64와 Windows x64의 Helper 빌드가 통과했다. macOS의\n시험 프로세스가 수정된 Helper를 불러왔고, 시험 라이브러리와 격리 설치된\n라이브러리의 실행 코드가 일치했다. [변경과 검증 증거](../../build/synchronizer-reentrant-source-evidence-20261216.json)를\n보존한다. 이 결과는 합성 로컬 시험과 빌드이며 운영 반영이나 실기기 검증이\n아니다. 제품 빌드와 배포 제한은 Society의 단일 앱 빌드 문서에 기록한다.\n"
+    },
+    {
+      "id": "b000157",
+      "kind": "blank",
+      "start_line": 309,
+      "end_line": 309,
+      "raw": "\n"
+    },
+    {
+      "id": "b000158",
+      "kind": "paragraph",
+      "start_line": 310,
+      "end_line": 312,
+      "raw": "이전 검증에서 사용한 일부 `build/` 경로는 이번 증분 빌드로 갱신되었다.\n이전 증거 파일의 해시는 당시 산출물을 기록한 값이며, 같은 경로에 있는 현재\n파일의 해시로 해석하지 않는다.\n"
+    },
+    {
+      "id": "b000159",
+      "kind": "blank",
+      "start_line": 313,
+      "end_line": 313,
+      "raw": "\n"
+    },
+    {
+      "id": "b000160",
+      "kind": "thematic_break",
+      "start_line": 314,
+      "end_line": 314,
+      "raw": "---\n"
+    },
+    {
+      "id": "b000161",
+      "kind": "paragraph",
+      "start_line": 315,
+      "end_line": 316,
+      "raw": "수정: Codex (GPT-6) · 2026-12-16 15:18 KST · 발견 인증 만료와 초대 콜백 수명 및 플랫폼 검증 기록\n수정: Codex (GPT-6) · 2026-12-16 15:51 KST · 동기화 알림의 중단·재시작 경계와 격리 검증 기록\n"
+    },
+    {
+      "id": "b000162",
+      "kind": "blank",
+      "start_line": 317,
+      "end_line": 317,
+      "raw": "\n"
+    },
+    {
+      "id": "b000163",
+      "kind": "heading",
+      "start_line": 318,
+      "end_line": 318,
+      "raw": "## 작성·변경 기록\n",
+      "level": 2,
+      "title": "작성·변경 기록"
+    },
+    {
+      "id": "b000164",
+      "kind": "blank",
+      "start_line": 319,
+      "end_line": 319,
+      "raw": "\n"
+    },
+    {
+      "id": "b000165",
+      "kind": "list",
+      "start_line": 320,
+      "end_line": 321,
+      "raw": "- 변경: Codex | 2026-12-16T15:18:35+09:00 | 인증 갱신·초대 재진입과 소켓 수명 수정 및 격리 검증 범위 기록.\n- 변경: Codex | 2026-12-16T15:51:46+09:00 | 동기화 세대가 바뀐 뒤 이전 요청이 이어지지 않도록 수정하고 시험 및 빌드 결과 기록.\n",
+      "items": [
+        {
+          "marker": "-",
+          "text": "변경: Codex | 2026-12-16T15:18:35+09:00 | 인증 갱신·초대 재진입과 소켓 수명 수정 및 격리 검증 범위 기록.",
+          "checked": null
+        },
+        {
+          "marker": "-",
+          "text": "변경: Codex | 2026-12-16T15:51:46+09:00 | 동기화 세대가 바뀐 뒤 이전 요청이 이어지지 않도록 수정하고 시험 및 빌드 결과 기록.",
+          "checked": null
+        }
+      ]
     }
   ],
   "outline": [
@@ -442,6 +1368,118 @@
       "title": "한계가 설정된 파일 시스템 시계 탐색",
       "anchor": "한계가-설정된-파일-시스템-시계-탐색",
       "start_line": 52
+    },
+    {
+      "block_id": "b000049",
+      "parent_id": "b000001",
+      "level": 2,
+      "title": "2026-12-14 데스크톱 LAN 보조 발견",
+      "anchor": "2026-12-14-데스크톱-lan-보조-발견",
+      "start_line": 60
+    },
+    {
+      "block_id": "b000061",
+      "parent_id": "b000001",
+      "level": 2,
+      "title": "인증된 중복 발견 후보",
+      "anchor": "인증된-중복-발견-후보",
+      "start_line": 101
+    },
+    {
+      "block_id": "b000072",
+      "parent_id": "b000001",
+      "level": 2,
+      "title": "작성·변경 기록",
+      "anchor": "작성변경-기록",
+      "start_line": 139
+    },
+    {
+      "block_id": "b000076",
+      "parent_id": "b000001",
+      "level": 2,
+      "title": "2026-12-14 Windows Bonjour 선택적 로딩",
+      "anchor": "2026-12-14-windows-bonjour-선택적-로딩",
+      "start_line": 148
+    },
+    {
+      "block_id": "b000091",
+      "parent_id": "b000001",
+      "level": 2,
+      "title": "작성·변경 기록",
+      "anchor": "작성변경-기록-1",
+      "start_line": 186
+    },
+    {
+      "block_id": "b000095",
+      "parent_id": "b000001",
+      "level": 2,
+      "title": "2026-12-14 데스크톱의 저장된 호스트 경로 재발견",
+      "anchor": "2026-12-14-데스크톱의-저장된-호스트-경로-재발견",
+      "start_line": 190
+    },
+    {
+      "block_id": "b000106",
+      "parent_id": "b000001",
+      "level": 2,
+      "title": "작성·변경 기록",
+      "anchor": "작성변경-기록-2",
+      "start_line": 215
+    },
+    {
+      "block_id": "b000110",
+      "parent_id": "b000001",
+      "level": 2,
+      "title": "2026-12-16 계정 전환 중 로컬 발견 수명",
+      "anchor": "2026-12-16-계정-전환-중-로컬-발견-수명",
+      "start_line": 220
+    },
+    {
+      "block_id": "b000121",
+      "parent_id": "b000001",
+      "level": 2,
+      "title": "작성·변경 기록",
+      "anchor": "작성변경-기록-3",
+      "start_line": 231
+    },
+    {
+      "block_id": "b000125",
+      "parent_id": "b000001",
+      "level": 2,
+      "title": "2026-12-16 Helper 0.13 ABI와 계정 앱 버전",
+      "anchor": "2026-12-16-helper-013-abi와-계정-앱-버전",
+      "start_line": 236
+    },
+    {
+      "block_id": "b000136",
+      "parent_id": "b000001",
+      "level": 2,
+      "title": "작성·변경 기록",
+      "anchor": "작성변경-기록-4",
+      "start_line": 247
+    },
+    {
+      "block_id": "b000140",
+      "parent_id": "b000001",
+      "level": 2,
+      "title": "2026-12-16 발견 인증 만료와 초대 수명",
+      "anchor": "2026-12-16-발견-인증-만료와-초대-수명",
+      "start_line": 251
+    },
+    {
+      "block_id": "b000150",
+      "parent_id": "b000001",
+      "level": 2,
+      "title": "2026-12-16 동기화 알림 중 중단과 재시작",
+      "anchor": "2026-12-16-동기화-알림-중-중단과-재시작",
+      "start_line": 285
+    },
+    {
+      "block_id": "b000163",
+      "parent_id": "b000001",
+      "level": 2,
+      "title": "작성·변경 기록",
+      "anchor": "작성변경-기록-5",
+      "start_line": 318
     }
   ],
   "indexes": {
@@ -464,6 +1502,97 @@
         "block_id": "b000029",
         "line": 40,
         "text": "공유 AP가 없는 직접 연결은 검토했으나 이번 경로에 섞지 않았다. Apple의 `kDNSServiceFlagsIncludeP2P`는 P2P 탐색을 포함할 뿐 기존 사설 IPv4 전용 `LanPeer`가 AWDL의 scoped IPv6를 전송할 수 있게 하지 않는다. Android Wi-Fi Direct는 그룹 생성·권한·경로 수명 관리가 따로 필요하고 Apple AWDL과 동일한 프로토콜이 아니다. 따라서 이번 버전은 인터넷 없는 **공유 Wi-Fi/LAN**을 지원하며, AP 없는 AWDL/Wi-Fi Direct 그룹 자동 생성과 QUIC를 지원한다고 광고하지 않는다.",
+        "basis": "lexical_match",
+        "context": "paragraph"
+      },
+      {
+        "block_id": "b000053",
+        "line": 73,
+        "text": "중단하지 않는다. 사용할 수 있는 멀티캐스트 인터페이스가 없으면 기존 발견",
+        "basis": "lexical_match",
+        "context": "paragraph"
+      },
+      {
+        "block_id": "b000057",
+        "line": 92,
+        "text": "MSVC를 사용한 전체 제품 빌드, 링크 또는 Windows 실행을 대신하지 않는다.",
+        "basis": "lexical_match",
+        "context": "paragraph"
+      },
+      {
+        "block_id": "b000059",
+        "line": 99,
+        "text": "물리 기기의 통신을 입증하지 않는다.",
+        "basis": "lexical_match",
+        "context": "paragraph"
+      },
+      {
+        "block_id": "b000063",
+        "line": 108,
+        "text": "인증된 연결 주소에는 사용하지 않는다. 이 정책은 계정 서명·초대·TLS 확인을",
+        "basis": "lexical_match",
+        "context": "paragraph"
+      },
+      {
+        "block_id": "b000078",
+        "line": 156,
+        "text": "지연 오류는 새 발견 세션에 전달하지 않는다.",
+        "basis": "lexical_match",
+        "context": "paragraph"
+      },
+      {
+        "block_id": "b000086",
+        "line": 179,
+        "text": "PE 검사에서는 `dnssd.dll` 필수 가져오기 때문에 실패했고 새 Helper의 같은",
+        "basis": "lexical_match",
+        "context": "paragraph"
+      },
+      {
+        "block_id": "b000097",
+        "line": 195,
+        "text": "호스트 자신이나 호스트로 광고 중인 기기는 이 클라이언트 경로를 사용하지 않는다.",
+        "basis": "lexical_match",
+        "context": "paragraph"
+      },
+      {
+        "block_id": "b000099",
+        "line": 201,
+        "text": "이 경로는 저장 당시 호스트의 주소와 발견 포트가 여전히 유효해야 한다. 호스트의",
+        "basis": "lexical_match",
+        "context": "paragraph"
+      },
+      {
+        "block_id": "b000142",
+        "line": 258,
+        "text": "도중 발견 객체가 소멸하면 이전 작업은 해당 객체에 다시 접근하지 않는다.",
+        "basis": "lexical_match",
+        "context": "paragraph"
+      },
+      {
+        "block_id": "b000144",
+        "line": 264,
+        "text": "계정 증명, 기기 확인과 TLS 요구는 변경하지 않는다.",
+        "basis": "lexical_match",
+        "context": "paragraph"
+      },
+      {
+        "block_id": "b000152",
+        "line": 293,
+        "text": "프로토콜과 저장 형식은 변경하지 않는다.",
+        "basis": "lexical_match",
+        "context": "paragraph"
+      },
+      {
+        "block_id": "b000154",
+        "line": 302,
+        "text": "그 간헐적 원인이 해결되었다고 판단하지 않는다.",
+        "basis": "lexical_match",
+        "context": "paragraph"
+      },
+      {
+        "block_id": "b000158",
+        "line": 312,
+        "text": "파일의 해시로 해석하지 않는다.",
         "basis": "lexical_match",
         "context": "paragraph"
       }
@@ -497,6 +1626,111 @@
         "target": "https://developer.android.com/develop/connectivity/bluetooth/bt-permissions",
         "kind": "external",
         "line": 42
+      },
+      {
+        "block_id": "b000067",
+        "label": "Society 자동 페어링 기록",
+        "target": "../../../../Product/Society/docs/AutomaticPairing.md",
+        "kind": "relative",
+        "line": 129
+      },
+      {
+        "block_id": "b000080",
+        "label": "Microsoft 설명",
+        "target": "https://learn.microsoft.com/en-us/windows/win32/api/libloaderapi/nf-libloaderapi-loadlibraryexw",
+        "kind": "external",
+        "line": 160
+      },
+      {
+        "block_id": "b000084",
+        "label": "동기화 문서",
+        "target": "README.md",
+        "kind": "relative",
+        "line": 174
+      },
+      {
+        "block_id": "b000101",
+        "label": "계정 세션 시험",
+        "target": "../../tests/client/client.cpp",
+        "kind": "relative",
+        "line": 205
+      },
+      {
+        "block_id": "b000116",
+        "label": "ABI 대조 증거",
+        "target": "../../build/nearby-lifecycle-abi-evidence-20261216.json",
+        "kind": "relative",
+        "line": 226
+      },
+      {
+        "block_id": "b000129",
+        "label": "버전 판정과 이름 증거",
+        "target": "../../build/abi-013-version-evidence-20261216.json",
+        "kind": "relative",
+        "line": 240
+      },
+      {
+        "block_id": "b000129",
+        "label": "격리 설치 증거",
+        "target": "../../build/abi-013-coinstall-evidence-20261216.json",
+        "kind": "relative",
+        "line": 240
+      },
+      {
+        "block_id": "b000131",
+        "label": "새 빌드 재검증",
+        "target": "../../build/abi-013-host-drive-20261216.log",
+        "kind": "relative",
+        "line": 242
+      },
+      {
+        "block_id": "b000146",
+        "label": "충돌 스택 증거",
+        "target": "../../build/nearby-receive-crash-evidence-20261216.json",
+        "kind": "relative",
+        "line": 271
+      },
+      {
+        "block_id": "b000146",
+        "label": "발견 수명 회귀",
+        "target": "../../build/nearby-same-identity-green-test-20261216.log",
+        "kind": "relative",
+        "line": 272
+      },
+      {
+        "block_id": "b000146",
+        "label": "인접 회귀 15개",
+        "target": "../../build/nearby-same-identity-regression-20261216.log",
+        "kind": "relative",
+        "line": 273
+      },
+      {
+        "block_id": "b000146",
+        "label": "저장 경로와 LAN 파일 전송 회귀",
+        "target": "../../build/nearby-same-identity-selected-lan-20261216.log",
+        "kind": "relative",
+        "line": 274
+      },
+      {
+        "block_id": "b000148",
+        "label": "소스·시험 증거",
+        "target": "../../build/nearby-final-source-evidence-20261216.json",
+        "kind": "relative",
+        "line": 281
+      },
+      {
+        "block_id": "b000148",
+        "label": "iOS 객체 대조",
+        "target": "../../build/nearby-final-ios-archive-evidence-20261216.json",
+        "kind": "relative",
+        "line": 282
+      },
+      {
+        "block_id": "b000156",
+        "label": "변경과 검증 증거",
+        "target": "../../build/synchronizer-reentrant-source-evidence-20261216.json",
+        "kind": "relative",
+        "line": 306
       }
     ],
     "tables": []

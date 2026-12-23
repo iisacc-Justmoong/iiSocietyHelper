@@ -10,11 +10,11 @@
   },
   "source": {
     "path": "docs/HostDrive.md",
-    "sha256": "1e091a1074bdedaf2f8653441df705bea7214f6e9bcbd57f8a30b52c52e3bc0e",
-    "bytes": 9915,
-    "line_count": 156,
+    "sha256": "cb5623d409b97df814642f2074c9ff1e97e742ddd1a10a70290bd55ad980f992",
+    "bytes": 18287,
+    "line_count": 286,
     "encoding": "utf-8",
-    "language": "en"
+    "language": "ko"
   },
   "document": {
     "title": "Container objects and direct host drive access",
@@ -86,108 +86,135 @@
       "id": "b000009",
       "kind": "paragraph",
       "start_line": 16,
-      "end_line": 23,
-      "raw": "On the registered host device, the account device ID equals the host ID. Client\nopens the selected native container after verifying its UUID, account scope and\nprimary-host binding. It uses `Controller::openHostAccess()` on the storage worker\nwithout creating a self peer, listener or second indexer. The same drive methods\nwork for apps on the host computer and for apps on other devices. An unavailable\nor mismatched local selection fails without registering another peer with the\nhost's ID. `requestHost(society.generation)` retains its network-host-only behavior;\nthe local direct session exposes drive operations.\n"
+      "end_line": 20,
+      "raw": "독립 Client의 원격 `connectHost()`는 등록된 계정 호스트에 대해 LAN을\n우선하고 필요한 경우 계정이 안내한 기기 바인딩 관리형 중계를 사용한다.\n같은 기기의 여러 비호스트 연결에는 갱신된 중계 서버가 필요하다. 구현과\n자동 시험은 [Client 관리형 중계 범위](Client.md#독립-client의-관리형-중계-범위)를\n따르며, 이 수정의 운영 배포나 실기기 실행을 뜻하지 않는다.\n"
     },
     {
       "id": "b000010",
       "kind": "blank",
-      "start_line": 24,
-      "end_line": 24,
+      "start_line": 21,
+      "end_line": 21,
       "raw": "\n"
     },
     {
       "id": "b000011",
       "kind": "paragraph",
-      "start_line": 25,
-      "end_line": 28,
-      "raw": "`container()` returns a borrowed `iiSocietyContainer::Container*` owned by Client\nwith a stable address. It provides `containerId`, `aliases`, `alias(key)`, recent\nfile filters and `refresh()`. `hostSections()` returns all nine section keys/names.\nThese properties can be bound through the app's existing GUI adapter.\n"
+      "start_line": 22,
+      "end_line": 24,
+      "raw": "Client가 빌린 계정 객체가 먼저 소멸하면 해당 호스트의 대기 파일 요청은\n`host_disconnected`로 끝나고 연결과 이전 목록은 정리된다. 같은 소유 스레드와\n복제 파일 보존을 포함한 계약은 [계정 객체 수명 종료](Client.md#계정-객체-수명-종료-계약)를 따른다.\n"
     },
     {
       "id": "b000012",
       "kind": "blank",
-      "start_line": 29,
-      "end_line": 29,
+      "start_line": 25,
+      "end_line": 25,
       "raw": "\n"
     },
     {
       "id": "b000013",
       "kind": "paragraph",
-      "start_line": 30,
-      "end_line": 32,
-      "raw": "Aliases contain files and their verified native modification times when the host\nprojection still matches the indexed version. Directories are navigated through\n`listHostDirectory`; they do not appear in the Container's recent-file filters.\n"
+      "start_line": 26,
+      "end_line": 33,
+      "raw": "On the registered host device, the account device ID equals the host ID. Client\nopens the selected native container after verifying its UUID, account scope and\nprimary-host binding. It uses `Controller::openHostAccess()` on the storage worker\nwithout creating a self peer, listener or second indexer. The same drive methods\nwork for apps on the host computer and for apps on other devices. An unavailable\nor mismatched local selection fails without registering another peer with the\nhost's ID. `requestHost(society.generation)` retains its network-host-only behavior;\nthe local direct session exposes drive operations.\n"
     },
     {
       "id": "b000014",
       "kind": "blank",
-      "start_line": 33,
-      "end_line": 33,
+      "start_line": 34,
+      "end_line": 34,
       "raw": "\n"
     },
     {
       "id": "b000015",
       "kind": "paragraph",
-      "start_line": 34,
-      "end_line": 40,
-      "raw": "Connection and metadata readiness are distinct: `connected()` may be true while\n`container()->available()` is false. Refresh negotiates drive protocol 1, reads\nrevision-bound catalog pages and publishes one complete snapshot atomically.\nRevision changes, malformed responses or more than 100,000 catalog entries fail the\nrefresh. Call `refreshContainer()` or `container()->refresh()` to retry. Connection\nand replica synchronization completion also trigger refreshes.\nCatalog cursors follow UTF-8 binary ordering and must be preserved as opaque values.\n"
+      "start_line": 35,
+      "end_line": 38,
+      "raw": "`container()` returns a borrowed `iiSocietyContainer::Container*` owned by Client\nwith a stable address. It provides `containerId`, `aliases`, `alias(key)`, recent\nfile filters and `refresh()`. `hostSections()` returns all nine section keys/names.\nThese properties can be bound through the app's existing GUI adapter.\n"
     },
     {
       "id": "b000016",
       "kind": "blank",
-      "start_line": 41,
-      "end_line": 41,
+      "start_line": 39,
+      "end_line": 39,
       "raw": "\n"
     },
     {
       "id": "b000017",
       "kind": "paragraph",
-      "start_line": 42,
-      "end_line": 47,
-      "raw": "The catalog is committed metadata and can lag external edits while indexing runs.\nDirect list/stat/read operations access the live filesystem independently of it.\nHost-view Aliases use `exists=true`, `available=false` and empty local source/preview\nURLs. A `society://host/<hostId>/<containerId>` root identifies the host container; it is not a\nnative file path or OS mount. Use direct reads for bytes, or StorageMap selective\ndownloads for a local file. Native stat/read versions differ from catalog hashes.\n"
+      "start_line": 40,
+      "end_line": 42,
+      "raw": "Aliases contain files and their verified native modification times when the host\nprojection still matches the indexed version. Directories are navigated through\n`listHostDirectory`; they do not appear in the Container's recent-file filters.\n"
     },
     {
       "id": "b000018",
       "kind": "blank",
-      "start_line": 48,
-      "end_line": 48,
+      "start_line": 43,
+      "end_line": 43,
       "raw": "\n"
     },
     {
       "id": "b000019",
-      "kind": "heading",
-      "start_line": 49,
-      "end_line": 49,
-      "raw": "## Public operations\n",
-      "level": 2,
-      "title": "Public operations"
+      "kind": "paragraph",
+      "start_line": 44,
+      "end_line": 50,
+      "raw": "Connection and metadata readiness are distinct: `connected()` may be true while\n`container()->available()` is false. Refresh negotiates drive protocol 1, reads\nrevision-bound catalog pages and publishes one complete snapshot atomically.\nRevision changes, malformed responses or more than 100,000 catalog entries fail the\nrefresh. Call `refreshContainer()` or `container()->refresh()` to retry. Connection\nand replica synchronization completion also trigger refreshes.\nCatalog cursors follow UTF-8 binary ordering and must be preserved as opaque values.\n"
     },
     {
       "id": "b000020",
       "kind": "blank",
-      "start_line": 50,
-      "end_line": 50,
+      "start_line": 51,
+      "end_line": 51,
       "raw": "\n"
     },
     {
       "id": "b000021",
       "kind": "paragraph",
-      "start_line": 51,
-      "end_line": 54,
-      "raw": "Methods return a request ID. An empty ID means local rejection because of\ndisconnection, invalid input or the limit of 16 pending requests. Accepted calls\nfinish asynchronously with `hostDriveResponse(id, reply)`. Always check `ok` and\n`error`. Callers cannot select another host, URL or credential.\n"
+      "start_line": 52,
+      "end_line": 57,
+      "raw": "The catalog is committed metadata and can lag external edits while indexing runs.\nDirect list/stat/read operations access the live filesystem independently of it.\nHost-view Aliases use `exists=true`, `available=false` and empty local source/preview\nURLs. A `society://host/<hostId>/<containerId>` root identifies the host container; it is not a\nnative file path or OS mount. Use direct reads for bytes, or StorageMap selective\ndownloads for a local file. Native stat/read versions differ from catalog hashes.\n"
     },
     {
       "id": "b000022",
       "kind": "blank",
-      "start_line": 55,
-      "end_line": 55,
+      "start_line": 58,
+      "end_line": 58,
       "raw": "\n"
     },
     {
       "id": "b000023",
-      "start_line": 56,
+      "kind": "heading",
+      "start_line": 59,
+      "end_line": 59,
+      "raw": "## Public operations\n",
+      "level": 2,
+      "title": "Public operations"
+    },
+    {
+      "id": "b000024",
+      "kind": "blank",
+      "start_line": 60,
       "end_line": 60,
-      "raw": "- Method: `listHostDirectory(path, cursor, version)`; Contract: Empty path lists nine sections. Other directories return at most 128 entries and 240 KiB of metadata, `nextCursor` and `version`. Pass both cursor and version to continue; a changed directory fails.\n- Method: `statHostEntry(path)`; Contract: Live `path`, `kind`, decimal-string `size` and native `version`, for section directories or entries.\n- Method: `readHostFile(path, offset, version)`; Contract: At most 256 KiB, base64 `data`, decimal-string `offset`/`size`, `version` and `eof`. First read may omit version; pin the returned version for subsequent chunks.\n- Method: `writeHostFile(path, bytes)`; Contract: Atomic create-only publication of at most 256 KiB in an existing directory. Existing targets are preserved. Larger uploads use the existing replica submission path.\n- Method: `createHostDirectory(path)`; Contract: Creates one immediate child in an existing directory, preserving existing entries and section roots.\n",
+      "raw": "\n"
+    },
+    {
+      "id": "b000025",
+      "kind": "paragraph",
+      "start_line": 61,
+      "end_line": 64,
+      "raw": "Methods return a request ID. An empty ID means local rejection because of\ndisconnection, invalid input or the limit of 16 pending requests. Accepted calls\nfinish asynchronously with `hostDriveResponse(id, reply)`. Always check `ok` and\n`error`. Callers cannot select another host, URL or credential.\n"
+    },
+    {
+      "id": "b000026",
+      "kind": "blank",
+      "start_line": 65,
+      "end_line": 65,
+      "raw": "\n"
+    },
+    {
       "kind": "list",
+      "start_line": 66,
+      "end_line": 71,
+      "raw": "- Method: `listHostDirectory(path, cursor, version)`; Contract: Empty path lists nine sections. Other directories return at most 128 entries and 240 KiB of metadata, `nextCursor` and `version`. Pass both cursor and version to continue; a changed directory fails.\n- Method: `statHostEntry(path)`; Contract: Live `path`, `kind`, decimal-string `size` and native `version`, for section directories or entries.\n- Method: `inspectHostFile(path)`; Contract: Assembles a bounded `iiFileProvider.FileInformation` document containing available presentation, classification and managed information without downloading the original file. Its chunks are pinned to both the file and information versions; an inconsistent document is rejected.\n- Method: `readHostFile(path, offset, version)`; Contract: At most 256 KiB, base64 `data`, decimal-string `offset`/`size`, `version` and `eof`. First read may omit version; pin the returned version for subsequent chunks.\n- Method: `writeHostFile(path, bytes)`; Contract: Atomic create-only publication of at most 256 KiB in an existing directory. Existing targets are preserved. Larger uploads use the existing replica submission path.\n- Method: `createHostDirectory(path)`; Contract: Creates one immediate child in an existing directory, preserving existing entries and section roots.\n",
       "items": [
         {
           "marker": "-",
@@ -197,6 +224,11 @@
         {
           "marker": "-",
           "text": "Method: `statHostEntry(path)`; Contract: Live `path`, `kind`, decimal-string `size` and native `version`, for section directories or entries.",
+          "checked": null
+        },
+        {
+          "marker": "-",
+          "text": "Method: `inspectHostFile(path)`; Contract: Assembles a bounded `iiFileProvider.FileInformation` document containing available presentation, classification and managed information without downloading the original file. Its chunks are pinned to both the file and information versions; an inconsistent document is rejected.",
           "checked": null
         },
         {
@@ -214,74 +246,89 @@
           "text": "Method: `createHostDirectory(path)`; Contract: Creates one immediate child in an existing directory, preserving existing entries and section roots.",
           "checked": null
         }
-      ]
-    },
-    {
-      "id": "b000024",
-      "kind": "blank",
-      "start_line": 61,
-      "end_line": 61,
-      "raw": "\n"
-    },
-    {
-      "id": "b000025",
-      "kind": "paragraph",
-      "start_line": 62,
-      "end_line": 68,
-      "raw": "Paths are logical section keys such as `files/Documents/note.txt`,\n`models/model.safetensors`, `photos/image.jpg` and `generation-history/output.png`.\nPreserve returned native Unicode spelling. Access is confined to the selected\ncontainer's nine public sections, including its configured Files volume.\nAbsolute paths, traversal, backslashes, private state, lease sentinels and\nsymlink/junction escapes are rejected. Host OS paths and credentials are never\nreturned as usable file paths.\n"
-    },
-    {
-      "id": "b000026",
-      "kind": "blank",
-      "start_line": 69,
-      "end_line": 69,
-      "raw": "\n"
-    },
-    {
-      "id": "b000027",
-      "kind": "fenced_code",
-      "start_line": 70,
-      "end_line": 87,
-      "raw": "```cpp\n#include <iiSocietyHelper/Client.h>\niiSocietyHelper::Client client(account, discovery); // Existing signed-in account.\nQObject::connect(&client, &iiSocietyHelper::Client::hostDriveResponse,\n                 &app, [](const QString &id, const QJsonObject &reply) {\n    if (!reply.value(\"ok\").toBool()) return; // Surface reply[\"error\"].\n    if (reply.contains(\"data\")) {\n        const auto bytes = QByteArray::fromBase64(reply.value(\"data\").toString().toLatin1());\n        // Continue at offset + bytes.size(), pinning reply[\"version\"].\n    }\n});\nQString request;\nQObject::connect(&client, &iiSocietyHelper::Client::changed, &app, [&] {\n    if (client.connected() && request.isEmpty())\n        request = client.readHostFile(\"models/model.safetensors\", 0);\n});\nclient.connectHost();\n```\n",
-      "language": "cpp",
-      "code": "#include <iiSocietyHelper/Client.h>\niiSocietyHelper::Client client(account, discovery); // Existing signed-in account.\nQObject::connect(&client, &iiSocietyHelper::Client::hostDriveResponse,\n                 &app, [](const QString &id, const QJsonObject &reply) {\n    if (!reply.value(\"ok\").toBool()) return; // Surface reply[\"error\"].\n    if (reply.contains(\"data\")) {\n        const auto bytes = QByteArray::fromBase64(reply.value(\"data\").toString().toLatin1());\n        // Continue at offset + bytes.size(), pinning reply[\"version\"].\n    }\n});\nQString request;\nQObject::connect(&client, &iiSocietyHelper::Client::changed, &app, [&] {\n    if (client.connected() && request.isEmpty())\n        request = client.readHostFile(\"models/model.safetensors\", 0);\n});\nclient.connectHost();\n",
-      "closed": true
+      ],
+      "id": "b000027"
     },
     {
       "id": "b000028",
       "kind": "blank",
-      "start_line": 88,
-      "end_line": 88,
+      "start_line": 72,
+      "end_line": 72,
       "raw": "\n"
     },
     {
       "id": "b000029",
-      "kind": "heading",
-      "start_line": 89,
-      "end_line": 89,
-      "raw": "## Authorization, lifecycle and verification\n",
-      "level": 2,
-      "title": "Authorization, lifecycle and verification"
+      "kind": "paragraph",
+      "start_line": 73,
+      "end_line": 79,
+      "raw": "Paths are logical section keys such as `files/Documents/note.txt`,\n`models/model.safetensors`, `photos/image.jpg` and `generation-history/output.png`.\nPreserve returned native Unicode spelling. Access is confined to the selected\ncontainer's nine public sections, including its configured Files volume.\nAbsolute paths, traversal, backslashes, private state, lease sentinels and\nsymlink/junction escapes are rejected. Host OS paths and credentials are never\nreturned as usable file paths.\n"
     },
     {
       "id": "b000030",
+      "kind": "blank",
+      "start_line": 80,
+      "end_line": 80,
+      "raw": "\n"
+    },
+    {
+      "kind": "paragraph",
+      "start_line": 81,
+      "end_line": 89,
+      "raw": "`inspectHostFile`의 상세 정보는 호스트의 `SharedStorage::fileInformation`을\n그대로 전달한다. 따라서 해당 분류 문서의 호스트 `nativeIdentity`나 이전\n관리 이력에 기록된 작업 문서·리소스 위치 등 임의 문자열이 포함될 수 있다.\n응답의 `path`가 논리 경로라는 제한은 상세 정보 전체에서 로컬 주소가\n제거된다는 보장이 아니다. 수신자는 호스트 기기의 식별자와 위치를 자신의\n파일 식별자나 로컬 접근 경로로 취급하지 않는다. 이 설명은 소스 분석이며\n실제 사용자 컨테이너의 내용이나 특정 값이 전송되었다는 관찰은 아니다.\n원본 전체를 클라이언트에 내려받지 않아도 조회할 수 있지만, 호스트의\n미리보기와 버전 확인 과정에서 원본 일부를 읽을 수 있다.\n",
+      "id": "b000031"
+    },
+    {
+      "id": "b000032",
       "kind": "blank",
       "start_line": 90,
       "end_line": 90,
       "raw": "\n"
     },
     {
-      "id": "b000031",
-      "kind": "paragraph",
+      "id": "b000033",
+      "kind": "fenced_code",
       "start_line": 91,
-      "end_line": 91,
+      "end_line": 108,
+      "raw": "```cpp\n#include <iiSocietyHelper/Client.h>\niiSocietyHelper::Client client(account, discovery); // Existing signed-in account.\nQObject::connect(&client, &iiSocietyHelper::Client::hostDriveResponse,\n                 &app, [](const QString &id, const QJsonObject &reply) {\n    if (!reply.value(\"ok\").toBool()) return; // Surface reply[\"error\"].\n    if (reply.contains(\"data\")) {\n        const auto bytes = QByteArray::fromBase64(reply.value(\"data\").toString().toLatin1());\n        // Continue at offset + bytes.size(), pinning reply[\"version\"].\n    }\n});\nQString request;\nQObject::connect(&client, &iiSocietyHelper::Client::changed, &app, [&] {\n    if (client.connected() && request.isEmpty())\n        request = client.readHostFile(\"models/model.safetensors\", 0);\n});\nclient.connectHost();\n```\n",
+      "language": "cpp",
+      "code": "#include <iiSocietyHelper/Client.h>\niiSocietyHelper::Client client(account, discovery); // Existing signed-in account.\nQObject::connect(&client, &iiSocietyHelper::Client::hostDriveResponse,\n                 &app, [](const QString &id, const QJsonObject &reply) {\n    if (!reply.value(\"ok\").toBool()) return; // Surface reply[\"error\"].\n    if (reply.contains(\"data\")) {\n        const auto bytes = QByteArray::fromBase64(reply.value(\"data\").toString().toLatin1());\n        // Continue at offset + bytes.size(), pinning reply[\"version\"].\n    }\n});\nQString request;\nQObject::connect(&client, &iiSocietyHelper::Client::changed, &app, [&] {\n    if (client.connected() && request.isEmpty())\n        request = client.readHostFile(\"models/model.safetensors\", 0);\n});\nclient.connectHost();\n",
+      "closed": true
+    },
+    {
+      "id": "b000034",
+      "kind": "blank",
+      "start_line": 109,
+      "end_line": 109,
+      "raw": "\n"
+    },
+    {
+      "id": "b000035",
+      "kind": "heading",
+      "start_line": 110,
+      "end_line": 110,
+      "raw": "## Authorization, lifecycle and verification\n",
+      "level": 2,
+      "title": "Authorization, lifecycle and verification"
+    },
+    {
+      "id": "b000036",
+      "kind": "blank",
+      "start_line": 111,
+      "end_line": 111,
+      "raw": "\n"
+    },
+    {
+      "id": "b000037",
+      "kind": "paragraph",
+      "start_line": 112,
+      "end_line": 112,
       "raw": "The `drive.*` messages travel inside `society.sync` protocol 2 / namespace version\n"
     },
     {
-      "id": "b000032",
+      "id": "b000038",
       "kind": "list",
-      "start_line": 92,
-      "end_line": 92,
+      "start_line": 113,
+      "end_line": 113,
       "raw": "1. Controller verifies authorized peer, account scope, container UUID and exact\n",
       "items": [
         {
@@ -292,153 +339,798 @@
       ]
     },
     {
-      "id": "b000033",
-      "kind": "paragraph",
-      "start_line": 93,
-      "end_line": 96,
-      "raw": "request token, then performs I/O on its replica worker. A mirror cannot be the\nprimary host. Existing Society dispatch through `Controller::handle()` works when\nthe host links the updated Helper Core; there is no additional listener or weaker\npairing mode. Pending polls reuse the exact envelope/token.\n"
-    },
-    {
-      "id": "b000034",
-      "kind": "blank",
-      "start_line": 97,
-      "end_line": 97,
-      "raw": "\n"
-    },
-    {
-      "id": "b000035",
-      "kind": "paragraph",
-      "start_line": 98,
-      "end_line": 101,
-      "raw": "Explicit `sync_store_busy` and `sync_endpoint_busy` rejections occur before\nfilesystem execution. Client retries only these rejections with a fresh token,\nretaining the public request ID and original deadline. A cached accepted or\npending operation is never given a new token or replayed after transport failure.\n"
-    },
-    {
-      "id": "b000036",
-      "kind": "blank",
-      "start_line": 102,
-      "end_line": 102,
-      "raw": "\n"
-    },
-    {
-      "id": "b000037",
-      "kind": "paragraph",
-      "start_line": 103,
-      "end_line": 107,
-      "raw": "Each request has a 30-second client deadline and is not automatically replayed\nafter failure. If a timeout/disconnect follows a host commit, a create operation's\noutcome can be uncertain: reconnect and stat before retrying. Stop, logout,\naccount/host/container changes and connection loss invalidate the mirror and\ncomplete pending public calls with `host_disconnected`.\n"
-    },
-    {
-      "id": "b000038",
-      "kind": "blank",
-      "start_line": 108,
-      "end_line": 108,
-      "raw": "\n"
-    },
-    {
       "id": "b000039",
       "kind": "paragraph",
-      "start_line": 109,
-      "end_line": 113,
-      "raw": "Tests cover native loopback LAN TLS and account relay without a Society app\nprocess or client replica, multi-chunk reads, creation, metadata refresh,\ncancellation, confinement, paging, changed versions, unauthorized peers/scopes\nand exact-token retries. These tests do not establish production-host, physical\nmobile-device or non-macOS execution.\n"
+      "start_line": 114,
+      "end_line": 117,
+      "raw": "request token, then performs I/O on its replica worker. A mirror cannot be the\nprimary host. Existing Society dispatch through `Controller::handle()` works when\nthe host links the updated Helper Core; there is no additional listener or weaker\npairing mode. Pending polls reuse the exact envelope/token.\n"
     },
     {
       "id": "b000040",
       "kind": "blank",
-      "start_line": 114,
-      "end_line": 114,
+      "start_line": 118,
+      "end_line": 118,
       "raw": "\n"
     },
     {
-      "id": "b000041",
       "kind": "paragraph",
-      "start_line": 115,
-      "end_line": 118,
-      "raw": "Direct writes use the existing leased `.society-write-*` staging convention.\nContainer Maintenance can remove staging abandoned by an interrupted process;\nactive writes and successfully published files remain protected. The host-drive\ntests cover orphan reclamation and preservation of the published file.\n"
+      "start_line": 119,
+      "end_line": 125,
+      "raw": "`sync_store_busy`와 `sync_endpoint_busy`는 파일 작업 전에 거부되므로 새 토큰으로\n재시도한다. 커서와 버전이 모두 없는 첫 `drive.list` 요청이\n`drive_directory_changed`로 거부되면 같은 요청을 최대 네 번 추가로 시도한다.\n각 시도는 같은 계정 범위·호스트·컨테이너·요청 내용을 유지하고 토큰만 교체한다.\n호출자가 버전을 지정했거나 이어보기 커서가 있으면 해당 오류를 그대로 반환한다.\n공개 요청 ID와 최초 30초 기한은 모든 재시도에 걸쳐 그대로 유지된다. 대기 중인\n작업의 폴링은 기존 토큰을 사용하며, 전송 실패 후에는 자동으로 재실행하지 않는다.\n",
+      "id": "b000041"
     },
     {
       "id": "b000042",
-      "kind": "blank",
-      "start_line": 119,
-      "end_line": 119,
-      "raw": "\n"
-    },
-    {
-      "id": "b000043",
-      "kind": "paragraph",
-      "start_line": 120,
-      "end_line": 122,
-      "raw": "The combined client integration suite allows 120 seconds for direct and replica\nsessions over both LAN and relay. This aggregate runner limit does not extend\nthe 30-second SDK request deadline or individual transfer/test assertions.\n"
-    },
-    {
-      "id": "b000044",
-      "kind": "blank",
-      "start_line": 123,
-      "end_line": 124,
-      "raw": "\n\n"
-    },
-    {
-      "id": "b000045",
-      "kind": "heading",
-      "start_line": 125,
-      "end_line": 125,
-      "raw": "## Read-only canvas images and stateless export (0.10.1)\n",
-      "level": 2,
-      "title": "Read-only canvas images and stateless export (0.10.1)"
-    },
-    {
-      "id": "b000046",
       "kind": "blank",
       "start_line": 126,
       "end_line": 126,
       "raw": "\n"
     },
     {
-      "id": "b000047",
       "kind": "paragraph",
       "start_line": 127,
-      "end_line": 131,
-      "raw": "`FileSystem::readCanvas` reads native legacy snapshots and SQLite working files\nthrough iiSharedCanvas 0.31.3 `DocumentFile::readSnapshot`. It returns detached\nnative document data without keeping an authoring binding or configuring the\noriginal journal. Open authoring owners and read-only files remain usable;\ncommitted WAL reads are part of the frozen lower SDK snapshot contract.\n"
+      "end_line": 130,
+      "raw": "각 요청에는 30초 클라이언트 기한이 있다. 시간 초과 또는 연결 해제가 호스트의\n확정 뒤에 발생했다면 생성 작업의 결과를 단정할 수 없다. 다시 연결해 대상 상태를\n확인한 뒤 재시도한다. 정지, 로그아웃, 계정·호스트·컨테이너 변경이나 연결 해제는\n미러를 무효화하고 대기 중인 공개 요청을 `host_disconnected`로 완료한다.\n",
+      "id": "b000043"
     },
     {
-      "id": "b000048",
+      "id": "b000044",
       "kind": "blank",
-      "start_line": 132,
-      "end_line": 132,
+      "start_line": 131,
+      "end_line": 131,
       "raw": "\n"
     },
     {
-      "id": "b000049",
+      "id": "b000045",
       "kind": "paragraph",
-      "start_line": 133,
-      "end_line": 141,
-      "raw": "The free `exportMedia` GUI adapter accepts native IISC as an image source. It\nexports frame zero at the complete `documentViewRegion` extent as PNG, preserving\nalpha and nonempty available PNG text: original generation parameters, ComfyUI\nprompt/workflow/extensions and imported text entries. Other file formats retain\ntheir original byte-copy path. A PNG image is flattened; the native input and all\nof its editable data remain unchanged. Native image export requires a PNG local\ndestination (Android system document URIs use the PNG picker contract); `.iisc`\ndestinations still require native canvas saving. Video export does not accept a\ncanvas image. Media limits reject oversized input/output rather than rescaling.\n"
+      "start_line": 132,
+      "end_line": 136,
+      "raw": "Tests cover native loopback LAN TLS and account relay without a Society app\nprocess or client replica, multi-chunk reads, creation, metadata refresh,\ncancellation, confinement, paging, changed versions, unauthorized peers/scopes\nand exact-token retries. These tests do not establish production-host, physical\nmobile-device or non-macOS execution.\n"
     },
     {
-      "id": "b000050",
+      "id": "b000046",
+      "kind": "blank",
+      "start_line": 137,
+      "end_line": 137,
+      "raw": "\n"
+    },
+    {
+      "id": "b000047",
+      "kind": "paragraph",
+      "start_line": 138,
+      "end_line": 141,
+      "raw": "Direct writes use the existing leased `.society-write-*` staging convention.\nContainer Maintenance can remove staging abandoned by an interrupted process;\nactive writes and successfully published files remain protected. The host-drive\ntests cover orphan reclamation and preservation of the published file.\n"
+    },
+    {
+      "id": "b000048",
       "kind": "blank",
       "start_line": 142,
       "end_line": 142,
       "raw": "\n"
     },
     {
-      "id": "b000051",
+      "id": "b000049",
       "kind": "paragraph",
       "start_line": 143,
-      "end_line": 150,
-      "raw": "The caller schedules the synchronous operation. The adapter never constructs a\nFileSystem, selects a drive, starts its observer or refreshes a mirror. Local\nencoding borrows the one rendered tile and writes directly into the provider's\natomic stream, avoiding another complete pixel copy or encoded byte buffer. An\nAndroid picker URI uses a private provider-owned PNG until its URI copy ends.\nMalformed native input, unsupported destinations and codec failures preserve an\nexisting output. The existing FileSystem-owned export method deliberately keeps\nits explicit owning synchronization behavior.\n"
+      "end_line": 145,
+      "raw": "The combined client integration suite allows 120 seconds for direct and replica\nsessions over both LAN and relay. This aggregate runner limit does not extend\nthe 30-second SDK request deadline or individual transfer/test assertions.\n"
     },
     {
-      "id": "b000052",
+      "id": "b000050",
       "kind": "blank",
-      "start_line": 151,
-      "end_line": 151,
+      "start_line": 146,
+      "end_line": 146,
       "raw": "\n"
     },
     {
+      "id": "b000051",
+      "kind": "blank",
+      "start_line": 147,
+      "end_line": 147,
+      "raw": "\n"
+    },
+    {
+      "id": "b000052",
+      "kind": "heading",
+      "start_line": 148,
+      "end_line": 148,
+      "raw": "## Read-only canvas images and stateless export (0.10.1)\n",
+      "level": 2,
+      "title": "Read-only canvas images and stateless export (0.10.1)"
+    },
+    {
       "id": "b000053",
+      "kind": "blank",
+      "start_line": 149,
+      "end_line": 149,
+      "raw": "\n"
+    },
+    {
+      "id": "b000054",
       "kind": "paragraph",
-      "start_line": 152,
-      "end_line": 156,
+      "start_line": 150,
+      "end_line": 154,
+      "raw": "`FileSystem::readCanvas` reads native legacy snapshots and SQLite working files\nthrough iiSharedCanvas 0.31.3 `DocumentFile::readSnapshot`. It returns detached\nnative document data without keeping an authoring binding or configuring the\noriginal journal. Open authoring owners and read-only files remain usable;\ncommitted WAL reads are part of the frozen lower SDK snapshot contract.\n"
+    },
+    {
+      "id": "b000055",
+      "kind": "blank",
+      "start_line": 155,
+      "end_line": 155,
+      "raw": "\n"
+    },
+    {
+      "id": "b000056",
+      "kind": "paragraph",
+      "start_line": 156,
+      "end_line": 164,
+      "raw": "The free `exportMedia` GUI adapter accepts native IISC as an image source. It\nexports frame zero at the complete `documentViewRegion` extent as PNG, preserving\nalpha and nonempty available PNG text: original generation parameters, ComfyUI\nprompt/workflow/extensions and imported text entries. Other file formats retain\ntheir original byte-copy path. A PNG image is flattened; the native input and all\nof its editable data remain unchanged. Native image export requires a PNG local\ndestination (Android system document URIs use the PNG picker contract); `.iisc`\ndestinations still require native canvas saving. Video export does not accept a\ncanvas image. Media limits reject oversized input/output rather than rescaling.\n"
+    },
+    {
+      "id": "b000057",
+      "kind": "blank",
+      "start_line": 165,
+      "end_line": 165,
+      "raw": "\n"
+    },
+    {
+      "id": "b000058",
+      "kind": "paragraph",
+      "start_line": 166,
+      "end_line": 173,
+      "raw": "The caller schedules the synchronous operation. The adapter never constructs a\nFileSystem, selects a drive, starts its observer or refreshes a mirror. Local\nencoding borrows the one rendered tile and writes directly into the provider's\natomic stream, avoiding another complete pixel copy or encoded byte buffer. An\nAndroid picker URI uses a private provider-owned PNG until its URI copy ends.\nMalformed native input, unsupported destinations and codec failures preserve an\nexisting output. The existing FileSystem-owned export method deliberately keeps\nits explicit owning synchronization behavior.\n"
+    },
+    {
+      "id": "b000059",
+      "kind": "blank",
+      "start_line": 174,
+      "end_line": 174,
+      "raw": "\n"
+    },
+    {
+      "id": "b000060",
+      "kind": "paragraph",
+      "start_line": 175,
+      "end_line": 179,
       "raw": "Native export tests include 5,001-pixel legacy/current snapshots, working,\nread-only and live-authoring sources, frame-zero composition, alpha, PNG text,\nunchanged source bytes/time/revision, rejected native/video/unsupported output,\nand a selected-drive manifest unaffected by stateless export. The complete\ninstalled filesystem consumer runs the same cases against the installed SDK.\n"
+    },
+    {
+      "id": "b000061",
+      "kind": "blank",
+      "start_line": 180,
+      "end_line": 180,
+      "raw": "\n"
+    },
+    {
+      "id": "b000062",
+      "kind": "thematic_break",
+      "start_line": 181,
+      "end_line": 181,
+      "raw": "---\n"
+    },
+    {
+      "id": "b000063",
+      "kind": "paragraph",
+      "start_line": 182,
+      "end_line": 182,
+      "raw": "수정: Codex (GPT-6) · 2026-12-16 08:37 KST · 독립 Helper Client와 Society 제품의 관리형 중계 지원 범위 구분\n"
+    },
+    {
+      "id": "b000064",
+      "kind": "blank",
+      "start_line": 183,
+      "end_line": 183,
+      "raw": "\n"
+    },
+    {
+      "id": "b000065",
+      "kind": "heading",
+      "start_line": 184,
+      "end_line": 184,
+      "raw": "## 작성·변경 기록\n",
+      "level": 2,
+      "title": "작성·변경 기록"
+    },
+    {
+      "id": "b000066",
+      "kind": "blank",
+      "start_line": 185,
+      "end_line": 185,
+      "raw": "\n"
+    },
+    {
+      "id": "b000067",
+      "kind": "list",
+      "start_line": 186,
+      "end_line": 186,
+      "raw": "- 변경: Codex | 2026-12-16T08:37:09+09:00 | 독립 Helper Client와 Society 제품의 관리형 중계 지원 범위 구분.\n",
+      "items": [
+        {
+          "marker": "-",
+          "text": "변경: Codex | 2026-12-16T08:37:09+09:00 | 독립 Helper Client와 Society 제품의 관리형 중계 지원 범위 구분.",
+          "checked": null
+        }
+      ]
+    },
+    {
+      "id": "b000068",
+      "kind": "blank",
+      "start_line": 187,
+      "end_line": 187,
+      "raw": "\n"
+    },
+    {
+      "id": "b000069",
+      "kind": "thematic_break",
+      "start_line": 188,
+      "end_line": 188,
+      "raw": "---\n"
+    },
+    {
+      "id": "b000070",
+      "kind": "paragraph",
+      "start_line": 189,
+      "end_line": 189,
+      "raw": "수정: Codex (GPT-6) · 2026-12-16 09:52 KST · 독립 Client의 관리형 중계 지원과 배포 범위 갱신\n"
+    },
+    {
+      "id": "b000071",
+      "kind": "blank",
+      "start_line": 190,
+      "end_line": 190,
+      "raw": "\n"
+    },
+    {
+      "id": "b000072",
+      "kind": "heading",
+      "start_line": 191,
+      "end_line": 191,
+      "raw": "## 작성·변경 기록\n",
+      "level": 2,
+      "title": "작성·변경 기록"
+    },
+    {
+      "id": "b000073",
+      "kind": "blank",
+      "start_line": 192,
+      "end_line": 192,
+      "raw": "\n"
+    },
+    {
+      "id": "b000074",
+      "kind": "list",
+      "start_line": 193,
+      "end_line": 193,
+      "raw": "- 변경: Codex | 2026-12-16T09:52:18+09:00 | 독립 Client의 관리형 중계 지원과 배포 범위 갱신.\n",
+      "items": [
+        {
+          "marker": "-",
+          "text": "변경: Codex | 2026-12-16T09:52:18+09:00 | 독립 Client의 관리형 중계 지원과 배포 범위 갱신.",
+          "checked": null
+        }
+      ]
+    },
+    {
+      "id": "b000075",
+      "kind": "blank",
+      "start_line": 194,
+      "end_line": 194,
+      "raw": "\n"
+    },
+    {
+      "id": "b000076",
+      "kind": "thematic_break",
+      "start_line": 195,
+      "end_line": 195,
+      "raw": "---\n"
+    },
+    {
+      "id": "b000077",
+      "kind": "paragraph",
+      "start_line": 196,
+      "end_line": 196,
+      "raw": "수정: Codex (GPT-6) · 2026-12-16 10:27 KST · 계정 수명 종료 시 직접 호스트 요청의 정리 계약 연결\n"
+    },
+    {
+      "id": "b000078",
+      "kind": "blank",
+      "start_line": 197,
+      "end_line": 197,
+      "raw": "\n"
+    },
+    {
+      "id": "b000079",
+      "kind": "heading",
+      "start_line": 198,
+      "end_line": 198,
+      "raw": "## 작성·변경 기록\n",
+      "level": 2,
+      "title": "작성·변경 기록"
+    },
+    {
+      "id": "b000080",
+      "kind": "blank",
+      "start_line": 199,
+      "end_line": 199,
+      "raw": "\n"
+    },
+    {
+      "id": "b000081",
+      "kind": "list",
+      "start_line": 200,
+      "end_line": 200,
+      "raw": "- 변경: Codex | 2026-12-16T10:27:59+09:00 | 계정 수명 종료 시 직접 호스트 요청의 정리 계약 연결.\n",
+      "items": [
+        {
+          "marker": "-",
+          "text": "변경: Codex | 2026-12-16T10:27:59+09:00 | 계정 수명 종료 시 직접 호스트 요청의 정리 계약 연결.",
+          "checked": null
+        }
+      ]
+    },
+    {
+      "id": "b000082",
+      "kind": "blank",
+      "start_line": 201,
+      "end_line": 201,
+      "raw": "\n"
+    },
+    {
+      "id": "b000083",
+      "kind": "heading",
+      "start_line": 202,
+      "end_line": 202,
+      "raw": "## 2026-12-17 직접 폴더 목록의 응답 계약\n",
+      "level": 2,
+      "title": "2026-12-17 직접 폴더 목록의 응답 계약"
+    },
+    {
+      "id": "b000084",
+      "kind": "blank",
+      "start_line": 203,
+      "end_line": 203,
+      "raw": "\n"
+    },
+    {
+      "id": "b000085",
+      "kind": "paragraph",
+      "start_line": 204,
+      "end_line": 209,
+      "raw": "`listHostDirectory`는 요청한 폴더의 직계 자식, 디렉터리 버전, 이름 순서와\n다음 커서를 확인한 뒤 성공 응답을 전달한다. 최상위 영역은 중복 없이 9개여야\n한다. 유효하지 않은 성공 응답은 `host_drive_response_mismatch`로 전달한다.\n호스트가 일관된 마지막 페이지에서 항목을 생략한 경우까지 증명하는 계약은\n아니다. 상세 경계와 합성 LAN·중계 시험의 성공 및 실패 범위는\n[Client 정합성 기록](Client.md#2026-12-17-직접-폴더-목록-응답-검증)을 따른다.\n"
+    },
+    {
+      "id": "b000086",
+      "kind": "blank",
+      "start_line": 210,
+      "end_line": 210,
+      "raw": "\n"
+    },
+    {
+      "id": "b000087",
+      "kind": "thematic_break",
+      "start_line": 211,
+      "end_line": 211,
+      "raw": "---\n"
+    },
+    {
+      "id": "b000088",
+      "kind": "paragraph",
+      "start_line": 212,
+      "end_line": 212,
+      "raw": "수정: Codex (GPT-6) · 2026-12-17 08:11 KST · 직접 폴더 목록의 응답 검증 계약을 기록한다.\n"
+    },
+    {
+      "id": "b000089",
+      "kind": "blank",
+      "start_line": 213,
+      "end_line": 213,
+      "raw": "\n"
+    },
+    {
+      "id": "b000090",
+      "kind": "heading",
+      "start_line": 214,
+      "end_line": 214,
+      "raw": "## 작성·변경 기록\n",
+      "level": 2,
+      "title": "작성·변경 기록"
+    },
+    {
+      "id": "b000091",
+      "kind": "blank",
+      "start_line": 215,
+      "end_line": 215,
+      "raw": "\n"
+    },
+    {
+      "id": "b000092",
+      "kind": "list",
+      "start_line": 216,
+      "end_line": 216,
+      "raw": "- 변경: Codex | 2026-12-17T08:11:16+09:00 | 목록 응답·커서 검증과 한계를 기록한다.\n",
+      "items": [
+        {
+          "marker": "-",
+          "text": "변경: Codex | 2026-12-17T08:11:16+09:00 | 목록 응답·커서 검증과 한계를 기록한다.",
+          "checked": null
+        }
+      ]
+    },
+    {
+      "id": "b000093",
+      "kind": "blank",
+      "start_line": 217,
+      "end_line": 217,
+      "raw": "\n"
+    },
+    {
+      "id": "b000094",
+      "kind": "thematic_break",
+      "start_line": 218,
+      "end_line": 218,
+      "raw": "---\n"
+    },
+    {
+      "kind": "paragraph",
+      "start_line": 219,
+      "end_line": 219,
+      "raw": "수정: Codex (GPT-6) · 2026-12-18 12:28 KST · 직접 상세 조회와 호스트 관찰값의 전달 범위를 명시한다.\n",
+      "id": "b000095"
+    },
+    {
+      "id": "b000096",
+      "kind": "blank",
+      "start_line": 220,
+      "end_line": 220,
+      "raw": "\n"
+    },
+    {
+      "id": "b000097",
+      "kind": "heading",
+      "start_line": 221,
+      "end_line": 221,
+      "raw": "## 작성·변경 기록\n",
+      "level": 2,
+      "title": "작성·변경 기록"
+    },
+    {
+      "id": "b000098",
+      "kind": "blank",
+      "start_line": 222,
+      "end_line": 222,
+      "raw": "\n"
+    },
+    {
+      "kind": "list",
+      "start_line": 223,
+      "end_line": 223,
+      "raw": "- 변경: Codex | 2026-12-18T12:28:15+09:00 | 상세 정보의 논리 경로, 호스트 식별자와 임의 위치 문자열을 구분한다.\n",
+      "items": [
+        {
+          "marker": "-",
+          "text": "변경: Codex | 2026-12-18T12:28:15+09:00 | 상세 정보의 논리 경로, 호스트 식별자와 임의 위치 문자열을 구분한다.",
+          "checked": null
+        }
+      ],
+      "id": "b000099"
+    },
+    {
+      "id": "b000100",
+      "kind": "blank",
+      "start_line": 224,
+      "end_line": 224,
+      "raw": "\n"
+    },
+    {
+      "kind": "heading",
+      "start_line": 225,
+      "end_line": 225,
+      "raw": "## 2026-12-18 표현할 수 없는 직접 목록 항목\n",
+      "level": 2,
+      "title": "2026-12-18 표현할 수 없는 직접 목록 항목",
+      "id": "b000101"
+    },
+    {
+      "id": "b000102",
+      "kind": "blank",
+      "start_line": 226,
+      "end_line": 226,
+      "raw": "\n"
+    },
+    {
+      "kind": "paragraph",
+      "start_line": 227,
+      "end_line": 231,
+      "raw": "직접 폴더 목록은 공개 대상의 직계 항목이 동기화 주소 규칙을 벗어나면\n항목을 조용히 생략한 성공 페이지 대신 `unsupported_or_unavailable_entry`를\n반환한다. 이 응답에는 불완전한 `entries`를 넣지 않는다. 내부 제어 파일은\n계속 공개 목록에서 제외한다. 이 변경은 제한을 넘는 경로를 동기화하거나\n조회할 수 있게 만들지 않는다.\n",
+      "id": "b000103"
+    },
+    {
+      "id": "b000104",
+      "kind": "blank",
+      "start_line": 232,
+      "end_line": 232,
+      "raw": "\n"
+    },
+    {
+      "kind": "paragraph",
+      "start_line": 233,
+      "end_line": 239,
+      "raw": "격리된 macOS 파일 트리에서 3,500 UTF-16 코드 단위 경계의 항목과 제한을\n넘는 내부 제어 항목을 먼저 확인한 다음, 제한을 넘는 일반 항목을 추가했다.\n[수정 전 시험](../build/overlong-list-red-ctest-20261218.log)은 일반 항목을\n생략하고 성공을 반환하는 문제를 재현했다. 수정 후에는 일반 항목에 대해\n오류를 반환하고 항목 제거 후 다시 정상 목록을 돌려주었다. 전체 호스트 드라이브,\n직접 LAN·중계 목록, 긴 이름과 업로드를 포함한 [macOS 선택 회귀](../build/overlong-list-green-regression-macos-20261218.log)는\n8건 모두 통과했다.\n",
+      "id": "b000105"
+    },
+    {
+      "id": "b000106",
+      "kind": "blank",
+      "start_line": 240,
+      "end_line": 240,
+      "raw": "\n"
+    },
+    {
+      "kind": "paragraph",
+      "start_line": 241,
+      "end_line": 244,
+      "raw": "같은 Helper 구현의 [iOS](../build/iiSDKBuilder/overlong-list-ios-20261218/report.json)와\n[Windows](../build/iiSDKBuilder/overlong-list-windows-20261218/report.json) 대상\n라이브러리 빌드도 성공했다. Windows는 교차 빌드이며 두 플랫폼에서 해당 시험을\n실행하거나 앱을 갱신한 결과는 아니다.\n",
+      "id": "b000107"
+    },
+    {
+      "id": "b000108",
+      "kind": "blank",
+      "start_line": 245,
+      "end_line": 245,
+      "raw": "\n"
+    },
+    {
+      "kind": "paragraph",
+      "start_line": 246,
+      "end_line": 248,
+      "raw": "이 검사는 경로 한도를 넘는 공개 항목의 누락을 다루며, 다른 파일 접근 오류나\n호스트의 모든 가능한 항목 누락을 독립적으로 증명하지 않는다. 실제 기기와\n운영 서비스에 적용하거나 검증한 결과도 아니다.\n",
+      "id": "b000109"
+    },
+    {
+      "id": "b000110",
+      "kind": "blank",
+      "start_line": 249,
+      "end_line": 249,
+      "raw": "\n"
+    },
+    {
+      "id": "b000111",
+      "kind": "thematic_break",
+      "start_line": 250,
+      "end_line": 250,
+      "raw": "---\n"
+    },
+    {
+      "kind": "paragraph",
+      "start_line": 251,
+      "end_line": 252,
+      "raw": "수정: Codex (GPT-6) · 2026-12-18 13:32 KST · 직접 목록의 경로 한도 초과 항목과 회귀 결과를 기록한다.\n수정: Codex (GPT-6) · 2026-12-18 13:37 KST · iOS·Windows 대상 빌드 결과와 실행 범위를 구분한다.\n",
+      "id": "b000112"
+    },
+    {
+      "id": "b000113",
+      "kind": "blank",
+      "start_line": 253,
+      "end_line": 253,
+      "raw": "\n"
+    },
+    {
+      "id": "b000114",
+      "kind": "heading",
+      "start_line": 254,
+      "end_line": 254,
+      "raw": "## 작성·변경 기록\n",
+      "level": 2,
+      "title": "작성·변경 기록"
+    },
+    {
+      "id": "b000115",
+      "kind": "blank",
+      "start_line": 255,
+      "end_line": 255,
+      "raw": "\n"
+    },
+    {
+      "kind": "list",
+      "start_line": 256,
+      "end_line": 257,
+      "raw": "- 변경: Codex | 2026-12-18T13:32:56+09:00 | 표현할 수 없는 공개 항목의 실패 응답과 시험 범위를 기록한다.\n- 변경: Codex | 2026-12-18T13:37:16+09:00 | iOS와 Windows 대상 라이브러리 빌드 결과를 추가한다.\n",
+      "items": [
+        {
+          "marker": "-",
+          "text": "변경: Codex | 2026-12-18T13:32:56+09:00 | 표현할 수 없는 공개 항목의 실패 응답과 시험 범위를 기록한다.",
+          "checked": null
+        },
+        {
+          "marker": "-",
+          "text": "변경: Codex | 2026-12-18T13:37:16+09:00 | iOS와 Windows 대상 라이브러리 빌드 결과를 추가한다.",
+          "checked": null
+        }
+      ],
+      "id": "b000116"
+    },
+    {
+      "id": "b000117",
+      "kind": "blank",
+      "start_line": 258,
+      "end_line": 258,
+      "raw": "\n"
+    },
+    {
+      "kind": "heading",
+      "start_line": 259,
+      "end_line": 259,
+      "raw": "## 2026-12-18 직접 요청의 기기 권한 제거\n",
+      "level": 2,
+      "title": "2026-12-18 직접 요청의 기기 권한 제거",
+      "id": "b000118"
+    },
+    {
+      "id": "b000119",
+      "kind": "blank",
+      "start_line": 260,
+      "end_line": 260,
+      "raw": "\n"
+    },
+    {
+      "kind": "paragraph",
+      "start_line": 261,
+      "end_line": 265,
+      "raw": "호스트가 인증된 기기 목록에서 접근자를 제거하면 그 접근자의 아직 실행되지 않은\n직접 요청과 잠금 대기 후 재시도는 취소된다. 재인증으로 그 요청이 되살아나지는\n않는다. 이미 실행 중인 요청은 완료될 수 있으며, 다른 기기와 완료된 요청 결과의\n기존 캐시를 보존한다. 목록 갱신 책임과 시험 범위는\n[동기화 권한 기록](Sync/README.md#2026-12-18-대기-중인-기기-요청과-권한-제거)을 따른다.\n",
+      "id": "b000120"
+    },
+    {
+      "id": "b000121",
+      "kind": "blank",
+      "start_line": 266,
+      "end_line": 266,
+      "raw": "\n"
+    },
+    {
+      "id": "b000122",
+      "kind": "thematic_break",
+      "start_line": 267,
+      "end_line": 267,
+      "raw": "---\n"
+    },
+    {
+      "kind": "paragraph",
+      "start_line": 268,
+      "end_line": 268,
+      "raw": "수정: Codex (GPT-6) · 2026-12-18 13:51 KST · 직접 요청의 기기별 권한 제거 경계를 기록한다.\n",
+      "id": "b000123"
+    },
+    {
+      "id": "b000124",
+      "kind": "blank",
+      "start_line": 269,
+      "end_line": 269,
+      "raw": "\n"
+    },
+    {
+      "id": "b000125",
+      "kind": "heading",
+      "start_line": 270,
+      "end_line": 270,
+      "raw": "## 작성·변경 기록\n",
+      "level": 2,
+      "title": "작성·변경 기록"
+    },
+    {
+      "id": "b000126",
+      "kind": "blank",
+      "start_line": 271,
+      "end_line": 271,
+      "raw": "\n"
+    },
+    {
+      "kind": "list",
+      "start_line": 272,
+      "end_line": 272,
+      "raw": "- 변경: Codex | 2026-12-18T13:51:05+09:00 | 직접 접근 시 대기·실행 중 요청과 다른 기기의 범위를 구분한다.\n",
+      "items": [
+        {
+          "marker": "-",
+          "text": "변경: Codex | 2026-12-18T13:51:05+09:00 | 직접 접근 시 대기·실행 중 요청과 다른 기기의 범위를 구분한다.",
+          "checked": null
+        }
+      ],
+      "id": "b000127"
+    },
+    {
+      "id": "b000128",
+      "kind": "blank",
+      "start_line": 273,
+      "end_line": 273,
+      "raw": "\n"
+    },
+    {
+      "id": "b000129",
+      "kind": "blank",
+      "start_line": 274,
+      "end_line": 274,
+      "raw": "\n"
+    },
+    {
+      "kind": "heading",
+      "start_line": 275,
+      "end_line": 275,
+      "raw": "## 2026-12-18 독립 클라이언트의 첫 목록 재시도\n",
+      "level": 2,
+      "title": "2026-12-18 독립 클라이언트의 첫 목록 재시도",
+      "id": "b000130"
+    },
+    {
+      "id": "b000131",
+      "kind": "blank",
+      "start_line": 276,
+      "end_line": 276,
+      "raw": "\n"
+    },
+    {
+      "kind": "paragraph",
+      "start_line": 277,
+      "end_line": 279,
+      "raw": "첫 페이지의 명시적인 디렉터리 변경 오류만 제한적으로 다시 조회한다. 고정된\n페이지나 전달이 불확실한 요청을 다른 상태와 섞지 않는다. 합성 계정의 LAN·중계\n시험과 SDK 플랫폼 빌드의 범위는 [클라이언트 검증 기록](Client.md#2026-12-18-독립-클라이언트의-첫-목록-재시도)을 따른다.\n",
+      "id": "b000132"
+    },
+    {
+      "id": "b000133",
+      "kind": "blank",
+      "start_line": 280,
+      "end_line": 280,
+      "raw": "\n"
+    },
+    {
+      "id": "b000134",
+      "kind": "thematic_break",
+      "start_line": 281,
+      "end_line": 281,
+      "raw": "---\n"
+    },
+    {
+      "kind": "paragraph",
+      "start_line": 282,
+      "end_line": 282,
+      "raw": "수정: Codex (GPT-6) · 2026-12-18 16:04 KST · 독립 클라이언트의 첫 목록 재시도와 고정 버전 경계를 기록한다.\n",
+      "id": "b000135"
+    },
+    {
+      "id": "b000136",
+      "kind": "blank",
+      "start_line": 283,
+      "end_line": 283,
+      "raw": "\n"
+    },
+    {
+      "id": "b000137",
+      "kind": "heading",
+      "start_line": 284,
+      "end_line": 284,
+      "raw": "## 작성·변경 기록\n",
+      "level": 2,
+      "title": "작성·변경 기록"
+    },
+    {
+      "id": "b000138",
+      "kind": "blank",
+      "start_line": 285,
+      "end_line": 285,
+      "raw": "\n"
+    },
+    {
+      "kind": "list",
+      "start_line": 286,
+      "end_line": 286,
+      "raw": "- 변경: Codex | 2026-12-18T16:04:30+09:00 | 직접 목록의 재시도 조건, 요청 기한과 오류 보존을 명시한다.\n",
+      "items": [
+        {
+          "marker": "-",
+          "text": "변경: Codex | 2026-12-18T16:04:30+09:00 | 직접 목록의 재시도 조건, 요청 기한과 오류 보존을 명시한다.",
+          "checked": null
+        }
+      ],
+      "id": "b000139"
     }
   ],
   "outline": [
@@ -459,81 +1151,297 @@
       "start_line": 8
     },
     {
-      "block_id": "b000019",
+      "block_id": "b000023",
       "parent_id": "b000001",
       "level": 2,
       "title": "Public operations",
       "anchor": "public-operations",
-      "start_line": 49
+      "start_line": 59
     },
     {
-      "block_id": "b000029",
+      "block_id": "b000035",
       "parent_id": "b000001",
       "level": 2,
       "title": "Authorization, lifecycle and verification",
       "anchor": "authorization-lifecycle-and-verification",
-      "start_line": 89
+      "start_line": 110
     },
     {
-      "block_id": "b000045",
+      "block_id": "b000052",
       "parent_id": "b000001",
       "level": 2,
       "title": "Read-only canvas images and stateless export (0.10.1)",
       "anchor": "read-only-canvas-images-and-stateless-export-0101",
-      "start_line": 125
+      "start_line": 148
+    },
+    {
+      "block_id": "b000065",
+      "parent_id": "b000001",
+      "level": 2,
+      "title": "작성·변경 기록",
+      "anchor": "작성변경-기록-3-4-5-6",
+      "start_line": 184
+    },
+    {
+      "block_id": "b000072",
+      "parent_id": "b000001",
+      "level": 2,
+      "title": "작성·변경 기록",
+      "anchor": "작성변경-기록-3-4-5-6-1",
+      "start_line": 191
+    },
+    {
+      "block_id": "b000079",
+      "parent_id": "b000001",
+      "level": 2,
+      "title": "작성·변경 기록",
+      "anchor": "작성변경-기록-3-4-5-6-2",
+      "start_line": 198
+    },
+    {
+      "block_id": "b000083",
+      "parent_id": "b000001",
+      "level": 2,
+      "title": "2026-12-17 직접 폴더 목록의 응답 계약",
+      "anchor": "2026-12-17-직접-폴더-목록의-응답-계약",
+      "start_line": 202
+    },
+    {
+      "block_id": "b000090",
+      "parent_id": "b000001",
+      "level": 2,
+      "title": "작성·변경 기록",
+      "anchor": "작성변경-기록-3-4-5-6-3",
+      "start_line": 214
+    },
+    {
+      "block_id": "b000097",
+      "parent_id": "b000001",
+      "level": 2,
+      "title": "작성·변경 기록",
+      "anchor": "작성변경-기록-3-4-5-6-4",
+      "start_line": 221
+    },
+    {
+      "block_id": "b000101",
+      "parent_id": "b000001",
+      "level": 2,
+      "title": "2026-12-18 표현할 수 없는 직접 목록 항목",
+      "anchor": "2026-12-18-표현할-수-없는-직접-목록-항목",
+      "start_line": 225
+    },
+    {
+      "block_id": "b000114",
+      "parent_id": "b000001",
+      "level": 2,
+      "title": "작성·변경 기록",
+      "anchor": "작성변경-기록-3-4-5-6-5",
+      "start_line": 254
+    },
+    {
+      "block_id": "b000118",
+      "parent_id": "b000001",
+      "level": 2,
+      "title": "2026-12-18 직접 요청의 기기 권한 제거",
+      "anchor": "2026-12-18-직접-요청의-기기-권한-제거",
+      "start_line": 259
+    },
+    {
+      "block_id": "b000125",
+      "parent_id": "b000001",
+      "level": 2,
+      "title": "작성·변경 기록",
+      "anchor": "작성변경-기록-3-4-5-6-6",
+      "start_line": 270
+    },
+    {
+      "block_id": "b000130",
+      "parent_id": "b000001",
+      "level": 2,
+      "title": "2026-12-18 독립 클라이언트의 첫 목록 재시도",
+      "anchor": "2026-12-18-독립-클라이언트의-첫-목록-재시도",
+      "start_line": 275
+    },
+    {
+      "block_id": "b000137",
+      "parent_id": "b000001",
+      "level": 2,
+      "title": "작성·변경 기록",
+      "anchor": "작성변경-기록-3-4-5-6-7",
+      "start_line": 284
     }
   ],
   "indexes": {
     "directive_candidates": [
       {
+        "block_id": "b000009",
+        "line": 20,
+        "text": "따르며, 이 수정의 운영 배포나 실기기 실행을 뜻하지 않는다.",
+        "basis": "lexical_match",
+        "context": "paragraph"
+      },
+      {
         "block_id": "b000013",
         "line": 32,
+        "text": "host's ID. `requestHost(society.generation)` retains its network-host-only behavior;",
+        "basis": "lexical_match",
+        "context": "paragraph"
+      },
+      {
+        "block_id": "b000017",
+        "line": 42,
         "text": "`listHostDirectory`; they do not appear in the Container's recent-file filters.",
         "basis": "lexical_match",
         "context": "paragraph"
       },
       {
-        "block_id": "b000015",
-        "line": 40,
+        "block_id": "b000019",
+        "line": 50,
         "text": "Catalog cursors follow UTF-8 binary ordering and must be preserved as opaque values.",
         "basis": "lexical_match",
         "context": "paragraph"
       },
       {
-        "block_id": "b000025",
-        "line": 67,
+        "block_id": "b000027",
+        "line": 70,
+        "text": "- Method: `writeHostFile(path, bytes)`; Contract: Atomic create-only publication of at most 256 KiB in an existing directory. Existing targets are preserved. Larger uploads use the existing replica submission path.",
+        "basis": "lexical_match",
+        "context": "list"
+      },
+      {
+        "block_id": "b000029",
+        "line": 78,
         "text": "symlink/junction escapes are rejected. Host OS paths and credentials are never",
         "basis": "lexical_match",
         "context": "paragraph"
       },
       {
-        "block_id": "b000035",
-        "line": 101,
-        "text": "pending operation is never given a new token or replayed after transport failure.",
+        "block_id": "b000031",
+        "line": 86,
+        "text": "파일 식별자나 로컬 접근 경로로 취급하지 않는다. 이 설명은 소스 분석이며",
         "basis": "lexical_match",
         "context": "paragraph"
       },
       {
-        "block_id": "b000039",
-        "line": 112,
+        "block_id": "b000041",
+        "line": 125,
+        "text": "작업의 폴링은 기존 토큰을 사용하며, 전송 실패 후에는 자동으로 재실행하지 않는다.",
+        "basis": "lexical_match",
+        "context": "paragraph"
+      },
+      {
+        "block_id": "b000045",
+        "line": 135,
         "text": "and exact-token retries. These tests do not establish production-host, physical",
         "basis": "lexical_match",
         "context": "paragraph"
       },
       {
-        "block_id": "b000051",
-        "line": 143,
+        "block_id": "b000054",
+        "line": 153,
+        "text": "original journal. Open authoring owners and read-only files remain usable;",
+        "basis": "lexical_match",
+        "context": "paragraph"
+      },
+      {
+        "block_id": "b000058",
+        "line": 166,
         "text": "The caller schedules the synchronous operation. The adapter never constructs a",
+        "basis": "lexical_match",
+        "context": "paragraph"
+      },
+      {
+        "block_id": "b000060",
+        "line": 176,
+        "text": "read-only and live-authoring sources, frame-zero composition, alpha, PNG text,",
+        "basis": "lexical_match",
+        "context": "paragraph"
+      },
+      {
+        "block_id": "b000109",
+        "line": 247,
+        "text": "호스트의 모든 가능한 항목 누락을 독립적으로 증명하지 않는다. 실제 기기와",
+        "basis": "lexical_match",
+        "context": "paragraph"
+      },
+      {
+        "block_id": "b000120",
+        "line": 264,
+        "text": "기존 캐시를 보존한다. 목록 갱신 책임과 시험 범위는",
         "basis": "lexical_match",
         "context": "paragraph"
       }
     ],
     "commands": [],
-    "links": [],
+    "links": [
+      {
+        "block_id": "b000009",
+        "label": "Client 관리형 중계 범위",
+        "target": "Client.md#독립-client의-관리형-중계-범위",
+        "kind": "relative",
+        "line": 19
+      },
+      {
+        "block_id": "b000011",
+        "label": "계정 객체 수명 종료",
+        "target": "Client.md#계정-객체-수명-종료-계약",
+        "kind": "relative",
+        "line": 24
+      },
+      {
+        "block_id": "b000085",
+        "label": "Client 정합성 기록",
+        "target": "Client.md#2026-12-17-직접-폴더-목록-응답-검증",
+        "kind": "relative",
+        "line": 209
+      },
+      {
+        "block_id": "b000105",
+        "label": "수정 전 시험",
+        "target": "../build/overlong-list-red-ctest-20261218.log",
+        "kind": "relative",
+        "line": 235
+      },
+      {
+        "block_id": "b000105",
+        "label": "macOS 선택 회귀",
+        "target": "../build/overlong-list-green-regression-macos-20261218.log",
+        "kind": "relative",
+        "line": 238
+      },
+      {
+        "block_id": "b000107",
+        "label": "iOS",
+        "target": "../build/iiSDKBuilder/overlong-list-ios-20261218/report.json",
+        "kind": "relative",
+        "line": 241
+      },
+      {
+        "block_id": "b000107",
+        "label": "Windows",
+        "target": "../build/iiSDKBuilder/overlong-list-windows-20261218/report.json",
+        "kind": "relative",
+        "line": 242
+      },
+      {
+        "block_id": "b000120",
+        "label": "동기화 권한 기록",
+        "target": "Sync/README.md#2026-12-18-대기-중인-기기-요청과-권한-제거",
+        "kind": "relative",
+        "line": 265
+      },
+      {
+        "block_id": "b000132",
+        "label": "클라이언트 검증 기록",
+        "target": "Client.md#2026-12-18-독립-클라이언트의-첫-목록-재시도",
+        "kind": "relative",
+        "line": 279
+      }
+    ],
     "tables": []
   },
   "provenance": {
-    "generator": "workspace-docs",
+    "generator": "codex-document-projection",
     "version": "1.0.0",
     "profile": "lossless-blocks-v1",
     "derived": true

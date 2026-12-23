@@ -7,6 +7,7 @@
 #include <QJsonArray>
 #include <QPointer>
 #include <QDateTime>
+#include <QElapsedTimer>
 #include <QTimer>
 
 // One account session for the application. UI and device transport borrow it.
@@ -41,6 +42,22 @@ public:
     // Active cookies stay in C++ and are sent only to the configured trusted
     // account server. Direct LAN pairing does not use them.
     QByteArray relayCredential() const;
+    // Release managed credentials only to the account origin or the exact
+    // account-advertised secure subdomain. HTTP/WS is limited to loopback.
+    QByteArray managedRelayCredential(const QUrl &relay) const;
+    // The owning runtime enables account-verified relay discovery while it is
+    // active. A restored offline snapshot is verified once before relay
+    // discovery. Transient failures retain its proof and are retried; a
+    // successful discovery is repeated to detect changed or withdrawn routes.
+    // Disabling discovery stops its timer without invalidating LAN access.
+    void setManagedRelayDiscoveryEnabled(bool enabled);
+    // Register an independent runtime owner on this object's thread. Discovery
+    // stays active while any owner or the legacy switch requires it. Destroying
+    // an owner releases only that owner's interest; the session owns no owner.
+    bool setManagedRelayDiscoveryEnabled(QObject *owner, bool enabled);
+    // Resolve only the current verified pairing record's trusted relay URL.
+    // An absent, expired, cross-account or unsafe endpoint returns an empty URL.
+    QUrl managedRelayUrl() const;
     // Stable namespace shared by LAN, relay and all apps on this device.
     QString storageScope() const;
     // C++ only; restored from an authenticated, bounded group-container cache.
@@ -73,6 +90,11 @@ private:
     void restoreCachedAccount();
     void schedulePairingExpiry();
     void retryPendingPairing();
+    // Request an online session check only for an active managed relay whose
+    // cached account has not yet been verified during this object's lifetime.
+    // Busy transitions and the bounded retry timer supply subsequent attempts.
+    void verifyManagedRelaySession();
+    void updateManagedRelayDiscoveryState();
     void restorePairingState();
     void persistPairingState();
     void discardPairingState();
@@ -87,11 +109,17 @@ private:
     QJsonObject m_hostConnection;
     QDateTime m_pairingRestoreRetryAt;
     QTimer m_pairingExpiry;
+    QTimer m_managedRelayDiscoveryTimer;
+    // Monotonic age of the last authenticated discovery in this process; it is
+    // never restored from disk or shared between account sessions.
+    QElapsedTimer m_managedRelayDiscoveryAge;
     QPointer<iisacc::accounts::SessionStore> m_stateStore;
     QJsonArray m_rememberedPeers;
     QString m_pairingLoadedSession, m_pairingStorageError;
     quint64 m_pairingRevision = 0;
     bool m_pairingRequestBlocked = false, m_verifiedThisRun = false;
+    bool m_managedRelayDiscoveryEnabled = false, m_managedRelayDiscoveryChecked = false;
+    bool m_managedRelayVerificationRequested = false;
     bool m_pairingLoading = false, m_pairingRequestPending = false;
     bool m_automaticPairingEnabled = true, m_pairingSessionEnding = false;
 };

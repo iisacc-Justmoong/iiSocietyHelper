@@ -10,6 +10,8 @@ class ReplicaCTestContract(unittest.TestCase):
         source = (ROOT / "tests/sync/replica.cpp").read_text()
         for case in CASES:
             self.assertIn(f'runner.run("{case}"', source)
+        self.assertIn('runner.run("receivedRecordsRespectTheScannerControlBoundary"', source)
+        self.assertIn("Sync.Replica.ControlBoundary", (ROOT / "cmake/SyncTests.cmake").read_text())
         self.assertIn("helper_ctest::skip(", source)
         self.assertNotRegex(source, r"\b(?:QTest|QSignalSpy)\b|\bQTEST_|<QTest>|<QtTest|\bQ(?:VERIFY|COMPARE|TRY|FETCH|SKIP|FAIL)\w*")
 

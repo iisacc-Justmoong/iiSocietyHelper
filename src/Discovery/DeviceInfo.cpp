@@ -41,6 +41,9 @@ QVariantMap societyAccountDevice(QVariantMap device) {
         device.insert("id", id);
     }
     device.insert("appId", "com.iisacc.society");
-    device.insert("appVersion", SOCIETY_APP_VERSION);
+    // The account manager supplies the consuming application's version. The
+    // Helper package version is an independent ABI and must not replace it.
+    if (device.value("appVersion").toString().isEmpty())
+        device.insert("appVersion", QStringLiteral("unknown"));
     return device;
 }

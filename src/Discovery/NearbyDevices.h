@@ -44,6 +44,8 @@ public:
     void cancel();
     void complete();
     QJsonArray connectionHints(const QString &id) const;
+    // A non-primary client may challenge saved local routes to its registered
+    // host. Routes only reacquire signed discovery; pairing still requires TLS.
     void resumeHost(const QString &host, const QJsonArray &routes);
 signals:
     void identityEnding();
@@ -79,4 +81,10 @@ private:
     QString m_resumeHost, m_resumeChallenge;
     QJsonArray m_resumeRoutes;
     qint64 m_resumeAt = 0, m_resumeDeadline = 0;
+    // Each clear or replacement invalidates older synchronous callbacks. The
+    // installed generation distinguishes a reasserted identity from the one
+    // currently ending, even while an older clear remains on the stack.
+    quint64 m_identityGeneration = 0, m_installedGeneration = 0;
+    unsigned m_clearDepth = 0;
+    bool m_destroying = false;
 };
