@@ -53,11 +53,24 @@ public:
         return result;
     }
     void run(std::function<Result()> operation, Completion done) {
+        // End failed work as unavailable, never missing. A missing key would
+        // authorize creation, which is unsafe after an interrupted read.
+        auto deliver = [done = std::move(done)](Result value) {
+            try { if (done) done(std::move(value)); }
+            catch (...) { qWarning("Society group key notification failed"); }
+        };
         auto *watcher = new QFutureWatcher<Result>(this);
-        connect(watcher, &QFutureWatcher<Result>::finished, this, [watcher, done] {
-            const auto result = watcher->result(); watcher->deleteLater(); done(result);
+        connect(watcher, &QFutureWatcher<Result>::finished, this, [watcher, deliver] {
+            watcher->deleteLater();
+            Result value{Error::Unavailable, {}};
+            try {
+                const auto future = watcher->future();
+                if (!future.isCanceled() && future.isResultReadyAt(0)) value = future.result();
+            } catch (...) { value = {Error::Unavailable, {}}; }
+            deliver(std::move(value));
         });
-        watcher->setFuture(QtConcurrent::run(std::move(operation)));
+        try { watcher->setFuture(QtConcurrent::run(std::move(operation))); }
+        catch (...) { watcher->deleteLater(); deliver({Error::Unavailable, {}}); }
     }
     static Result readQuery(NSMutableDictionary *q) {
         q[(__bridge id)kSecReturnData] = @YES;

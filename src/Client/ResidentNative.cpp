@@ -40,7 +40,10 @@ std::atomic<unsigned long long> sequence{0};
 
 // Distinguish application cancellation, deadline expiry and connection errors.
 std::string interruption(const ResidentWait &wait) {
-    if (wait.canceled && wait.canceled()) return "The Society daemon request was canceled.";
+    // An unavailable owner cannot grant a fresh I/O budget. Keep this
+    // request local and leave the process signal disposition unchanged.
+    try { if (wait.canceled && wait.canceled()) return "The Society daemon request was canceled."; }
+    catch (...) { return "Could not check cancellation of the Society daemon request."; }
     if (std::chrono::steady_clock::now() >= wait.deadline) return "The Society daemon request timed out.";
     return {};
 }
@@ -260,7 +263,11 @@ std::expected<void,std::string> ResidentNative::connect(std::filesystem::path di
     if (socket<0 || ::fcntl(socket,F_SETFD,FD_CLOEXEC)<0 || ::fcntl(socket,F_SETFL,O_NONBLOCK)<0)
         return std::unexpected("Cannot create the Society daemon socket.");
 #ifdef SO_NOSIGPIPE
-    int yes=1; (void)::setsockopt(socket,SOL_SOCKET,SO_NOSIGPIPE,&yes,sizeof(yes));
+    int yes=1;
+    if (::setsockopt(socket,SOL_SOCKET,SO_NOSIGPIPE,&yes,sizeof(yes)) != 0)
+        return std::unexpected("Cannot suppress SIGPIPE on the Society daemon socket.");
+#elif !defined(MSG_NOSIGNAL)
+    return std::unexpected("This platform cannot suppress SIGPIPE on the Society daemon socket.");
 #endif
     if (::connect(socket,reinterpret_cast<sockaddr *>(&address),sizeof(address))) {
         if (errno!=EINPROGRESS && errno!=EINTR)

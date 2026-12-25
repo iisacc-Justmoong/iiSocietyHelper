@@ -13,6 +13,12 @@
 namespace iiSocietyHelper::Sync {
 namespace {
 bool fail(QString *error, const QString &code) { if (error) *error = code; return false; }
+// A cancellation predicate can be supplied directly by a storage caller.
+// Neither the local commit nor the bridge timer may run past a failed check.
+bool stopRequested(const ProviderCancellation &cancelled) noexcept {
+    try { return cancelled && cancelled(); }
+    catch (...) { return true; }
+}
 bool validId(const QString &id) { return QRegularExpression("\\A[a-zA-Z0-9_-]{1,64}\\z").match(id).hasMatch() && id != "local"; }
 bool privateRuntime(const QString &path) {
     const QFileInfo info(path);
@@ -33,14 +39,14 @@ bool verifiedCopy(const ObjectIdentity &object, const QString &from, const QStri
         || !output.setPermissions(iiFileProvider::FileDevice::ReadOwner | iiFileProvider::FileDevice::WriteOwner)) return fail(error, "provider_file_unavailable");
     QCryptographicHash digest(QCryptographicHash::Sha256); qint64 size = 0;
     while (!input.atEnd()) {
-        if (cancelled && cancelled()) return fail(error, "provider_cancelled");
+        if (stopRequested(cancelled)) return fail(error, "provider_cancelled");
         const auto bytes = input.read(1024 * 1024);
         if (bytes.isEmpty() || size > object.size - bytes.size() || output.write(bytes) != bytes.size()) return fail(error, "provider_io_failed");
         size += bytes.size(); digest.addData(bytes);
     }
     if (input.error() != iiFileProvider::FileDevice::NoError || size != object.size || QString::fromLatin1(digest.result().toHex()) != object.sha256)
         return fail(error, "provider_hash_mismatch");
-    if (cancelled && cancelled()) return fail(error, "provider_cancelled");
+    if (stopRequested(cancelled)) return fail(error, "provider_cancelled");
     return output.commit() || fail(error, "provider_commit_failed");
 }
 }
@@ -84,19 +90,24 @@ bool RemoteObjectProvider::copy(const QString &source, const QString &target, QS
     if (!validId(m_id) || (m_kind != "s3" && m_kind != "nas")
         || !QRegularExpression("\\A[A-Za-z0-9_][A-Za-z0-9_-]*:[^\\x00-\\x1f]*\\z").match(m_prefix).hasMatch())
         return fail(error, "invalid_remote_provider");
-    if (cancelled && cancelled()) return fail(error, "provider_cancelled");
+    if (stopRequested(cancelled)) return fail(error, "provider_cancelled");
     iiWebServer::StorageResult result;
     // A separate event loop prevents re-entering Replica while its worker waits
     // for the existing asynchronous bridge. No shell or ambient cloud secrets.
     auto thread = QThread::create([&] {
+      try {
         QEventLoop loop; iiWebServer::StorageBridge bridge(m_backend); QTimer timer;
         QObject::connect(&bridge, &iiWebServer::StorageBridge::finished, &loop, [&](auto, auto value) { result = value; loop.quit(); });
         iiWebServer::StorageRequest request;
         request.operation = iiWebServer::StorageOperation::CopyFile; request.source = source; request.destination = target;
         request.overwrite = true;
         const auto id = bridge.start(request);
-        QObject::connect(&timer, &QTimer::timeout, &loop, [&] { if (cancelled && cancelled()) bridge.cancel(id); });
+        QObject::connect(&timer, &QTimer::timeout, &loop, [&] { if (stopRequested(cancelled)) bridge.cancel(id); });
         timer.start(50); loop.exec();
+      } catch (...) {
+        result.ok = false;
+        result.error = QStringLiteral("provider_transport_failed");
+      }
     });
     thread->start(); thread->wait(); delete thread;
     return result.ok || fail(error, result.cancelled ? "provider_cancelled" : result.error);

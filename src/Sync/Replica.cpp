@@ -29,6 +29,7 @@
 #include <QStorageInfo>
 #include <QUuid>
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <optional>
 #include <stdexcept>
@@ -127,7 +128,10 @@ public:
     QHash<QString, std::shared_ptr<iiFileProvider::TemporaryLease>> transferLeases;
     detail::ConfinedFiles files;
     std::optional<iiSocietyContainer::SocietyDrive> drive;
-    QSqlDatabase db; QString connection, scope, id; mutable QString error;
+    QSqlDatabase db; QString connection, scope, id, journalIdentity; mutable QString error;
+    // Provider cancellation may be copied to a transport thread. It never
+    // borrows the connection, the owner thread or the replica's lifetime.
+    std::shared_ptr<std::atomic<quint64>> callbackFailures = std::make_shared<std::atomic<quint64>>(0);
     QString proposal, proposalBase;
     std::stop_token verificationCancellation;
     qint64 publishedDataVersion = -1, publishedChanges = -1;
@@ -139,22 +143,52 @@ public:
     }
     bool fail(const QString &e) const { error = e; return false; }
     bool sql(const QString &text) const { QSqlQuery q(db); return q.exec(text) || fail(q.lastError().text()); }
+    // SQLite can keep a valid descriptor after its directory has been
+    // replaced. Only the journal admitted under the operation lock belongs to
+    // this connection. Metadata-only changes do not change FileState::identity.
+    bool journalIntact() {
+        detail::FileState state;
+        if (!db.isOpen() || journalIdentity.isEmpty()
+            || !files.state(".society-sync/journal.sqlite", &state)
+            || state.kind != "file" || state.identity != journalIdentity)
+            return fail("sync_journal_unavailable_or_replaced");
+        return true;
+    }
+    // A disappearing volume can fault on a WAL-index load before SQLite
+    // can return an I/O error. Disable both database mapping and the shared
+    // WAL index. SQLite alone checkpoints legacy WALs. An active reader must
+    // make open fail without deleting sidecars or publishing a new identity.
+    bool configureJournal() {
+        QSqlQuery mode(db);
+        if (!mode.exec("PRAGMA journal_mode=DELETE") || !mode.next()
+            || mode.value(0).toString().compare("delete", Qt::CaseInsensitive) != 0)
+            return fail("sync_journal_mode_unavailable");
+        mode.finish();
+        return sql("PRAGMA synchronous=EXTRA");
+    }
     bool ready() {
         error.clear(); files.error.clear();
         if (!db.isOpen() || scope.isEmpty() || id.isEmpty() || !drive || !drive->isValid() || !files.intact()) return fail("container_unavailable_or_replaced");
         detail::FileState state;
         if (!files.state(".society-sync", &state) || state.kind != "directory") return fail("sync_state_redirected");
-        for (const auto *name : {"journal.sqlite", "journal.sqlite-wal", "journal.sqlite-shm", "operation.lock"}) {
+        for (const auto *name : {"journal.sqlite", "journal.sqlite-wal", "journal.sqlite-shm", "journal.sqlite-journal", "operation.lock"}) {
             const QFileInfo f(iiFileProvider::Directory(files.root).filePath(".society-sync/" + QString::fromLatin1(name)));
             if (f.isSymLink() || f.isJunction()) return fail("sync_state_redirected");
         }
-        return true;
+        return journalIntact();
     }
-    std::unique_ptr<iiFileProvider::LockFile> lock(int timeoutMs = 0) {
+    std::unique_ptr<iiFileProvider::LockFile> lock(int timeoutMs = 0, const std::atomic_bool *authority = nullptr) {
         if (!ready()) return {};
         auto lock = std::make_unique<iiFileProvider::LockFile>(iiFileProvider::Directory(files.root).filePath(".society-sync/operation.lock"));
         lock->setStaleLockTime(0);
         if (!lock->tryLock(timeoutMs)) { fail("sync_store_busy"); return {}; }
+        // A retry may have waited for disk between the dispatch check and
+        // successful admission. A new connection never renews an old lease.
+        if (authority && !authority->load(std::memory_order_acquire)) {
+            fail("sync_peer_not_authorized");
+            return {};
+        }
+        if (!journalIntact()) return {};
         if (!files.recoverPendingInstallations()) { fail(files.error); return {}; }
         return lock;
     }
@@ -163,7 +197,7 @@ public:
         bool released=false;const auto cleanup=qScopeGuard([&]{if(!released)sql("RELEASE protocol_read");});
         auto result=read();if(!classificationReady(".iisacc.json")||!sql("RELEASE protocol_read"))return failed();released=true;return result;
     }
-    QJsonObject driveRequest(const QJsonObject &request) {
+    QJsonObject driveRequest(const QJsonObject &request, const std::atomic_bool *authority) {
         const auto action = request.value("action").toString();
         // Version-pinned payload reads check the native identity on the open
         // handle. Unpinned reads and mutations retain the cross-process lock.
@@ -173,10 +207,11 @@ public:
         if (pinnedRead) {
             if (!ready()) return failed();
         } else {
-            operation = lock(); if (!operation) return failed();
+            operation = lock(0, authority); if (!operation) return failed();
         }
         if(!classificationReady(".iisacc.json"))return failed();
         if (!meta("host").isEmpty()) return failed("mirror_cannot_be_primary_host");
+        if (!error.isEmpty()) return failed();
         if (request.value("container").toString() != drive->identifier() || !drive->isReady())
             return failed("remote_container_changed");
         const auto success = [this](QJsonObject result) {
@@ -407,20 +442,24 @@ public:
     }
     QString meta(const QString &key) const {
         QSqlQuery q(db); q.prepare("SELECT value FROM metadata WHERE key=?"); q.addBindValue(key);
-        if (!q.exec()) { fail(q.lastError().text()); return {}; } return q.next() ? q.value(0).toString() : QString();
+        if (q.exec() && q.next()) return q.value(0).toString();
+        if (q.lastError().isValid()) fail(q.lastError().text());
+        return {};
     }
     bool setMeta(const QString &key, const QString &value) {
         QSqlQuery q(db); q.prepare("INSERT INTO metadata(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value WHERE metadata.value<>excluded.value");
         q.addBindValue(key); q.addBindValue(value); return q.exec() || fail(q.lastError().text());
     }
     QJsonObject binding() const {
-        if (meta("host").isEmpty()) return {};
-        return {{"schema", 1}, {"host", meta("host")}, {"replica", meta("hostReplica")},
+        const auto host = meta("host");
+        if (host.isEmpty()) return {};
+        const QJsonObject result{{"schema", 1}, {"host", host}, {"replica", meta("hostReplica")},
             {"container", meta("target")}, {"scope", meta("scope")},
             {"complete", meta("bootstrapComplete") == "1"}, {"recovery", meta("detached")}};
+        return error.isEmpty() ? result : QJsonObject();
     }
     bool writeBinding() {
-        const auto value = binding(); if (value.isEmpty()) return true;
+        const auto value = binding(); if (value.isEmpty()) return error.isEmpty();
         detail::FileState state;
         if (!files.state(".society-sync/mirror.json", &state)) return fail(files.error);
         const auto bytes = json(value);
@@ -1198,16 +1237,35 @@ public:
 
 Replica::Replica() : d(std::make_unique<Private>()) {}
 Replica::~Replica() { close(); }
-void Replica::close() { d->publishedDataVersion = d->publishedChanges = -1; d->manifests.clear(); d->transferLeases.clear(); d->drive.reset(); d->db.close(); d->db = {}; if (!d->connection.isEmpty()) QSqlDatabase::removeDatabase(d->connection); d->connection.clear(); d->scope.clear(); d->id.clear(); }
+void Replica::close() {
+    d->publishedDataVersion = d->publishedChanges = -1;
+    d->manifests.clear(); d->transferLeases.clear(); d->drive.reset();
+    d->db.close(); d->db = {};
+    if (!d->connection.isEmpty()) QSqlDatabase::removeDatabase(d->connection);
+    d->connection.clear(); d->scope.clear(); d->id.clear(); d->journalIdentity.clear();
+}
 QString Replica::errorString() const { return d->error; }
 bool Replica::isOpen() const { return d->db.isOpen() && !d->scope.isEmpty() && !d->id.isEmpty(); }
 QString Replica::containerId() const { return d->drive ? d->drive->identifier() : QString(); }
 QString Replica::replicaId() const { return d->id; }
 QString Replica::accountScope() const { return d->scope; }
-void Replica::setCancellation(std::function<bool()> cancelled) { d->files.cancelled = std::move(cancelled); }
+quint64 Replica::callbackFailureCount() const noexcept { return d->callbackFailures->load(std::memory_order_relaxed); }
+void Replica::setCancellation(std::function<bool()> cancelled) {
+    if (!cancelled) { d->files.cancelled = {}; return; }
+    // A broken cancellation predicate cannot grant permission to continue.
+    d->files.cancelled = [failures=d->callbackFailures, check=std::move(cancelled)]() noexcept {
+        try { return check(); }
+        catch (...) { failures->fetch_add(1, std::memory_order_relaxed); return true; }
+    };
+}
 void Replica::setVerificationStopToken(std::stop_token cancellation) { d->verificationCancellation = cancellation; }
 void Replica::setVerificationProgress(std::function<void(const QString &, qint64, qint64)> progress) {
-    d->files.hashProgress = std::move(progress);
+    if (!progress) { d->files.hashProgress = {}; return; }
+    d->files.hashProgress = [failures=d->callbackFailures, report=std::move(progress)](
+            const QString &path, qint64 done, qint64 total) noexcept {
+        try { report(path, done, total); }
+        catch (...) { failures->fetch_add(1, std::memory_order_relaxed); }
+    };
 }
 bool Replica::open(const QString &container, const QString &accountScope) {
     close(); d->error.clear();
@@ -1225,21 +1283,32 @@ bool Replica::open(const QString &container, const QString &accountScope) {
     if (!d->drive || !d->files.open(d->drive->rootPath())) return d->fail(d->error.isEmpty() ? d->files.error : d->error);
     if (!d->files.mkdir(".society-sync/transfers") || !d->files.mkdir(".society-sync/recovery")) return d->fail(d->files.error);
     const auto state = iiFileProvider::Directory(d->files.root).filePath(".society-sync");
-    for (const auto *name : {"journal.sqlite", "journal.sqlite-wal", "journal.sqlite-shm", "operation.lock"})
-        if (QFileInfo(iiFileProvider::Directory(state).filePath(name)).isSymLink()) return d->fail("sync_state_redirected");
+    for (const auto *name : {"journal.sqlite", "journal.sqlite-wal", "journal.sqlite-shm", "journal.sqlite-journal", "operation.lock"}) {
+        const QFileInfo file(iiFileProvider::Directory(state).filePath(name));
+        if (file.isSymLink() || file.isJunction()) return d->fail("sync_state_redirected");
+    }
     iiFileProvider::LockFile lock(iiFileProvider::Directory(state).filePath("operation.lock")); lock.setStaleLockTime(0);
     if (!lock.tryLock(2000)) return d->fail("sync_store_busy");
     if (d->files.cancelled && d->files.cancelled()) return d->fail("cancelled");
+    // Registered connections must be released after all local queries and
+    // transaction guards, including failures late in adoption or recovery.
+    bool opened = false;
+    const auto cleanup = qScopeGuard([&] { if (!opened) close(); });
     d->connection = "society-sync-" + QUuid::createUuid().toString(QUuid::WithoutBraces);
     d->db = QSqlDatabase::addDatabase("QSQLITE", d->connection); d->db.setDatabaseName(iiFileProvider::Directory(state).filePath("journal.sqlite"));
     d->db.setConnectOptions("QSQLITE_BUSY_TIMEOUT=1000");
     if (!iiFileProvider::File::prepareDatabase(d->db.databaseName())) return d->fail("state_creation_failed");
+    detail::FileState journal;
+    if (!d->files.state(".society-sync/journal.sqlite", &journal) || journal.kind != "file" || journal.identity.isEmpty())
+        return d->fail("sync_journal_unavailable_or_replaced");
+    d->journalIdentity = journal.identity;
     if (!d->db.open()) return d->fail(d->db.lastError().text());
+    if (!d->journalIntact() || !d->sql("PRAGMA mmap_size=0")) return false;
     if (!iiFileProvider::FileDevice::setPermissions(d->db.databaseName(), iiFileProvider::FileDevice::ReadOwner | iiFileProvider::FileDevice::WriteOwner)) return d->fail("state_permissions_failed");
     int schema = -1;
     { QSqlQuery q(d->db); if (q.exec("PRAGMA user_version") && q.next()) schema = q.value(0).toInt(); }
     if (schema < 0 || schema > 3) return d->fail("unsupported_journal_schema");
-    if (!d->sql("PRAGMA journal_mode=WAL") || !d->sql("PRAGMA synchronous=FULL")) return false;
+    if (!d->configureJournal()) return false;
     if (!d->db.transaction()) return d->fail("journal_transaction_failed");
     bool initialized=false;
     const auto rollback=qScopeGuard([&]{if(!initialized)d->db.rollback();});
@@ -1251,10 +1320,10 @@ bool Replica::open(const QString &container, const QString &accountScope) {
             "CREATE TABLE peers(peer TEXT PRIMARY KEY,replica TEXT NOT NULL,container TEXT NOT NULL,pulled INTEGER NOT NULL,pushed INTEGER NOT NULL)",
             "CREATE TABLE detach(path TEXT PRIMARY KEY,target TEXT NOT NULL)",
             "PRAGMA user_version=3"};
-        for (const auto &s : statements) if (!d->sql(s)) { d->db.rollback(); return false; }
+        for (const auto &s : statements) if (!d->sql(s)) return false;
         if (!d->setMeta("scope", accountScope) || !d->setMeta("container", containerId())
             || !d->setMeta("replica", QUuid::createUuid().toString(QUuid::WithoutBraces)) || !d->setMeta("sequence", "0") || !d->setMeta("counter", "0")) {
-            d->db.rollback(); return d->fail("journal_initialization_failed");
+            return d->fail("journal_initialization_failed");
         }
         schema=3;
     }
@@ -1283,13 +1352,13 @@ bool Replica::open(const QString &container, const QString &accountScope) {
     if (d->meta("scope") != accountScope
         || (d->meta("container") != containerId()
             && !(d->meta("adoption") == "detaching" && d->meta("target") == containerId()))) {
-        close(); return d->fail("container_account_binding_mismatch");
+        return d->fail("container_account_binding_mismatch");
     }
     d->scope = accountScope;
-    if (!d->files.recoverPendingInstallations()) { const auto reason = d->files.error; close(); return d->fail(reason); }
+    if (!d->files.recoverPendingInstallations()) return d->fail(d->files.error);
     if (!d->resumeAdoption()) return false;
     d->scope = accountScope; d->id = d->meta("replica");
-    if (QUuid(d->id).isNull()) { close(); return d->fail("invalid_replica_identity"); }
+    if (QUuid(d->id).isNull()) return d->fail("invalid_replica_identity");
     if (schema < 3) {
         if (!d->db.transaction()) return d->fail("journal_transaction_failed");
         bool ok = true;
@@ -1314,9 +1383,10 @@ bool Replica::open(const QString &container, const QString &accountScope) {
     // Initialization already owns this non-recursive process lock. Recovery
     // acquires its own lease and temporarily releases it during hashing.
     lock.unlock();
-    return d->recoverHostClassificationEdits() && d->recoverClassificationRebinds();
+    opened = d->recoverHostClassificationEdits() && d->recoverClassificationRebinds();
+    return opened;
 }
-QJsonObject Replica::binding() const { return isOpen() ? d->binding() : QJsonObject(); }
+QJsonObject Replica::binding() const { return isOpen() && d->ready() ? d->binding() : QJsonObject(); }
 QJsonObject Replica::binding(const QString &containerPath) {
     const auto drive = iiSocietyContainer::SocietyDrive::open(containerPath);
     if (!drive) return {};
@@ -1331,7 +1401,10 @@ QJsonObject Replica::binding(const QString &containerPath) {
         || !hex(value.value("scope").toString()) || !value.value("complete").isBool()) return {};
     return value;
 }
-bool Replica::bootstrapping() const { return isOpen() && !d->meta("host").isEmpty() && d->meta("bootstrapComplete") != "1"; }
+bool Replica::bootstrapping() const {
+    if (!isOpen() || !d->ready()) return false;
+    return !d->meta("host").isEmpty() && d->meta("bootstrapComplete") != "1" && d->error.isEmpty();
+}
 QString Replica::primaryHost(const QString &containerPath, const QString &scope) {
     const auto drive = iiSocietyContainer::SocietyDrive::open(containerPath);
     if (!drive || !hex(scope)) return {};
@@ -1546,8 +1619,9 @@ bool Replica::scan() {
     if (!d->db.commit()) { d->db.rollback(); return d->fail(d->db.lastError().text()); }
     return true;
 }
-QJsonObject Replica::record(const QString &path) const { return d->db.isOpen() ? d->entry(path) : QJsonObject(); }
+QJsonObject Replica::record(const QString &path) const { return isOpen() && d->journalIntact() ? d->entry(path) : QJsonObject(); }
 bool Replica::resident(const QString &path) const {
+    if (!isOpen() || !d->journalIntact()) return false;
     QString stamp; const auto e = d->entry(path, &stamp);
     if (e.value("kind") != "file" || stamp == "remote") return false;
     detail::FileState state;
@@ -1607,7 +1681,7 @@ bool Replica::publishStorageMap() {
     d->publishedDataVersion = dataVersion; d->publishedChanges = localChanges; return true;
 }
 QStringList Replica::requestedPaths() {
-    if (!isOpen()) return {};
+    if (!isOpen() || !d->ready()) return {};
     iiSocietyContainer::StorageMap map(*d->drive); QStringList result;
     for (const auto &value : map.pendingRequests()) {
         const auto request = value.toObject(); QStringList paths; bool valid = true;
@@ -1625,7 +1699,7 @@ QStringList Replica::requestedPaths() {
     result.removeDuplicates(); return result;
 }
 void Replica::completeRequests() {
-    if (!isOpen()) return;
+    if (!isOpen() || !d->ready()) return;
     requestedPaths(); // Reject stale versions before reporting local availability.
     iiSocietyContainer::StorageMap map(*d->drive);
     for (const auto &value : map.pendingRequests()) {
@@ -1638,7 +1712,7 @@ void Replica::completeRequests() {
 }
 QJsonArray Replica::missingPhotoIdentities() const {
     QJsonArray result;
-    if (!isOpen()) return result;
+    if (!isOpen() || !d->journalIntact()) return result;
     QSqlQuery q(d->db); if (!q.exec("SELECT data FROM entries WHERE stamp='remote' ORDER BY path")) return result;
     while (q.next()) {
         const auto local = QJsonDocument::fromJson(q.value(0).toByteArray()).object();
@@ -1654,7 +1728,7 @@ QJsonArray Replica::missingPhotoIdentities() const {
 }
 QJsonArray Replica::missingPreviews() const {
     QJsonArray result;
-    if (!isOpen()) return result;
+    if (!isOpen() || !d->journalIntact()) return result;
     QSqlQuery q(d->db); if (!q.exec("SELECT data FROM entries")) return result;
     const QStringList extensions{"png", "jpg", "jpeg", "webp", "heic", "heif"};
     while (q.next()) {
@@ -1681,6 +1755,7 @@ bool Replica::savePreview(const QJsonObject &entry, const QJsonObject &response)
     if (!d->files.mkdir(".society-sync/previews")) return d->fail(d->files.error);
     if (!decoded.decoded.isEmpty()) {
         QBuffer buffer; buffer.setData(decoded.decoded); buffer.open(QIODevice::ReadOnly); QImageReader reader(&buffer, "JPEG");
+        reader.setAutoDetectImageFormat(false);
         if (reader.size().width() > 512 || reader.size().height() > 512 || !reader.size().isValid()) return d->fail("invalid_preview_dimensions");
     }
     const auto target = prefix + (decoded.decoded.isEmpty() ? ".none" : ".jpg");
@@ -1689,13 +1764,15 @@ bool Replica::savePreview(const QJsonObject &entry, const QJsonObject &response)
     return output.open(QIODevice::WriteOnly) && output.write(decoded.decoded) == decoded.decoded.size() && output.commit();
 }
 QJsonObject Replica::namespaceState() const {
-    if (!isOpen() || !d->classificationReady(".iisacc.json")) return {};
-    auto state = d->journal().state();if(!d->classificationReady(".iisacc.json"))return {};
+    if (!isOpen() || !d->ready() || !d->classificationReady(".iisacc.json")) return {};
+    auto state = d->journal().state();
+    if (state.isEmpty()) { d->fail("namespace_read_failed"); return {}; }
+    if (!d->classificationReady(".iisacc.json")) return {};
     state.insert("role", d->meta("host").isEmpty() ? "authority" : "replica");
-    return state;
+    return d->error.isEmpty() ? state : QJsonObject();
 }
 QJsonObject Replica::objectMetadata(const QString &path) const {
-    if(!isOpen() || physical(path).isEmpty() || !d->classificationReady(".iisacc.json"))return {};
+    if(!isOpen() || physical(path).isEmpty() || !d->journalIntact() || !d->classificationReady(".iisacc.json"))return {};
     const auto value=d->journal().object(path);return d->classificationReady(".iisacc.json")?value:QJsonObject();
 }
 QJsonObject Replica::pendingClassificationProposal(const QString &peer) {
@@ -1828,7 +1905,7 @@ bool Replica::bindVerifiedClassification(const QString &peer, const QJsonObject 
     return true;
 }
 QJsonObject Replica::revision(const QString &id) const {
-    if(!isOpen() || !d->classificationReady(".iisacc.json"))return {};
+    if(!isOpen() || !d->journalIntact() || !d->classificationReady(".iisacc.json"))return {};
     const auto value=d->journal().revision(id);return d->classificationReady(".iisacc.json")?value:QJsonObject();
 }
 bool Replica::placeObject(const QString &path, ObjectProvider &provider) {
@@ -1841,10 +1918,15 @@ bool Replica::placeObject(const QString &path, ObjectProvider &provider) {
     // A receipt belongs only to the verified version, even if the file changes
     // during I/O. Remote storage never holds the authority's database lock.
     lock.reset();
-    if (!provider.put(object, d->drive->resolvePath(physical(path)), &d->error, d->files.cancelled)) return false;
+    QString providerId, providerKind;
+    try {
+        if (!provider.put(object, d->drive->resolvePath(physical(path)), &d->error, d->files.cancelled)) return false;
+        providerId = provider.id();
+        providerKind = provider.kind();
+    } catch (...) { return d->fail("provider_write_failed"); }
     lock = d->lock(2000); if (!lock) return false;
     auto ledger = d->journal();
-    return ledger.locate(e.value("version").toString(), {{"provider", provider.id()}, {"kind", provider.kind()}, {"key", object.key()}})
+    return ledger.locate(e.value("version").toString(), {{"provider", providerId}, {"kind", providerKind}, {"key", object.key()}})
         || d->fail(ledger.error);
 }
 bool Replica::restoreObject(const QString &path, ObjectProvider &provider) {
@@ -1863,7 +1945,10 @@ bool Replica::restoreObject(const QString &path, ObjectProvider &provider) {
     } catch (...) { return d->fail("temporary_area_unavailable"); }
     if (!temporaryLease->locked()) return d->fail("temporary_area_unavailable");
     lock.reset();
-    if (!provider.get(object, absolute, &d->error, d->files.cancelled)) { iiFileProvider::FileDevice::remove(absolute); return false; }
+    bool downloaded = false;
+    try { downloaded = provider.get(object, absolute, &d->error, d->files.cancelled); }
+    catch (...) { d->fail("provider_read_failed"); }
+    if (!downloaded) { iiFileProvider::FileDevice::remove(absolute); return false; }
     lock = d->lock(2000);
     if (!lock || !d->files.state(physical(path), &state) || state.kind != "deleted"
         || d->entry(path).value("version") != e.value("version")) { iiFileProvider::FileDevice::remove(absolute); return d->fail("provider_restore_would_overwrite_change"); }
@@ -1956,23 +2041,31 @@ QJsonObject Replica::handle(const QString &peer, const QJsonObject &request) {
     return handle(peer, request, true);
 }
 QJsonObject Replica::handle(const QString &peer, const QJsonObject &request, bool refreshIndex) {
+    return handleRequest(peer, request, refreshIndex, nullptr);
+}
+QJsonObject Replica::handleRequest(const QString &peer, const QJsonObject &request, bool refreshIndex,
+                                  const std::atomic_bool *authority) {
     if (peer.isEmpty() || peer.size() > 256 || json(request).size() > 400000) return d->failed("invalid_peer_or_request");
+    if (!d->ready()) return d->failed();
+    if (authority && !authority->load(std::memory_order_acquire)) return d->failed("sync_peer_not_authorized");
     const auto action = request.value("action").toString();
     if (request.contains("container") && request.value("container").toString() != containerId()) return d->failed("remote_container_changed");
-    if (action.startsWith("drive.")) return d->driveRequest(request);
+    if (action.startsWith("drive.")) return d->driveRequest(request, authority);
     if(action=="classification.propose") {
-        auto operation=d->lock();if(!operation)return d->failed();
+        auto operation=d->lock(0, authority);if(!operation)return d->failed();
         return d->hostClassificationProposal(request);
     }
     if (action == "describe") {
-        if (!d->ready() || !d->classificationReady(".iisacc.json")) return d->failed();
-        if (!d->meta("host").isEmpty()) return d->failed("mirror_cannot_be_primary_host");
-        return {{"ok", true}, {"protocol", 2}, {"namespaceVersion", 1}, {"namespace", namespaceState()}, {"manifestVersion", 1}, {"snapshotVersion", 1}, {"classificationBindingVersion", 1}, {"classificationEditVersion",1}, {"transferWindow", 4}, {"inlineBytes", int(InlineBytes)},
+        const auto state = namespaceState();
+        if (state.isEmpty()) return d->failed();
+        if (state.value("role") != "authority") return d->failed("mirror_cannot_be_primary_host");
+        return {{"ok", true}, {"protocol", 2}, {"namespaceVersion", 1}, {"namespace", state}, {"manifestVersion", 1}, {"snapshotVersion", 1}, {"classificationBindingVersion", 1}, {"classificationEditVersion",1}, {"transferWindow", 4}, {"inlineBytes", int(InlineBytes)},
             {"container", containerId()}, {"replica", replicaId()}};
     }
     if (action == "journal") {
         qint64 after = 0, through = 0;
         if (!d->meta("host").isEmpty()) return d->failed("mirror_cannot_be_primary_host");
+        if (!d->error.isEmpty()) return d->failed();
         if (!number(request.value("after"), &after) || !number(request.value("through"), &through)) return d->failed("invalid_namespace_cursor");
         return journal(after, through);
     }
@@ -1986,6 +2079,7 @@ QJsonObject Replica::handle(const QString &peer, const QJsonObject &request, boo
         if (!d->ready()) return d->failed();
         const auto snapshot = request.value("snapshot").toObject();
         if (request.contains("snapshot") && (!validSnapshot(snapshot) || !d->meta("host").isEmpty())) return d->failed("invalid_snapshot");
+        if (!d->error.isEmpty()) return d->failed();
         qint64 offset, total, after, through;
         const auto id = request.value("manifest").toString(), replica = request.value("replica").toString();
         const auto entries = request.value("entries").toArray();
@@ -2048,7 +2142,7 @@ QJsonObject Replica::handle(const QString &peer, const QJsonObject &request, boo
         }
         return response;
     }
-    auto lock = d->lock(); if (!lock) return d->failed();
+    auto lock = d->lock(0, authority); if (!lock) return d->failed();
     if (action == "snapshot.complete") {
         const auto state = d->manifests.value(peer);
         if (!state || !state->complete || state->snapshot.isEmpty() || state->id != request.value("manifest")
@@ -2108,7 +2202,11 @@ QJsonObject Replica::handle(const QString &peer, const QJsonObject &request, boo
                 source.append(block);
             }
             QBuffer input(&source); input.open(QIODevice::ReadOnly); QImageReader reader(&input);
-            const auto size = reader.size();
+            // The suffix is a cheap filter only. A replica may run without a
+            // GUI, so never invoke a vector handler for a renamed file.
+            reader.setDecideFormatFromContent(true);
+            const auto size = formats.contains(QString::fromLatin1(reader.format().toLower()))
+                ? reader.size() : QSize{};
             if (size.isValid() && qint64(size.width()) * size.height() <= 64000000) {
                 reader.setScaledSize(size.scaled(256, 256, Qt::KeepAspectRatio)); reader.setAutoTransform(true);
                 const auto image = reader.read(); QBuffer output(&preview); output.open(QIODevice::WriteOnly);
@@ -2181,12 +2279,16 @@ QJsonObject Replica::handle(const QString &peer, const QJsonObject &request, boo
     return d->failed("unsupported_sync_action");
 }
 QJsonObject Replica::peerState(const QString &peer) const {
+    if (!isOpen() || !d->journalIntact()) return {};
     QSqlQuery q(d->db); q.prepare("SELECT replica,container,pulled,pushed FROM peers WHERE peer=?"); q.addBindValue(peer);
-    if (!q.exec()) { d->fail(q.lastError().text()); return {}; } if (!q.next()) return {};
+    if (!q.exec() || !q.next()) {
+        if (q.lastError().isValid()) d->fail(q.lastError().text());
+        return {};
+    }
     return {{"replica", q.value(0).toString()}, {"container", q.value(1).toString()}, {"pulled", QString::number(q.value(2).toLongLong())}, {"pushed", QString::number(q.value(3).toLongLong())}};
 }
 QJsonObject Replica::lastSnapshot(const QString &peer) const {
-    if (!d->db.isOpen()) return {};
+    if (!isOpen() || !d->journalIntact()) return {};
     QSqlQuery query(d->db); query.prepare("SELECT data FROM sync_snapshots WHERE peer=?"); query.addBindValue(peer);
     return query.exec() && query.next() ? QJsonDocument::fromJson(query.value(0).toByteArray()).object() : QJsonObject();
 }
@@ -2194,11 +2296,13 @@ bool Replica::savePeerState(const QString &peer, const QString &replica, const Q
     if(!d->ready())return false;
     if (peer.isEmpty() || peer.size() > 256 || QUuid(replica).isNull() || QUuid(container).isNull() || pulled < 0 || pushed < 0) return d->fail("invalid_peer_state");
     const auto before = peerState(peer);
+    if (!d->error.isEmpty()) return false;
     if (!before.isEmpty() && (before.value("replica").toString() != replica || before.value("container").toString() != container)) return d->fail("remote_container_changed");
     if(!before.isEmpty()&&before.value("pulled").toString().toLongLong()>=pulled
         &&before.value("pushed").toString().toLongLong()>=pushed)return true;
     auto lock=d->lock();if(!lock)return false;
     const auto lockedBefore=peerState(peer);
+    if (!d->error.isEmpty()) return false;
     if(!lockedBefore.isEmpty()&&(lockedBefore.value("replica").toString()!=replica||lockedBefore.value("container").toString()!=container))
         return d->fail("remote_container_changed");
     QSqlQuery q(d->db); q.prepare("INSERT INTO peers(peer,replica,container,pulled,pushed) VALUES(?,?,?,?,?) ON CONFLICT(peer) DO UPDATE SET pulled=MAX(pulled,excluded.pulled),pushed=MAX(pushed,excluded.pushed)");

@@ -509,6 +509,40 @@ public:
         CTEST_WAIT_DEFAULT(done); CTEST_COMPARE(result.data, QByteArray("synthetic record"));
     }
 
+    // Fail the adapter before handoff, after a synchronous completion and
+    // inside an observer. All subsequent reads must obtain the state lock.
+    void stateFailuresRetireOnlyTheirOwnRequest() {
+        using Store = iisacc::accounts::SessionStore;
+        class Faults final : public MemorySessionStore {
+        public:
+            void read(const QString &key, Completion done) override {
+                if (key == "before") throw 41;
+                if (key == "after") {
+                    done({Error::Missing, {}});
+                    done({Error::Unavailable, {}});
+                    throw 42;
+                }
+                MemorySessionStore::read(key, std::move(done));
+            }
+        };
+        QTemporaryDir fixture(society_test::root(QString::fromUtf8(CLIENT_TEST_DIRECTORY)) + "/group-faults-XXXXXX");
+        CTEST_CHECK(fixture.isValid());
+        MemorySessionStore keys;
+        Faults legacy;
+        GroupSessionStore store(fixture.path(), &keys, &legacy);
+        QList<Store::Error> outcomes;
+        store.read("before", [&](auto result) { outcomes.append(result.error); throw 43; });
+        store.read("after", [&](auto result) { outcomes.append(result.error); });
+        store.read("empty", {});
+        store.read("healthy", [&](auto result) { outcomes.append(result.error); });
+        CTEST_WAIT_DEFAULT(outcomes.size() >= 3);
+        CTEST_COMPARE(outcomes.size(), 3);
+        CTEST_COMPARE(outcomes[0], Store::Error::Unavailable);
+        CTEST_COMPARE(outcomes[1], Store::Error::Missing);
+        CTEST_COMPARE(outcomes[2], Store::Error::Missing);
+        CTEST_CHECK(!QFileInfo::exists(fixture.filePath("state.lock")));
+    }
+
     void stateRemovalReportsLegacyFailure() {
         QTemporaryDir fixture((society_test::root(QString::fromUtf8(CLIENT_TEST_DIRECTORY)) + QStringLiteral("/group-remove-XXXXXX"))); CTEST_CHECK(fixture.isValid());
         MemorySessionStore keys, legacy; legacy.failRemove = true;
@@ -1342,6 +1376,7 @@ int main(int argc, char** argv)
     runner.run("directHostConnectionRequiresASignedInAccount", [&] { FlushDeferredDeletes cleanup; tests.directHostConnectionRequiresASignedInAccount(); });
     runner.run("stateCreatedBeforeSelectionSavesAfterThePackageAppears", [&] { FlushDeferredDeletes cleanup; tests.stateCreatedBeforeSelectionSavesAfterThePackageAppears(); });
     runner.run("stateRemovalReportsLegacyFailure", [&] { FlushDeferredDeletes cleanup; tests.stateRemovalReportsLegacyFailure(); });
+    runner.run("stateFailuresRetireOnlyTheirOwnRequest", [&] { FlushDeferredDeletes cleanup; tests.stateFailuresRetireOnlyTheirOwnRequest(); });
     runner.run("sessionRecordRevisionTracksReplacementAndRevocation", [&] { FlushDeferredDeletes cleanup; tests.sessionRecordRevisionTracksReplacementAndRevocation(); });
     runner.run("stateRemovalAcceptsMissingLegacyEntry", [&] { FlushDeferredDeletes cleanup; tests.stateRemovalAcceptsMissingLegacyEntry(); });
     runner.run("stateRemovalReportsTombstoneFailure", [&] { FlushDeferredDeletes cleanup; tests.stateRemovalReportsTombstoneFailure(); });

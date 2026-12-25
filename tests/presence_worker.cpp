@@ -106,6 +106,11 @@ public:
         QObject owner;
         auto callbacks = std::make_shared<iiSocietyHelper::detail::CallbackGate>(&owner);
         bool called = false;
+        callbacks->post([] { throw 19; });
+        callbacks->post([&] { called = true; });
+        QCoreApplication::sendPostedEvents(&owner);
+        CTEST_CHECK(called);
+        called = false;
         callbacks->post([&] { called = true; });
         callbacks->close();
         QCoreApplication::processEvents();

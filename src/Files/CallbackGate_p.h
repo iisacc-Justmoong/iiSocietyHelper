@@ -18,7 +18,10 @@ public:
         auto gate = shared_from_this();
         QMetaObject::invokeMethod(owner_, [gate, callback = std::move(callback)]() mutable {
             { std::lock_guard guard(gate->mutex_); if (!gate->owner_) return; }
-            callback();
+            // Posting and delivery are separate failure boundaries. Once the
+            // lock is released the receiver may also retire this gate.
+            try { callback(); }
+            catch (...) { qWarning("Society background notification failed"); }
         }, Qt::QueuedConnection);
     }
 private:

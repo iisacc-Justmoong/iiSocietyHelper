@@ -36,6 +36,31 @@ iiLocalDiffusion::NativeGenerationResult pixels(const iiLocalDiffusion::NativeGe
 }
 class GenerationTests : public QObject {
 public:
+    // Copying an engine into a job may fail before the worker exists. A
+    // subsequent request on the very same host must still be schedulable.
+    void failedDispatchDoesNotOccupyTheHost() {
+        struct Probe {
+            std::shared_ptr<std::atomic_bool> reject = std::make_shared<std::atomic_bool>(false);
+            Probe() = default;
+            Probe(Probe &&) noexcept = default;
+            Probe(const Probe &other) : reject(other.reject) {
+                if (reject->exchange(false)) throw 17;
+            }
+        };
+        QTemporaryDir root(society_test::root(QString::fromUtf8(GENERATION_TEST_DIRECTORY)) + "/host-failure-XXXXXX.societycontainer");
+        CTEST_CHECK(setup(root.path()));
+        Probe probe;
+        Host host([probe](const auto &request, const auto &, const auto &, const auto &) {
+            return pixels(request);
+        });
+        CTEST_CHECK(host.open(root.path()));
+        const auto first = makeJob(root.path()), second = makeJob(root.path());
+        *probe.reject = true;
+        CTEST_CHECK(host.handle("one", wire(first, "submit")).value("ok").toBool());
+        CTEST_CHECK(host.handle("two", wire(second, "submit")).value("ok").toBool());
+        CTEST_WAIT_COMPARE(host.handle("one", wire(first, "status")).value("state").toString(), QString("failed"));
+        CTEST_WAIT_COMPARE(host.handle("two", wire(second, "status")).value("state").toString(), QString("completed"));
+    }
     void destructionDoesNotWaitForAnUnresponsiveInference() {
         QTemporaryDir root((society_test::root(QString::fromUtf8(GENERATION_TEST_DIRECTORY)) + QStringLiteral("/host-stop-XXXXXX.societycontainer")));
         CTEST_CHECK(setup(root.path()));
@@ -169,6 +194,7 @@ int main(int argc, char** argv)
     QCoreApplication application(argc, argv);
     helper_ctest::CTestRunner runner(argc == 2 ? argv[1] : "");
     GenerationTests tests;
+    runner.run("failedDispatchDoesNotOccupyTheHost", [&] { tests.failedDispatchDoesNotOccupyTheHost(); });
     runner.run("destructionDoesNotWaitForAnUnresponsiveInference", [&] { const auto cleanup = qScopeGuard([] { QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete); }); tests.destructionDoesNotWaitForAnUnresponsiveInference(); });
     runner.run("serializesMultipleClientsWithoutLosingCompletedJobs", [&] { const auto cleanup = qScopeGuard([] { QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete); }); tests.serializesMultipleClientsWithoutLosingCompletedJobs(); });
     runner.run("remoteCompletesWithoutAnyLocalModelAndRetriesSubmitOnce", [&] { const auto cleanup = qScopeGuard([] { QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete); }); tests.remoteCompletesWithoutAnyLocalModelAndRetriesSubmitOnce(); });

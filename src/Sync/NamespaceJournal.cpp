@@ -44,8 +44,12 @@ bool NamespaceJournal::clear() {
     return true;
 }
 QJsonObject NamespaceJournal::state() const {
-    QSqlQuery q(db); q.exec("SELECT sequence,revision FROM namespace_revisions ORDER BY sequence DESC LIMIT 1");
+    // A valid empty journal has a zero sequence. A statement or cursor error
+    // cannot establish that fact and must never authorize a new first entry.
+    QSqlQuery q(db);
+    if (!q.exec("SELECT sequence,revision FROM namespace_revisions ORDER BY sequence DESC LIMIT 1")) return {};
     const bool found = q.next();
+    if (!found && q.lastError().isValid()) return {};
     return {{"namespace", space}, {"authority", authority}, {"sequence", found ? q.value(0).toString() : "0"},
         {"head", found ? q.value(1).toString() : QString()}, {"namespaceVersion", 1}};
 }
@@ -71,7 +75,9 @@ bool NamespaceJournal::append(const QJsonObject &r) {
 QJsonObject NamespaceJournal::commit(const QJsonObject &record, const QString &proposal, const QString &base) {
     const auto old = object(record.value("path").toString());
     if (old.value("version") == record.value("version")) { auto e = old; e.remove("locations"); return e; }
-    const auto head = state(); const auto sequence = counter(head.value("sequence")) + 1;
+    const auto head = state();
+    if (head.isEmpty()) { error = "namespace_read_failed"; return {}; }
+    const auto sequence = counter(head.value("sequence")) + 1;
     if (sequence > 9007199254740991LL || !Replica::validRecord(record)) { error = "invalid_namespace_commit"; return {}; }
     QJsonArray parents;
     if (!old.isEmpty()) parents.append(old.value("revision"));
@@ -82,7 +88,9 @@ QJsonObject NamespaceJournal::commit(const QJsonObject &record, const QString &p
     return append(r) ? projected(r) : QJsonObject();
 }
 QJsonObject NamespaceJournal::changes(qint64 after, qint64 through, bool history) const {
-    const auto current = state().value("sequence").toString().toLongLong(); if (!through) through = current;
+    const auto head = state();
+    if (head.isEmpty()) return failure("namespace_read_failed");
+    const auto current = head.value("sequence").toString().toLongLong(); if (!through) through = current;
     if (after < 0 || after > through || through > current) return failure("invalid_namespace_cursor");
     QSqlQuery q(db);
     // Keep a real bounded snapshot even if an object changes while pages are read.
@@ -103,12 +111,15 @@ QJsonObject NamespaceJournal::changes(qint64 after, qint64 through, bool history
         if (total + length > 256 * 1024) { limited = true; break; }
         entries.append(value); next = q.value(1).toLongLong(); total += length;
     }
+    if (q.lastError().isValid()) return failure("namespace_read_failed");
     const bool more = limited || (rows == 128 && next < through);
     return {{"ok", true}, {"namespace", space}, {"authority", authority}, {"entries", entries},
         {"through", QString::number(through)}, {"next", QString::number(more ? next : through)}, {"more", more}};
 }
 bool NamespaceJournal::accept(const QJsonObject &page) {
-    auto head = state(); auto sequence = counter(head.value("sequence")); auto previous = head.value("head").toString();
+    const auto head = state();
+    if (head.isEmpty()) { error = "namespace_read_failed"; return false; }
+    auto sequence = counter(head.value("sequence")); auto previous = head.value("head").toString();
     const auto next = counter(page.value("next")), through = counter(page.value("through"));
     if (page.value("namespace") != space || page.value("authority") != authority || !page.value("entries").isArray()
         || !page.value("ok").toBool() || !page.value("more").isBool() || next < sequence || next > through

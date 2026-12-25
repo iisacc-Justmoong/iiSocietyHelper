@@ -4,6 +4,7 @@
 #include <QJsonArray>
 #include <QList>
 #include <QStringList>
+#include <atomic>
 #include <functional>
 #include <memory>
 #include <stop_token>
@@ -29,6 +30,10 @@ public:
     QString replicaId() const;
     QString accountScope() const;
     void setCancellation(std::function<bool()> cancelled);
+    // Owner-thread diagnostic over this replica's lifetime. A failed
+    // cancellation decision cancels that operation. A failed progress
+    // notification never changes the bytes being verified.
+    [[nodiscard]] quint64 callbackFailureCount() const noexcept;
     // A controller-owned token interrupts long provider verification when the
     // account, authorized peers, or replica lifetime changes. The caller owns
     // the stop source; setting a token does not start or cancel any work.
@@ -46,6 +51,8 @@ public:
     // Index retained files before the first remote snapshot. A durable marker
     // makes interruption safe and prevents rescanning partially pulled metadata.
     bool prepareInitialLocalFiles();
+    // Inspect errorString() when false before treating the replica as ready.
+    // An unavailable or replaced journal never authorizes a host operation.
     bool bootstrapping() const;
     bool completeBootstrap();
     QJsonObject binding() const;
@@ -103,6 +110,12 @@ public:
     static constexpr qint64 ChunkBytes = 256 * 1024;
 private:
     friend class Synchronizer;
+    friend class SyncWorker;
+    // The worker retains this lease for the synchronous call only. Check it
+    // again after lock acquisition, before recovery, indexing or publication.
+    // Direct authenticated callers own admission at the public entry point.
+    QJsonObject handleRequest(const QString &peer, const QJsonObject &request, bool refreshIndex,
+                              const std::atomic_bool *authority);
     // Prepare one bounded, revision-pinned draft for this authenticated host.
     // No candidate is acknowledged until its host-confirmed rebind completes.
     QJsonObject pendingClassificationProposal(const QString &peer);

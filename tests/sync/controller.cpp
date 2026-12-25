@@ -22,6 +22,35 @@
 using namespace iiSocietyHelper::Sync;
 class ControllerTests : public QObject {
 public:
+    // Faults from injected transports and provider descriptors belong to the
+    // request. The owner remains able to open the replica and submit again.
+    void failingAdaptersDoNotStopTheController() {
+        struct BadId final : ObjectProvider {
+            QString id() const override { throw 11; }
+            QString kind() const override { return "nas"; }
+            bool put(const ObjectIdentity &, const QString &, QString *, ProviderCancellation) override { return false; }
+            bool get(const ObjectIdentity &, const QString &, QString *, ProviderCancellation) override { return false; }
+        };
+        int attempts = 0;
+        Controller sync([&](const QString &, const QJsonObject &) -> QString {
+            if (++attempts == 1) throw 8;
+            return {};
+        });
+        helper_ctest::SignalRecorder finished(&sync, &Controller::providerFinished);
+        sync.placeObject("files/test", std::make_shared<BadId>());
+        CTEST_WAIT_DEFAULT(finished.size() == 1);
+        CTEST_CHECK(!finished[0][3].toBool() && !finished[0][4].toString().isEmpty());
+        QTemporaryDir root(society_test::root(QString::fromUtf8(SYNC_TEST_DIRECTORY)) + "/adapter-XXXXXX.societycontainer");
+        CTEST_CHECK(iiSocietyContainer::SocietyDrive::create(root.path()));
+        sync.open(root.path(), QString(64, 'a'));
+        CTEST_WAIT_DEFAULT(sync.available());
+        sync.setPeers({"host"}, {"host"});
+        CTEST_WAIT_DEFAULT(attempts > 0 && !sync.busy() && !sync.errorString().isEmpty());
+        sync.synchronizeNow();
+        CTEST_WAIT_DEFAULT(attempts > 1 && !sync.busy() && !sync.errorString().isEmpty());
+        CTEST_CHECK(sync.available());
+        sync.closeAndWait();
+    }
     void transientOperationLockKeepsTheOriginalRequestPending() {
         QTemporaryDir root((society_test::root(QString::fromUtf8(SYNC_TEST_DIRECTORY)) + QStringLiteral("/pending-lock-XXXXXX.societycontainer")));
         CTEST_CHECK(iiSocietyContainer::SocietyDrive::create(root.path()));const QString scope(64,'a');
@@ -518,6 +547,7 @@ int main(int argc, char** argv)
     struct FlushDeferredDeletes {
         ~FlushDeferredDeletes() { QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete); }
     };
+    runner.run("failingAdaptersDoNotStopTheController", [&] { FlushDeferredDeletes cleanup; tests.failingAdaptersDoNotStopTheController(); });
     runner.run("transientOperationLockKeepsTheOriginalRequestPending", [&] { FlushDeferredDeletes cleanup; tests.transientOperationLockKeepsTheOriginalRequestPending(); });
     runner.run("hostSelectionRetriesTheLocalOperationLockWithoutBlockingTheCaller", [&] { FlushDeferredDeletes cleanup; tests.hostSelectionRetriesTheLocalOperationLockWithoutBlockingTheCaller(); });
     runner.run("failedStartupCanRetryTheSameContainer", [&] { FlushDeferredDeletes cleanup; tests.failedStartupCanRetryTheSameContainer(); });

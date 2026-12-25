@@ -100,6 +100,8 @@ static void revokedRequestCannotFinishTheReconnectedPeersSnapshot() {
     QJsonObject rejected, accepted;
     CTEST_WAIT_DEFAULT((rejected = host.handle("phone", oldRequest)).contains("result"));
     CTEST_WAIT_DEFAULT((accepted = host.handle("phone", manifest)).contains("result"));
+    CTEST_CHECK_MESSAGE(!rejected.value("result").toObject().value("ok").toBool(),
+        "A queued write started after its peer was revoked while the operation lock was held.");
     CTEST_COMPARE(rejected.value("result").toObject().value("error").toString(), QStringLiteral("sync_peer_not_authorized"));
     CTEST_CHECK(accepted.value("result").toObject().value("ok").toBool());
     CTEST_CHECK(accepted.value("result").toObject().value("complete").toBool());

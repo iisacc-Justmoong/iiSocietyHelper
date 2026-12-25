@@ -10,6 +10,7 @@ CASES = (
     "directHostConnectionRequiresASignedInAccount",
     "stateCreatedBeforeSelectionSavesAfterThePackageAppears",
     "stateRemovalReportsLegacyFailure",
+    "stateFailuresRetireOnlyTheirOwnRequest",
     "sessionRecordRevisionTracksReplacementAndRevocation",
     "stateRemovalAcceptsMissingLegacyEntry",
     "stateRemovalReportsTombstoneFailure",

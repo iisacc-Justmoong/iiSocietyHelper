@@ -11,6 +11,7 @@
 #include <QUuid>
 #include <algorithm>
 #include <limits>
+#include <optional>
 
 namespace iiSocietyHelper::Sync {
 namespace {
@@ -150,6 +151,15 @@ public:
         if (r.value("ok").toBool()) return true;
         finish(false, r.value("error").toString("sync_request_failed")); return false;
     }
+    // A failed status read cannot validate the host or enable uploads. A
+    // null result has already finished this run, so callers must return
+    // immediately (finished observers may destroy or restart the owner).
+    std::optional<bool> bootstrapState() {
+        const bool active = store->bootstrapping();
+        if (store->isOpen() && store->errorString().isEmpty()) return active;
+        finish(false, store->errorString().isEmpty() ? QStringLiteral("sync_store_unavailable") : store->errorString());
+        return std::nullopt;
+    }
     void transmit(const QString &id) {
         if (!active) return;
         const auto revision = generation; QPointer<Synchronizer> guard(q);
@@ -199,10 +209,14 @@ public:
                 finish(false, store->errorString()); return;
             }
             const QPointer<Synchronizer> guard(q); const auto revision = generation;
-            emit q->mirrorChanged(store->binding());
+            const auto binding = store->binding();
+            if (!store->errorString().isEmpty()) { finish(false, store->errorString()); return; }
+            emit q->mirrorChanged(binding);
             if (!Private::isCurrentRun(guard, revision)) return;
             if (!store->prepareInitialLocalFiles()) { finish(false, store->errorString()); return; }
-            if (!store->bootstrapping()) {
+            const auto initial = bootstrapState();
+            if (!initial) return;
+            if (!*initial) {
                 emit q->hostValidated(peer);
                 if (!Private::isCurrentRun(guard, revision)) return;
             }
@@ -210,8 +224,9 @@ public:
             window = qMin(configuredWindow, qBound(1, r.value("transferWindow").toInt(1), 4));
             remoteId = r.value("replica").toString(); remoteContainer = r.value("container").toString();
             const auto state = store->peerState(peer);
+            if (!store->errorString().isEmpty()) { finish(false, store->errorString()); return; }
             pulled = state.value("pulled").toString().toLongLong(); pushed = state.value("pushed").toString().toLongLong();
-            if (!store->bootstrapping() && !store->scan()) { finish(false, store->errorString()); return; }
+            if (!*initial && !store->scan()) { finish(false, store->errorString()); return; }
             page(pulled, 0);
         });
     }
@@ -327,6 +342,7 @@ public:
     }
     void journalPage(qint64 upper) {
         const auto after = store->namespaceState().value("sequence").toString();
+        if (after.isEmpty()) { finish(false, store->errorString()); return; }
         send({{"action", "journal"}, {"after", after}, {"through", QString::number(upper)}}, [this, upper](const auto &r) {
             if (!accepted(r)) return;
             if ((upper && r.value("through").toString() != QString::number(upper)) || !store->acceptJournal(peer, r)) {
@@ -353,7 +369,9 @@ public:
                     if (e.value("kind") == "file") entries.append(e);
                 }
             }
-            if (policy == ContentPolicy::MetadataFirst && !store->bootstrapping()) {
+            const auto initial = bootstrapState();
+            if (!initial) return;
+            if (policy == ContentPolicy::MetadataFirst && !*initial) {
                 for (const auto &value : store->missingPhotoIdentities()) {
                     const auto entry = value.toObject(); const auto path = entry.value("path").toString();
                     if (hydratedPhotoIdentities.contains(path)) continue;
@@ -422,7 +440,10 @@ public:
         store->completeRequests(); return true;
     }
     bool beginNewUploads() {
-        if (policy != ContentPolicy::MetadataFirst || store->bootstrapping()) return false;
+        if (policy != ContentPolicy::MetadataFirst) return false;
+        const auto initial = bootstrapState();
+        if (!initial) return true;
+        if (*initial) return false;
         QList<QJsonObject> fresh;
         for (const auto &entry : outgoing) {
             const auto kind = entry.value("kind").toString();
@@ -444,7 +465,9 @@ public:
     void announceLocal(std::function<void()> done) {
         outgoing.clear(); pushThrough = pushed;
         // The old independent drive is never advertised during first adoption.
-        if (!store->bootstrapping()) {
+        const auto initial = bootstrapState();
+        if (!initial) return;
+        if (!*initial) {
             qint64 cursor = pushed, upper = 0;
             while (true) {
                 const auto page = store->changes(cursor, upper); if (!accepted(page)) return;
@@ -464,6 +487,7 @@ public:
         }
         manifestId = QString::fromLatin1(digest.result().toHex()); manifestIndex = 0; manifestReady = std::move(done);
         const auto base = store->namespaceState();
+        if (base.isEmpty()) { finish(false, store->errorString()); return; }
         snapshot = {{"schema", 1}, {"id", QUuid::createUuid().toString(QUuid::WithoutBraces)},
             {"capturedAt", QString::number(QDateTime::currentMSecsSinceEpoch())},
             {"baseSequence", base.value("sequence")}, {"baseRevision", base.value("head")}};
@@ -565,13 +589,17 @@ public:
             pulled = through;
             if (!store->savePeerState(peer, remoteId, remoteContainer, pulled, pushed)) { finish(false, store->errorString()); return; }
             entries.clear();
-            if (store->bootstrapping()) {
+            const auto initial = bootstrapState();
+            if (!initial) return;
+            if (*initial) {
                 // Rescan the host after the bounded snapshot. Updates made
                 // during a download must arrive before the mirror is usable.
                 if (!caughtUp) { page(pulled, 0); return; }
                 if (!store->completeBootstrap()) { finish(false, store->errorString()); return; }
                 const QPointer<Synchronizer> guard(q); const auto revision = generation;
-                emit q->mirrorChanged(store->binding());
+                const auto binding = store->binding();
+                if (!store->errorString().isEmpty()) { finish(false, store->errorString()); return; }
+                emit q->mirrorChanged(binding);
                 if (!Private::isCurrentRun(guard, revision)) return;
                 emit q->hostValidated(peer);
                 if (!Private::isCurrentRun(guard, revision)) return;
@@ -628,7 +656,9 @@ public:
         // snapshot lets new small edits/deletions precede the resumed bulk file.
         transferSlice.invalidate(); transferredInSlice = false;
         entries.clear(); outgoing.clear(); index = 0; earlyPush = false;
-        if (!store->bootstrapping() && !store->scan()) { finish(false, store->errorString()); return true; }
+        const auto initial = bootstrapState();
+        if (!initial) return true;
+        if (!*initial && !store->scan()) { finish(false, store->errorString()); return true; }
         page(pulled, 0);
         return true;
     }

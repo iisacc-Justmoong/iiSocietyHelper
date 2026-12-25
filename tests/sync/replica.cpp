@@ -9,6 +9,7 @@
 #include <QDir>
 #include <QDateTime>
 #include <QFile>
+#include <QImage>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QTemporaryDir>
@@ -52,6 +53,148 @@ public:
 };
 class ReplicaTests : public QObject {
 public:
+    // Provider callbacks run outside operation.lock. A failed transfer owns
+    // its private staging file only, never a receipt or the public version.
+    void providerExceptionDoesNotPublishPartialBytes() {
+        struct Broken final : ObjectProvider {
+            QString id() const override { return "offline"; }
+            QString kind() const override { return "nas"; }
+            bool put(const ObjectIdentity &, const QString &, QString *, ProviderCancellation) override {
+                throw std::runtime_error("offline");
+            }
+            bool get(const ObjectIdentity &, const QString &path, QString *, ProviderCancellation) override {
+                writeFile(path, "partial");
+                throw 12;
+            }
+        } broken;
+        QTemporaryDir root(society_test::root(QString::fromUtf8(SYNC_TEST_DIRECTORY))
+                           + QStringLiteral("/provider-XXXXXX.societycontainer"));
+        CTEST_CHECK(root.isValid() && iiSocietyContainer::SocietyDrive::create(root.path()));
+        const auto path = root.filePath("Files/content");
+        writeFile(path, "stable");
+        Replica replica;
+        CTEST_CHECK(replica.open(root.path(), scope) && replica.scan());
+        const auto before = replica.objectMetadata("files/content");
+        CTEST_CHECK(!before.isEmpty());
+        const auto backing = root.filePath(".society-sync/backing");
+        CTEST_CHECK(QDir().mkpath(backing));
+        DirectoryObjectProvider directory("fixture", QFileInfo(backing).canonicalFilePath());
+        const ObjectIdentity identity{replica.containerId(), before.value("hash").toString(), 6};
+        QString error;
+        CTEST_CHECK(!directory.put(identity, path, &error, []() -> bool { throw 7; }));
+        CTEST_COMPARE(error, QStringLiteral("provider_cancelled"));
+        CTEST_CHECK(!QFileInfo::exists(QDir(backing).filePath(identity.key())));
+        CTEST_CHECK(directory.put(identity, path, &error, {}));
+        CTEST_CHECK(!replica.placeObject("files/content", broken) && !replica.errorString().isEmpty());
+        CTEST_COMPARE(replica.objectMetadata("files/content"), before);
+        CTEST_COMPARE(readFile(path), QByteArray("stable"));
+        CTEST_CHECK(QFile::remove(path));
+        CTEST_CHECK(!replica.restoreObject("files/content", broken) && !replica.errorString().isEmpty());
+        CTEST_CHECK(!QFileInfo::exists(path));
+        CTEST_CHECK(QDir(root.filePath(".society-sync/transfers")).entryList({"provider-*.part"}).isEmpty());
+        writeFile(path, "next");
+        CTEST_CHECK(replica.scan() && replica.objectMetadata("files/content") != before);
+    }
+    // Cancellation is a control decision and must fail closed. Progress is
+    // observational. Losing an observer must not discard a verified record.
+    void failedCallbacksDoNotPoisonLaterScans() {
+        QTemporaryDir root(society_test::root(QString::fromUtf8(SYNC_TEST_DIRECTORY))
+                           + QStringLiteral("/observer-XXXXXX.societycontainer"));
+        CTEST_CHECK(root.isValid() && iiSocietyContainer::SocietyDrive::create(root.path()));
+        writeFile(root.filePath("Files/work.txt"), "one");
+        Replica replica;
+        CTEST_CHECK(replica.open(root.path(), scope));
+        replica.setCancellation([]() -> bool { throw 4; });
+        CTEST_CHECK(!replica.scan() && !replica.errorString().isEmpty());
+        const auto cancelled = replica.callbackFailureCount();
+        CTEST_CHECK(cancelled > 0);
+        replica.setCancellation({});
+        int events = 0;
+        replica.setVerificationProgress([&](const QString &, qint64, qint64) {
+            if (++events == 1) throw std::runtime_error("observer retired");
+        });
+        CTEST_CHECK_MESSAGE(replica.scan(), qPrintable(replica.errorString()));
+        const auto first = replica.record("files/work.txt");
+        CTEST_CHECK(!first.isEmpty() && events >= 2);
+        CTEST_COMPARE(replica.callbackFailureCount(), cancelled + 1);
+        writeFile(root.filePath("Files/work.txt"), "second");
+        CTEST_CHECK(replica.scan() && replica.record("files/work.txt") != first);
+    }
+    // Use only the fixture's own journal. An old WAL reader must prevent
+    // conversion, not cause sidecars to be discarded or a half-open replica.
+    void journalFailureIsLocalAndRecoverable() {
+        QTemporaryDir root(society_test::root(QString::fromUtf8(SYNC_TEST_DIRECTORY))
+                           + QStringLiteral("/reopen-XXXXXX.societycontainer"));
+        CTEST_CHECK(root.isValid() && iiSocietyContainer::SocietyDrive::create(root.path()));
+        const auto path = root.filePath(".society-sync/journal.sqlite");
+        const auto payload = root.filePath("Files/preserved.txt");
+        writeFile(payload, "preserved");
+        Replica replica;
+        CTEST_CHECK(replica.open(root.path(), scope) && replica.scan());
+        const auto id = replica.replicaId();
+        const auto record = replica.record("files/preserved.txt");
+        CTEST_CHECK(!record.isEmpty());
+        replica.close();
+        const auto name = QUuid::createUuid().toString();
+        const auto cleanup = qScopeGuard([&] { QSqlDatabase::removeDatabase(name); });
+        {
+            auto legacy = QSqlDatabase::addDatabase("QSQLITE", name);
+            legacy.setDatabaseName(path);
+            CTEST_CHECK(legacy.open());
+            QSqlQuery query(legacy);
+            CTEST_CHECK(query.exec("PRAGMA journal_mode=WAL") && query.next());
+            CTEST_COMPARE(query.value(0).toString().toLower(), QStringLiteral("wal"));
+            query.finish();
+            CTEST_CHECK(legacy.transaction());
+            CTEST_CHECK(query.exec("SELECT value FROM metadata WHERE key='replica'") && query.next());
+            CTEST_CHECK(!replica.open(root.path(), scope));
+            CTEST_CHECK(!replica.isOpen() && !replica.errorString().isEmpty());
+            CTEST_COMPARE(query.value(0).toString(), id);
+            query.finish();
+            CTEST_CHECK(legacy.rollback());
+            legacy.close();
+        }
+        CTEST_CHECK_MESSAGE(replica.open(root.path(), scope), qPrintable(replica.errorString()));
+        CTEST_COMPARE(replica.replicaId(), id);
+        CTEST_COMPARE(replica.record("files/preserved.txt"), record);
+        {
+            auto current = QSqlDatabase::database(name);
+            CTEST_CHECK(current.isOpen());
+            QSqlQuery query(current);
+            CTEST_CHECK(query.exec("PRAGMA journal_mode") && query.next());
+            CTEST_COMPARE(query.value(0).toString().toLower(), QStringLiteral("delete"));
+            query.finish();
+            // A temporary read failure is neither an empty namespace nor
+            // evidence of host authority. No successful response may escape.
+            const QJsonObject describe{{"action", "describe"}};
+            for (const auto &table : {QStringLiteral("metadata"), QStringLiteral("namespace_revisions")}) {
+                CTEST_CHECK(query.exec("ALTER TABLE " + table + " RENAME TO unavailable"));
+                CTEST_CHECK(!replica.handle("peer", describe).value("ok").toBool());
+                CTEST_CHECK(replica.namespaceState().isEmpty() && !replica.errorString().isEmpty());
+                CTEST_CHECK(query.exec("ALTER TABLE unavailable RENAME TO " + table));
+                CTEST_CHECK(replica.handle("peer", describe).value("ok").toBool());
+            }
+            current.close();
+        }
+        CTEST_CHECK(!QFileInfo::exists(path + "-shm"));
+#ifndef Q_OS_WIN
+        // A valid old handle must not make a replacement at the same path
+        // look trustworthy. No destructive removal or physical eject needed.
+        const auto original = path + ".original";
+        CTEST_CHECK(QFile::rename(path, original));
+        writeFile(path, "different identity");
+        CTEST_CHECK(!replica.bootstrapping() && !replica.errorString().isEmpty());
+        CTEST_CHECK(replica.record("files/preserved.txt").isEmpty());
+        CTEST_CHECK(!replica.scan());
+        replica.close();
+        CTEST_COMPARE(readFile(path), QByteArray("different identity"));
+        CTEST_CHECK(QFile::remove(path) && QFile::rename(original, path));
+        CTEST_CHECK_MESSAGE(replica.open(root.path(), scope), qPrintable(replica.errorString()));
+#endif
+        CTEST_CHECK(replica.scan());
+        CTEST_COMPARE(replica.record("files/preserved.txt"), record);
+        CTEST_COMPARE(readFile(payload), QByteArray("preserved"));
+    }
 #if defined(Q_OS_DARWIN)
     // An unavailable volume must not be treated as a confirmed local sync
     // store. The sibling valid store demonstrates that rejection neither
@@ -211,6 +354,24 @@ public:
         CTEST_CHECK(cleanup.errors.empty()); CTEST_COMPARE(cleanup.skippedBusy, std::uint64_t(0));
         CTEST_COMPARE(cleanup.tempRemoved, std::uint64_t(2)); CTEST_CHECK(!QFileInfo::exists(probe)); CTEST_CHECK(!QFileInfo::exists(probe + ".link"));
         CTEST_COMPARE(readFile(retained), QByteArray("probe bytes"));
+    }
+    // Trust the decoder's input even when the advertised extension says PNG.
+    void previewFailureDoesNotStopTheReplica() {
+        QTemporaryDir root(society_test::root(QString::fromUtf8(SYNC_TEST_DIRECTORY))+
+                           QStringLiteral("/core-only-XXXXXX.societycontainer"));
+        CTEST_CHECK(iiSocietyContainer::SocietyDrive::create(root.path()));
+        writeFile(root.filePath("Files/vector.png"),R"(<svg xmlns="http://www.w3.org/2000/svg" width="24" height="16"><rect width="20" height="12" fill="red"/></svg>)");
+        QImage image(4,4,QImage::Format_RGB32); image.fill(Qt::blue);
+        CTEST_CHECK(image.save(root.filePath("Files/raster.png")));
+        Replica replica;
+        CTEST_CHECK(replica.open(root.path(),scope) && replica.scan());
+        const auto preview=[&](const char* name) {
+            return replica.handle("receiver",{{"action","preview"},{"entry",replica.record(name)}});
+        };
+        const auto first=preview("files/vector.png");
+        CTEST_CHECK(first.value("ok").toBool() && first.value("data").toString().isEmpty());
+        const auto next=preview("files/raster.png");
+        CTEST_CHECK(next.value("ok").toBool() && !next.value("data").toString().isEmpty());
     }
     void leaseSentinelNeverBecomesAReplicatedObject() {
         QTemporaryDir root((society_test::root(QString::fromUtf8(SYNC_TEST_DIRECTORY)) + QStringLiteral("/lease-private-sentinel-XXXXXX.societycontainer")));
@@ -624,6 +785,10 @@ int main(int argc, char** argv)
     QCoreApplication application(argc, argv);
     helper_ctest::CTestRunner runner(argc == 2 ? argv[1] : "");
     ReplicaTests tests;
+    runner.run("providerExceptionDoesNotPublishPartialBytes",[&]{ tests.providerExceptionDoesNotPublishPartialBytes(); });
+    runner.run("failedCallbacksDoNotPoisonLaterScans",[&]{ tests.failedCallbacksDoNotPoisonLaterScans(); });
+    runner.run("journalFailureIsLocalAndRecoverable",[&]{ tests.journalFailureIsLocalAndRecoverable(); });
+    runner.run("previewFailureDoesNotStopTheReplica",[&]{ tests.previewFailureDoesNotStopTheReplica(); });
 #if defined(Q_OS_DARWIN)
     runner.run("unknownAppleVolumeDoesNotCreateSyncState", [&] { const auto cleanup = qScopeGuard([] { QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete); }); tests.unknownAppleVolumeDoesNotCreateSyncState(); });
 #endif

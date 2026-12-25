@@ -98,8 +98,15 @@ public:
         const auto stop = providerCancellation = std::make_shared<std::stop_source>();
         struct Result { bool ok = false; QString error; }; const auto result = std::make_shared<Result>();
         auto task = QThread::create([root, stop, result] {
-            const auto storage = iiSocietyContainer::SharedStorage::open(root, &result->error);
-            result->ok = storage && storage->reconcileFiles(&result->error, stop->get_token());
+            // Publish a result through the existing finished connection even
+            // when an I/O adapter throws. No exception may escape QThread.
+            try {
+                const auto storage = iiSocietyContainer::SharedStorage::open(root, &result->error);
+                result->ok = storage && storage->reconcileFiles(&result->error, stop->get_token());
+            } catch (...) {
+                result->ok = false;
+                result->error = QStringLiteral("provider_reconciliation_failed");
+            }
         });
         archiveThread = task; task->setParent(this); task->setObjectName("iiSocietyHelper::Provider-intake");
         connect(task, &QThread::finished, this, [this, task, revision, result] {
@@ -122,16 +129,22 @@ public:
         struct Result { bool ok = false; QString error; };
         const auto result = std::make_shared<Result>();
         auto task = QThread::create([this, revision, root, account, cancelled, stopped, result] {
-            Replica indexer;
-            indexer.setCancellation([=] { return stopped->load() || cancelled->load() != revision; });
-            QElapsedTimer progressTimer;
-            indexer.setVerificationProgress([this, revision, &progressTimer](const QString &path, qint64 done, qint64 total) {
-                if (!done || done == total || !progressTimer.isValid() || progressTimer.elapsed() >= 100) {
-                    progressTimer.start(); emit verificationProgress(revision, path, done, total);
-                }
-            });
-            result->ok = indexer.open(root, account) && indexer.binding().isEmpty() && indexer.scan();
-            result->error = indexer.errorString();
+            try {
+                QElapsedTimer progressTimer;
+                Replica indexer;
+                indexer.setCancellation([=] { return stopped->load() || cancelled->load() != revision; });
+                indexer.setVerificationProgress([this, revision, &progressTimer](const QString &path, qint64 done, qint64 total) {
+                    if (!done || done == total || !progressTimer.isValid() || progressTimer.elapsed() >= 100) {
+                        progressTimer.start(); emit verificationProgress(revision, path, done, total);
+                    }
+                });
+                result->ok = indexer.open(root, account) && indexer.binding().isEmpty()
+                    && indexer.errorString().isEmpty() && indexer.scan();
+                result->error = indexer.errorString();
+            } catch (...) {
+                result->ok = false;
+                result->error = QStringLiteral("sync_index_failed");
+            }
         });
         indexThread = task; task->setParent(this); task->setObjectName("iiSocietyHelper::Sync-indexer");
         connect(task, &QThread::finished, this, [this, task, revision, result] {
@@ -140,8 +153,9 @@ public:
             if (cancellation->load() != revision || !store || !store->isOpen()) return;
             const bool ok = result->ok && store->publishStorageMap();
             if (!ok) indexDirty = true;
-            refreshWatches(); publishNamespace();
             const auto error = result->ok ? store->errorString() : result->error;
+            refreshWatches();
+            if (ok) publishNamespace();
             emit status(generation, true, false, ok ? QString() : error);
             // RAW archival has an independent, coalesced I/O owner. Keeping
             // this out of the indexer lets the next local edit commit at once.
@@ -164,9 +178,14 @@ public:
             emit result(revision,key,{{"ok",false},{"error","sync_peer_not_authorized"}});return;
         }
         if(QDateTime::currentMSecsSinceEpoch()>=deadline){emit result(revision,key,{{"ok",false},{"error","sync_request_timeout"}});return;}
-        const auto response=!pinPrimary()?QJsonObject{{"ok",false},{"error","primary_host_unavailable"}}
-            :store->binding().isEmpty()?store->handle(peer,message,false)
-            :QJsonObject{{"ok",false},{"error","mirror_cannot_be_primary_host"}};
+        if (!store || !store->isOpen() || !pinPrimary()) {
+            emit result(revision, key, {{"ok", false}, {"error", "primary_host_unavailable"}});
+            return;
+        }
+        const auto binding = store->binding();
+        const auto response = !store->errorString().isEmpty() ? QJsonObject{{"ok",false},{"error",store->errorString()}}
+            : binding.isEmpty() ? store->handleRequest(peer,message,false,authority.get())
+            : QJsonObject{{"ok",false},{"error","mirror_cannot_be_primary_host"}};
         // This error is returned before Replica performs any operation. Keep
         // the same idempotency token pending rather than caching a transient
         // lock collision and restarting the whole protocol on the next tick.
@@ -183,6 +202,7 @@ public:
     }
     void publishNamespace() {
         const auto state = store->namespaceState();
+        if (state.isEmpty()) return; // Preserve the last committed snapshot on a failed read.
         if (state != namespaceSnapshot) { namespaceSnapshot = state; emit namespaceChanged(generation, state); }
     }
     void initialize() {
@@ -240,11 +260,13 @@ public:
         QElapsedTimer startup;if(trace)startup.start();
         QString error; const auto storage = iiSocietyContainer::SharedStorage::open(path, &error, true);
         if(trace)qInfo("Society sync startup shared_open_ms=%lld",startup.restart());
-        const bool ok = storage && store->open(storage->drive().rootPath(), scope);
+        bool ok = storage && store->open(storage->drive().rootPath(), scope);
+        const auto binding = ok ? store->binding() : QJsonObject{};
+        if (ok && !store->errorString().isEmpty()) { store->close(); ok = false; }
         if(trace)qInfo("Society sync startup replica_open_ms=%lld",startup.restart());
         if (ok) { container = storage->drive().rootPath(); if (!hostAccess) refreshWatches(); }
         if(trace)qInfo("Society sync startup watches_ms=%lld",startup.elapsed());
-        if (ok) emit mirrorChanged(generation, store->binding());
+        if (ok) emit mirrorChanged(generation, binding);
         emit status(generation, ok, false, ok ? QString() : storage ? store->errorString() : error);
     }
     void inspect(QString path, QString scope, quint64 revision) {
@@ -273,19 +295,25 @@ public:
         if (!pinPrimary()) { emit status(generation, true, false, "primary_host_unavailable"); return; }
         if (sync->busy()) { pending = true; return; }
         pending = false;
-        if (hosts.isEmpty() && !store->bootstrapping()) {
+        if (hosts.isEmpty()) {
+            const auto binding = store->binding();
+            if (!store->errorString().isEmpty()) {
+                emit status(generation, true, false, store->errorString());
+                return;
+            }
+            if (!binding.isEmpty() && !binding.value("complete").toBool()) return;
             // The host commits local changes even with every network offline.
             // Mirrors only stage proposals here and never become authorities.
             // The authority's long model reads have their own connection/thread.
             // Replication can serve each committed batch while hashing continues.
             bool ok;
-            if (store->binding().isEmpty()) {
+            if (binding.isEmpty()) {
                 ok = store->publishStorageMap();
                 if (ok) indexHost();
             } else {
                 ok = store->scan() && store->publishStorageMap(); refreshWatches();
             }
-            publishNamespace();
+            if (ok) publishNamespace();
             emit status(generation, true, false, ok ? QString() : store->errorString());
         }
         queue = hosts; next();
@@ -377,8 +405,16 @@ public:
     }
     void providerTask(const QString &objectPath, std::shared_ptr<ObjectProvider> provider, bool restore) {
         if (shutdown || !provider) return;
+        // Read the adapter identity before admission. A failed descriptor
+        // cannot strand a thread slot or suppress a completion notification.
+        QString providerId;
+        try { providerId = provider->id(); }
+        catch (...) {
+            emit q->providerFinished(objectPath, {}, restore, false, QStringLiteral("provider_unavailable"));
+            return;
+        }
         if (!ready || providerThreads.size() >= 2) {
-            emit q->providerFinished(objectPath, provider->id(), restore, false, !ready ? "sync_container_unavailable" : "provider_busy"); return;
+            emit q->providerFinished(objectPath, providerId, restore, false, !ready ? "sync_container_unavailable" : "provider_busy"); return;
         }
         auto task = new QThread; auto job = new ProviderWorker;
         job->moveToThread(task); providerThreads.insert(task);
@@ -386,14 +422,22 @@ public:
         QObject::connect(task, &QThread::started, job, [job, root = path, account = scope, objectPath, provider, restore, revision, cancelled] {
             // Independent connection on its owning thread. A slow NAS/S3 job
             // must not stop the authority's scanner or node replication worker.
-            Replica store; store.setCancellation([cancelled, revision] { return cancelled->load() != revision; });
-            const bool ok = cancelled->load() == revision && store.open(root, account)
-                && (restore ? store.restoreObject(objectPath, *provider) : store.placeObject(objectPath, *provider));
-            const auto error = store.errorString(); store.close();
-            emit job->finished(ok, error); QThread::currentThread()->quit();
+            bool ok = false;
+            QString error;
+            try {
+                Replica store; store.setCancellation([cancelled, revision] { return cancelled->load() != revision; });
+                ok = cancelled->load() == revision && store.open(root, account)
+                    && (restore ? store.restoreObject(objectPath, *provider) : store.placeObject(objectPath, *provider));
+                error = store.errorString();
+            } catch (...) {
+                ok = false;
+                error = QStringLiteral("provider_operation_failed");
+            }
+            QThread::currentThread()->quit();
+            emit job->finished(ok, error);
         });
-        QObject::connect(job, &ProviderWorker::finished, q, [this, revision, objectPath, provider, restore](bool ok, const QString &error) {
-            if (revision == cancellation->load()) emit q->providerFinished(objectPath, provider->id(), restore, ok, error);
+        QObject::connect(job, &ProviderWorker::finished, q, [this, revision, objectPath, providerId, restore](bool ok, const QString &error) {
+            if (revision == cancellation->load()) emit q->providerFinished(objectPath, providerId, restore, ok, error);
         });
         QObject::connect(task, &QThread::finished, job, &QObject::deleteLater);
         QObject::connect(task, &QThread::finished, q, [this, task] { providerThreads.remove(task); });
@@ -436,8 +480,12 @@ public:
             ready = available; busy = active; opening = false; error = message; emit q->changed();
         });
         QObject::connect(worker, &SyncWorker::request, q, [this](quint64 generation, const QString &id, const QString &peer, const QJsonObject &payload) {
-            if (generation != cancellation->load() || !authorized.contains(peer) || !send) return;
-            const auto networkId = send(peer, payload);
+            if (generation != cancellation->load() || !authorized.contains(peer)) return;
+            QString networkId;
+            const QPointer<Controller> owner(q);
+            try { if (send) networkId = send(peer, payload); }
+            catch (...) { /* An unavailable transport completes this request below. */ }
+            if (!owner || generation != cancellation->load()) return;
             if (networkId.isEmpty()) {
                 QMetaObject::invokeMethod(worker, [w = worker, id, generation] { if (w->generation == generation) w->sync->receive(id, {{"ok", false}, {"error", "transport_unavailable"}}); });
             } else transportIds.insert(networkId, id);

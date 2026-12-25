@@ -449,6 +449,8 @@ if(BUILD_TESTING)
         set_tests_properties(iiSocietyHelper.ClientLifecycle PROPERTIES TIMEOUT 30 ENVIRONMENT "SOCIETY_DISABLE_SESSION_RESTORE=1")
         iisociety_fixture_test(iiSocietyHelper.session iiSocietyHelper_session_tests)
         iisociety_fixture_test(iiSocietyHelper.session.offline iiSocietyHelper_session_tests stateRemovalReportsLegacyFailure)
+        iisociety_fixture_test(iiSocietyHelper.session.isolation iiSocietyHelper_session_tests stateFailuresRetireOnlyTheirOwnRequest)
+        set_tests_properties(iiSocietyHelper.session.isolation PROPERTIES ENVIRONMENT "SOCIETY_DISABLE_SESSION_RESTORE=1")
         set_tests_properties(iiSocietyHelper.session.offline PROPERTIES TIMEOUT 30 ENVIRONMENT "SOCIETY_DISABLE_SESSION_RESTORE=1")
         # These use a synthetic account, isolated containers and loopback only.
         # Keep direct-host response validation independently selectable.

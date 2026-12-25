@@ -53,6 +53,9 @@ public:
     QFutureWatcher<Result> worker;
     std::shared_ptr<iiSocietyHelper::detail::CallbackGate> callbacks;
     QString active;
+    // The active job can finish after close() and a new open with the same
+    // id. Even an empty future belongs only to the submitting epoch.
+    quint64 activeEpoch = 0;
     quint64 epoch = 0;
     bool retired = false;
     Private(Host *owner, Engine run)
@@ -61,7 +64,12 @@ public:
             return iiLocalDiffusion::generateNativeImageWithResidentWeights(request, options, cancelled, progress);
         };
         QObject::connect(&worker, &QFutureWatcher<Result>::finished, q, [this] {
-            const auto result = worker.result(); active.clear();
+            Result result{active, QStringLiteral("The host operation was interrupted."), {}, 0, false, activeEpoch};
+            try {
+                const auto future = worker.future();
+                if (!future.isCanceled() && future.isResultReadyAt(0)) result = future.result();
+            } catch (...) { /* Retain the failed job identity for this epoch. */ }
+            active.clear();
             auto it = jobs.find(result.id);
             if (result.epoch == epoch && it != jobs.end()) {
                 auto &job = it.value();
@@ -82,6 +90,20 @@ public:
         auto it = jobs.find(id);
         if (it == jobs.end() || *it->cancelled) { QTimer::singleShot(0, q, [this] { pump(); }); return; }
         auto &job = it.value();
+        // Storage preparation, engine capture and thread acquisition may
+        // fail before the worker owns a promise. Release the slot exactly
+        // once and allow the next client to make progress on a later turn.
+        try { dispatch(id, job); }
+        catch (...) {
+            active.clear();
+            job.status["state"] = "failed";
+            job.status["error"] = "Could not dispatch the host operation.";
+            QTimer::singleShot(0, q, [this] { pump(); });
+        }
+    }
+    // Only the owner thread modifies the queue. The detached worker owns
+    // immutable inputs, its promise and a gate for advisory progress.
+    void dispatch(const QString &id, Job &job) {
         QString error;
         const auto model = storage->resolveModel(job.input.value("model").toObject(), &error);
         const auto runtime = storage->ensureDirectory(iiSocietyContainer::StoreSection::Models,
@@ -108,12 +130,12 @@ public:
         job.status["generation"] = QJsonObject{{"backend", "society-host"}, {"seed", double(request.seed)},
             {"model", job.input.value("model")}, {"width", request.width}, {"height", request.height}, {"steps", request.steps}};
         active = id;
+        activeEpoch = epoch;
         const auto currentEpoch = epoch;
         const auto cancelled = job.cancelled;
-        const auto run = engine;
         const auto gate = callbacks;
         auto *owner = q;
-        auto operation = [gate, owner, run, request, options, cancelled, id, output, currentEpoch] {
+        auto operation = [gate, owner, run = engine, request, options, cancelled, id, output, currentEpoch] {
             Result result; result.id = id; result.epoch = currentEpoch;
             try {
                 const auto pixels = run(request, options, *cancelled, [gate, owner, id, currentEpoch](const auto &event) {
@@ -153,10 +175,14 @@ public:
         QPromise<Result> promise;
         promise.start();
         auto future = promise.future();
-        std::thread([promise = std::move(promise), operation = std::move(operation)]() mutable {
-            promise.addResult(operation());
-            promise.finish();
-        }).detach();
+        std::thread execution([promise = std::move(promise), operation = std::move(operation)]() mutable {
+            try {
+                promise.addResult(operation());
+                promise.finish();
+            } catch (...) { /* Promise destruction retires an unpublished result. */ }
+        });
+        try { execution.detach(); }
+        catch (...) { if (execution.joinable()) execution.join(); }
         worker.setFuture(future);
     }
 };
@@ -164,7 +190,10 @@ Host::Host(Engine engine, QObject *parent) : QObject(parent), d(std::make_unique
 Host::~Host() {
     close();
     d->callbacks->close();
-    if (!d->retired) d->worker.waitForFinished();
+    if (!d->retired) {
+        try { d->worker.waitForFinished(); }
+        catch (...) { /* The closed host has no recipient for this failure. */ }
+    }
 }
 bool Host::open(const QString &container) {
     if (d->retired) return false;

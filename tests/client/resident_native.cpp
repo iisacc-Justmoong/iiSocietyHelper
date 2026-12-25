@@ -87,5 +87,21 @@ int main() {
     // An already retired request must not open a fresh daemon connection.
     const iiSocietyHelper::ResidentWait canceled{.canceled=[] {return true;}};
     assert(!bounded.connect(root,canceled));
+    // A broken probe must fail the request without admitting any I/O.
+    const iiSocietyHelper::ResidentWait faulty{.canceled=[]() -> bool { throw 17; }};
+    try { assert(!bounded.connect(root,faulty)); }
+    catch (...) { return 1; }
+
+    // Default signal dispositions must be safe even after the peer has
+    // closed. Synchronize with close before submitting the next frame.
+    std::jthread departing([&] {
+        const int peer=::accept(server,nullptr,nullptr); assert(peer>=0);
+        assert(readFrame(peer).find("iisaccsonSubscribe")!=std::string::npos);
+        ::close(peer);
+    });
+    assert(bounded.connect(root)); assert(bounded.subscribe());
+    departing.join();
+    assert(!bounded.subscribe());
+    bounded.close();
     ::close(server); fs::remove(path); fs::remove(root);
 }

@@ -4,6 +4,7 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
 CASES = (
+    "failingAdaptersDoNotStopTheController",
     "transientOperationLockKeepsTheOriginalRequestPending",
     "hostSelectionRetriesTheLocalOperationLockWithoutBlockingTheCaller",
     "failedStartupCanRetryTheSameContainer",

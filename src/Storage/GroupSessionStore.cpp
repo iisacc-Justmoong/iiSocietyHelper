@@ -10,6 +10,7 @@
 #include <QTimer>
 #include <QUuid>
 #include <cstring>
+#include <utility>
 #ifdef Q_OS_WIN
 #include <windows.h>
 #include <aclapi.h>
@@ -48,6 +49,43 @@ bool protectWindowsState(const QString &path, bool directory) {
     LocalFree(acl); return result == ERROR_SUCCESS;
 }
 #endif
+using SessionAdapter = iisacc::accounts::SessionStore;
+
+// The caller owns one completion. The observer can destroy the store and
+// must never hold a lock or stop delivery of another queued request.
+void notifySession(const SessionAdapter::Completion &completion, SessionAdapter::Result result) noexcept {
+    try { if (completion) completion(std::move(result)); }
+    catch (...) { qWarning("Society session completion failed"); }
+}
+
+// SessionStore callbacks are serialized on the owner thread. The first
+// callback consumes the continuation, even when a provider subsequently
+// throws or reports the same operation again. A missing provider is never
+// treated as an absent record, which would authorize creating a new key.
+template<class Start>
+void requestSession(QPointer<SessionAdapter> adapter, Start start, SessionAdapter::Completion completion) {
+    const auto pending = std::make_shared<SessionAdapter::Completion>(std::move(completion));
+    const auto retired = std::make_shared<QMetaObject::Connection>();
+    const auto reply = [pending, retired](SessionAdapter::Result result) {
+        auto deliver = std::exchange(*pending, {});
+        if (!deliver) return;
+        QObject::disconnect(*retired);
+        deliver(std::move(result));
+    };
+    try {
+        if (adapter) {
+            // QObject drops outstanding queued calls during destruction.
+            // Release the owner's file lock even if no reply can now arrive.
+            *retired = QObject::connect(adapter, &QObject::destroyed, [reply] {
+                reply({SessionAdapter::Error::Unavailable, {}});
+            });
+            start(*adapter, reply);
+            return;
+        }
+    } catch (...) { /* Declined before handoff or threw after completing. */ }
+    reply({SessionAdapter::Error::Unavailable, {}});
+}
+
 constexpr auto tombstone = "SGS0";
 constexpr auto version = "SGS1";
 const QString masterKey = QStringLiteral("group-state-aes256-v1");
@@ -199,7 +237,7 @@ bool GroupSessionStore::save(const QString &key, const QByteArray &bytes, const 
 }
 void GroupSessionStore::read(const QString &key, Completion completion) {
     if ((m_followsSelection || !m_previousDirectory.isEmpty()) && !prepare()) {
-        QTimer::singleShot(0, this, [completion = std::move(completion)] { completion({Error::Unavailable, {}}); });
+        QTimer::singleShot(0, this, [completion = std::move(completion)] { notifySession(completion, {Error::Unavailable, {}}); });
         return;
     }
     const auto token = generation(key); m_observedGenerations[key] = token;
@@ -207,7 +245,7 @@ void GroupSessionStore::read(const QString &key, Completion completion) {
 }
 void GroupSessionStore::write(const QString &key, const QByteArray &data, Completion completion) {
     if (m_followsSelection && !prepare()) {
-        QTimer::singleShot(0, this, [completion = std::move(completion)] { completion({Error::Unavailable, {}}); });
+        QTimer::singleShot(0, this, [completion = std::move(completion)] { notifySession(completion, {Error::Unavailable, {}}); });
         return;
     }
     if (!m_observedGenerations.contains(key)) m_observedGenerations[key] = generation(key);
@@ -223,7 +261,7 @@ void GroupSessionStore::remove(const QString &key, Completion completion) {
     bool ok = prepare() && save(key, token, ".revocation");
     if (ok) m_observedGenerations[key] = token;
     if (ok) ok = save(key, tombstone);
-    if (!ok) { completion({Error::Unavailable, {}}); return; }
+    if (!ok) { notifySession(completion, {Error::Unavailable, {}}); return; }
     enqueue({Operation::Remove, key, {}, std::move(completion), revision, token});
 }
 void GroupSessionStore::enqueue(Request request) {
@@ -250,7 +288,8 @@ void GroupSessionStore::next() {
     if (request.operation == Operation::Remove) {
         if (!m_legacy) { finish(std::move(request), {}); return; }
         const QPointer<GroupSessionStore> guard(this);
-        m_legacy->remove(request.key, [guard, request](Result result) mutable {
+        requestSession(m_legacy, [&](SessionStore &store, Completion done) { store.remove(request.key, std::move(done)); },
+                       [guard, request](Result result) mutable {
             if (!guard) return;
             if (result.error == Error::Missing) result = {};
             guard->finish(std::move(request), std::move(result));
@@ -274,7 +313,8 @@ void GroupSessionStore::next() {
         if (request.generation != QByteArray(16, '\0')) { finish(std::move(request), {Error::Missing, {}}); return; }
         if (!m_legacy) { finish(std::move(request), {Error::Missing, {}}); return; }
         const QPointer<GroupSessionStore> guard(this);
-        m_legacy->read(request.key, [guard, request](Result result) mutable {
+        requestSession(m_legacy, [&](SessionStore &store, Completion done) { store.read(request.key, std::move(done)); },
+                       [guard, request](Result result) mutable {
             if (!guard) return;
             if (result.error != Error::None) { guard->finish(std::move(request), result); return; }
             request.data = result.data;
@@ -294,7 +334,8 @@ void GroupSessionStore::next() {
 }
 void GroupSessionStore::withKey(Request request, bool create, std::function<void(Request, QByteArray)> continuation) {
     const QPointer<GroupSessionStore> guard(this);
-    m_keys->read(masterKey, [guard, request, create, continuation](Result result) mutable {
+    requestSession(m_keys, [](SessionStore &store, Completion done) { store.read(masterKey, std::move(done)); },
+                   [guard, request, create, continuation](Result result) mutable {
         if (!guard) return;
         if (result.error == Error::None && result.data.size() == 32) { continuation(std::move(request), result.data); return; }
         if (result.error != Error::Missing || !create) { guard->fail("The Society group encryption key is unavailable."); guard->finish(std::move(request), {Error::Unavailable, {}}); return; }
@@ -302,7 +343,8 @@ void GroupSessionStore::withKey(Request request, bool create, std::function<void
         for (int index = 0; index < 32; index += 4) {
             const auto random = QRandomGenerator::system()->generate(); memcpy(key.data() + index, &random, 4);
         }
-        guard->m_keys->write(masterKey, key, [guard, request, key, continuation](Result saved) mutable {
+        requestSession(guard->m_keys, [&](SessionStore &store, Completion done) { store.write(masterKey, key, std::move(done)); },
+                       [guard, request, key, continuation](Result saved) mutable {
             if (!guard) return;
             if (saved.error != Error::None) { guard->fail("The Society group encryption key could not be saved."); guard->finish(std::move(request), {Error::Unavailable, {}}); return; }
             continuation(std::move(request), key);
@@ -323,7 +365,8 @@ void GroupSessionStore::store(Request request, const QByteArray &key, bool migra
     m_ownedRevisions.insert(request.key, contentRevision(request.key, request.generation, record));
     if (migrating && m_legacy) {
         const QPointer<GroupSessionStore> guard(this);
-        m_legacy->remove(request.key, [guard, request](Result) mutable {
+        requestSession(m_legacy, [&](SessionStore &store, Completion done) { store.remove(request.key, std::move(done)); },
+                       [guard, request](Result) mutable {
             if (guard) { const auto data = request.data; guard->finish(std::move(request), {Error::None, data}); }
         });
     } else finish(std::move(request), {});
@@ -332,6 +375,6 @@ void GroupSessionStore::finish(Request request, Result result) {
     m_lock.reset();
     if (request.revision != m_revisions.value(request.key) || request.generation != generation(request.key)) result = {Error::Missing, {}};
     const QPointer<GroupSessionStore> guard(this);
-    request.completion(std::move(result));
+    notifySession(request.completion, std::move(result));
     if (guard) QTimer::singleShot(0, this, [this] { next(); });
 }
