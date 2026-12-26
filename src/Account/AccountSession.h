@@ -10,6 +10,8 @@
 #include <QElapsedTimer>
 #include <QTimer>
 
+namespace iisacc::accounts::network { class BoundedReply; }
+
 // One account session for the application. UI and device transport borrow it.
 class IISOCIETYHELPER_EXPORT AccountSession : public QObject {
     Q_OBJECT
@@ -103,7 +105,9 @@ private:
     void clearPairingCredentials();
     QNetworkAccessManager m_network;
     iisacc::accounts::AccountManager m_manager;
-    QPointer<QNetworkReply> m_pairingReply;
+    // The session owns this one-shot consumer. It retires the borrowed
+    // transport before publishing a result, cancellation or timeout.
+    QPointer<iisacc::accounts::network::BoundedReply> m_pairingReply;
     QJsonObject m_pairingCredentials;
     QJsonObject m_serverConfiguration;
     QJsonObject m_hostConnection;

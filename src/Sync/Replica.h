@@ -7,6 +7,7 @@
 #include <atomic>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <stop_token>
 
 namespace iiSocietyHelper::Sync {
@@ -124,6 +125,11 @@ private:
     // the receive cursor nor the public filesystem. Call on the owning thread.
     bool verifyHostChanges(const QString &peer, qint64 after, qint64 through,
                            const QList<QJsonObject> &received);
+    // Confirm a bounded prefix of unchanged, already resident proposals. No
+    // payload writes or cursor changes. Zero resumes the ordinary merge path,
+    // nullopt rolls the group back and leaves the cursor retryable.
+    std::optional<qsizetype> confirmMatchingFiles(const QString &peer,
+        const QList<QJsonObject> &received, qsizetype first);
     class Private;
     std::unique_ptr<Private> d;
 };

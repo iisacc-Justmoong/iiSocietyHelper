@@ -57,7 +57,7 @@ public:
         // authorize creation, which is unsafe after an interrupted read.
         auto deliver = [done = std::move(done)](Result value) {
             try { if (done) done(std::move(value)); }
-            catch (...) { qWarning("Society group key notification failed"); }
+            catch (...) { /* No retries or writes to the application's log sink. */ }
         };
         auto *watcher = new QFutureWatcher<Result>(this);
         connect(watcher, &QFutureWatcher<Result>::finished, this, [watcher, deliver] {
@@ -80,7 +80,8 @@ public:
 #endif
         CFTypeRef value = nullptr;
         const auto status = SecItemCopyMatching((__bridge CFDictionaryRef)q, &value);
-        if (status != errSecSuccess && status != errSecItemNotFound) qWarning("Society group key read failed: %d", int(status));
+        // Report through the typed result only. The host may not own a
+        // connected stderr and an unavailable key must not be recreated.
         NSData *data = CFBridgingRelease(value);
         return {status == errSecSuccess ? Error::None : status == errSecItemNotFound ? Error::Missing : Error::Unavailable,
             status == errSecSuccess ? QByteArray(static_cast<const char *>(data.bytes), data.length) : QByteArray()};
@@ -103,7 +104,6 @@ public:
                     const auto existing = readQuery(q);
                     return Result{existing.error == Error::None && existing.data == data ? Error::None : Error::Unavailable, {}};
                 }
-                if (status != errSecSuccess) qWarning("Society group key write failed: %d", int(status));
                 return Result{status == errSecSuccess ? Error::None : Error::Unavailable, {}};
             }
         }, std::move(done));

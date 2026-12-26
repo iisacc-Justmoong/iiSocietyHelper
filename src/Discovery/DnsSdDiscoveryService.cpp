@@ -3,6 +3,7 @@
 // that might otherwise introduce the older Winsock declarations.
 #include <winsock2.h>
 #endif
+#include "../Core/Diagnostic.h"
 #include <iiSocietyHelper/DiscoveryService.h>
 #include <iiWebServer.h>
 #include "DnsSdDiscoveryService.h"
@@ -19,7 +20,8 @@
 namespace {
 constexpr char serviceType[] = "_society-pair._udp";
 void trace(const QString &message) {
-    if (qEnvironmentVariableIntValue("SOCIETY_DISCOVERY_TRACE") == 1) qInfo().noquote() << "Society DNS-SD:" << message;
+    if (qEnvironmentVariableIntValue("SOCIETY_DISCOVERY_TRACE") == 1)
+        (void)iiSocietyHelper::detail::deliverDiagnostic(stderr, [&] { qInfo().noquote() << "Society DNS-SD:" << message; });
 }
 class DnsSdService final : public DiscoveryService {
     struct Operation : QObject {

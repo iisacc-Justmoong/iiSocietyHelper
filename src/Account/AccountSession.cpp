@@ -1,3 +1,6 @@
+#include "../Core/Diagnostic.h"
+#include "../Storage/SessionRequest.h"
+#include <iiAccountManager/BoundedReply.h>
 #include <iiAccountManager/GraphQL.h>
 #include <iiSocietyHelper/AccountSession.h>
 #include <iiSocietyHelper/DeviceInfo.h>
@@ -18,8 +21,20 @@
 #include <iiWebServer.h>
 
 using iisacc::accounts::AccountManager;
+using iiSocietyHelper::detail::requestSession;
 
 namespace {
+// Notifications run synchronously on the account thread. A failing observer
+// consumes only its delivery. Return the lifetime separately so callers can
+// finish the transition without touching an owner released by a receiver.
+bool notifySessionObserver(AccountSession *owner, void (AccountSession::*signal)()) noexcept {
+    if (!owner) return false;
+    const QPointer<AccountSession> guard(owner);
+    try { (owner->*signal)(); }
+    catch (...) { /* Do not call the failed observer again or log on its behalf. */ }
+    return !guard.isNull();
+}
+
 // Account discovery is deliberately bounded: an outage must not create a
 // request storm, while changes to the managed relay eventually reach peers.
 constexpr int ManagedRelayRetryMs = 60 * 1000;
@@ -56,7 +71,11 @@ AccountSession::AccountSession(const QUrl &serviceUrl, QObject *parent)
     connect(&m_pairingExpiry, &QTimer::timeout, this, [this] {
         if (validPairingCredentials(m_pairingCredentials)) { schedulePairingExpiry(); return; }
         m_pairingCredentials = {}; m_pairingRequestBlocked = false;
-        persistPairingState(); emit pairingCredentialsChanged(); emit pairingCredentialsRequired();
+        const QPointer<AccountSession> guard(this);
+        persistPairingState();
+        if (notifySessionObserver(guard, &AccountSession::pairingCredentialsChanged)
+            && signedIn() && !m_pairingSessionEnding)
+            notifySessionObserver(this, &AccountSession::pairingCredentialsRequired);
     });
     m_managedRelayDiscoveryTimer.setParent(this);
     m_managedRelayDiscoveryTimer.setObjectName(QStringLiteral("AccountSession.managedRelayDiscovery"));
@@ -76,12 +95,15 @@ AccountSession::AccountSession(const QUrl &serviceUrl, QObject *parent)
         m_managedRelayDiscoveryTimer.start(ManagedRelayRetryMs);
         requestPairingCredentials();
     });
-    connect(m_manager.account(), &iisacc::accounts::Account::changed, this, &AccountSession::changed);
-    connect(&m_manager, &AccountManager::loadingChanged, this, [this] {
-        retryPendingPairing(); emit changed();
-        if (!busy()) QTimer::singleShot(0, this, &AccountSession::verifyManagedRelaySession);
-    });
-    connect(&m_manager, &AccountManager::errorChanged, this, &AccountSession::changed);
+    const auto announce = [this] { notifySessionObserver(this, &AccountSession::changed); };
+    const auto loadingChanged = [this] {
+        retryPendingPairing();
+        if (notifySessionObserver(this, &AccountSession::changed) && !busy())
+            QTimer::singleShot(0, this, &AccountSession::verifyManagedRelaySession);
+    };
+    connect(m_manager.account(), &iisacc::accounts::Account::changed, this, announce);
+    connect(&m_manager, &AccountManager::loadingChanged, this, loadingChanged);
+    connect(&m_manager, &AccountManager::errorChanged, this, announce);
     connect(&m_manager, &AccountManager::authenticatedChanged, this, [this] {
         if (signedIn()) m_pairingSessionEnding = false;
         else {
@@ -89,21 +111,23 @@ AccountSession::AccountSession(const QUrl &serviceUrl, QObject *parent)
             m_hostConnection = {};
             m_verifiedThisRun = false; m_managedRelayDiscoveryChecked = false; m_managedRelayDiscoveryAge.invalidate();
             m_managedRelayVerificationRequested = false;
-            m_managedRelayDiscoveryTimer.stop(); clearPairingCredentials();
+            m_managedRelayDiscoveryTimer.stop();
             ++m_pairingRevision; m_pairingLoadedSession.clear(); m_pairingLoading = false; m_pairingRequestPending = false; m_rememberedPeers = {};
+            const QPointer<AccountSession> guard(this);
+            clearPairingCredentials();
+            if (!guard) return;
         }
-        emit changed();
-        if (signedIn()) QTimer::singleShot(0, this, &AccountSession::verifyManagedRelaySession);
+        if (notifySessionObserver(this, &AccountSession::changed) && signedIn())
+            QTimer::singleShot(0, this, &AccountSession::verifyManagedRelaySession);
     });
-    connect(&m_manager, &AccountManager::loginSessionChanged, this, &AccountSession::changed);
-    connect(&m_manager, &AccountManager::loginChallengeChanged, this, &AccountSession::changed);
+    connect(&m_manager, &AccountManager::loginSessionChanged, this, announce);
+    connect(&m_manager, &AccountManager::loginChallengeChanged, this, announce);
     connect(&m_manager, &AccountManager::sessionEnding, this, &AccountSession::discardPairingState);
-    connect(&m_manager, &AccountManager::sessionEnding, this, &AccountSession::sessionEnding);
-    connect(&m_manager, &AccountManager::restoringSessionChanged, this, [this] {
-        retryPendingPairing(); emit changed();
-        if (!busy()) QTimer::singleShot(0, this, &AccountSession::verifyManagedRelaySession);
+    connect(&m_manager, &AccountManager::sessionEnding, this, [this] {
+        notifySessionObserver(this, &AccountSession::sessionEnding);
     });
-    connect(&m_manager, &AccountManager::sessionStorageErrorChanged, this, &AccountSession::changed);
+    connect(&m_manager, &AccountManager::restoringSessionChanged, this, loadingChanged);
+    connect(&m_manager, &AccountManager::sessionStorageErrorChanged, this, announce);
     connect(&m_manager, &AccountManager::sessionVerified, this, [this] {
         m_verifiedThisRun = true; m_managedRelayVerificationRequested = false; m_pairingRequestBlocked = false;
         if (m_managedRelayDiscoveryEnabled && m_managedRelayDiscoveryChecked) {
@@ -119,20 +143,27 @@ AccountSession::AccountSession(const QUrl &serviceUrl, QObject *parent)
         }
         if (m_managedRelayDiscoveryEnabled && !m_managedRelayDiscoveryTimer.isActive())
             m_managedRelayDiscoveryTimer.start(ManagedRelayRetryMs);
+        const QPointer<AccountSession> guard(this);
+        const auto binding = m_manager.sessionBinding();
         persistPairingState();
-        emit pairingCredentialsRequired();
-        if (m_managedRelayDiscoveryEnabled) requestPairingCredentials();
+        if (!guard || !m_manager.matchesSessionBinding(binding)) return;
+        if (notifySessionObserver(this, &AccountSession::pairingCredentialsRequired)
+            && m_managedRelayDiscoveryEnabled && m_manager.matchesSessionBinding(binding))
+            requestPairingCredentials();
     });
     connect(&m_manager, &AccountManager::loaded, this, [this] {
-        if (signedIn()) emit pairingCredentialsRequired();
+        if (signedIn() && !notifySessionObserver(this, &AccountSession::pairingCredentialsRequired)) return;
         QTimer::singleShot(0, this, &AccountSession::verifyManagedRelaySession);
     });
-    connect(this, &AccountSession::changed, this, &AccountSession::rememberedDevicesChanged);
+    connect(this, &AccountSession::changed, this, [this] {
+        notifySessionObserver(this, &AccountSession::rememberedDevicesChanged);
+    });
     connect(this, &AccountSession::changed, this, [this] {
         if (!signedIn() || m_pairingSessionEnding) return;
+        const QPointer<AccountSession> guard(this);
         if (!m_pairingCredentials.isEmpty() && !m_manager.acceptsSessionCredential(m_pairingCredentials.toVariantMap()))
             clearPairingCredentials();
-        restorePairingState();
+        if (guard) restorePairingState();
     });
 }
 
@@ -150,11 +181,14 @@ void AccountSession::restoreCachedAccount() {
     const QPointer<AccountSession> guard(this);
     // Only the SDK interprets this legacy account record. New account snapshots
     // are owned by the SDK in a separate record of the same encrypted group store.
-    m_stateStore->read(pairingStateKey(), [guard, revision](iisacc::accounts::SessionStore::Result result) {
+    requestSession(m_stateStore, [key = pairingStateKey()](auto &store, auto done) {
+        store.read(key, std::move(done));
+    }, [guard, revision](iisacc::accounts::SessionStore::Result result) {
         if (!guard || revision != guard->m_pairingRevision || guard->busy() || guard->signedIn()) return;
         if (result.error == iisacc::accounts::SessionStore::Error::None
             && guard->m_manager.restoreSessionFromCache(result.data)) return;
-        guard->m_manager.restoreSession();
+        if (guard && revision == guard->m_pairingRevision && !guard->busy() && !guard->signedIn())
+            guard->m_manager.restoreSession();
     });
 }
 QString AccountSession::pairingStateKey() const {
@@ -196,7 +230,9 @@ void AccountSession::restorePairingState() {
     m_pairingLoadedSession = session; m_pairingLoading = true;
     const auto revision = ++m_pairingRevision;
     const QPointer<AccountSession> guard(this);
-    m_stateStore->read(pairingStateKey(), [guard, session, revision](iisacc::accounts::SessionStore::Result result) {
+    requestSession(m_stateStore, [key = pairingStateKey()](auto &store, auto done) {
+        store.read(key, std::move(done));
+    }, [guard, session, revision](iisacc::accounts::SessionStore::Result result) {
         if (!guard || revision != guard->m_pairingRevision || !guard->signedIn()
             || guard->m_manager.loginSession().value("id").toString() != session) return;
         auto *self = guard.data();
@@ -205,7 +241,8 @@ void AccountSession::restorePairingState() {
             self->m_pairingRestoreRetryAt = QDateTime::currentDateTimeUtc().addSecs(30);
             self->m_pairingStorageError = tr("Saved pairing information could not be read. Unlock this device and try again.");
             QTimer::singleShot(30050, self, &AccountSession::restorePairingState);
-            emit self->changed(); return;
+            notifySessionObserver(self, &AccountSession::changed);
+            return;
         }
         self->m_pairingLoading = false; self->m_pairingRestoreRetryAt = {};
         const auto record = QJsonDocument::fromJson(result.data).object();
@@ -230,9 +267,16 @@ void AccountSession::restorePairingState() {
             self->schedulePairingExpiry();
         }
         self->m_pairingStorageError.clear();
+        const auto current = [&] {
+            return guard && !guard->m_pairingSessionEnding && guard->signedIn()
+                && guard->m_manager.loginSession().value("id").toString() == session;
+        };
         if (valid && record.value("schemaVersion").toInt() < 3) self->persistPairingState();
+        if (!current()) return;
         self->retryPendingPairing();
-        emit self->pairingStateRestored(); emit self->pairingCredentialsChanged(); emit self->changed();
+        if (!notifySessionObserver(self, &AccountSession::pairingStateRestored) || !current()) return;
+        if (notifySessionObserver(self, &AccountSession::pairingCredentialsChanged) && current())
+            notifySessionObserver(self, &AccountSession::changed);
     });
 }
 void AccountSession::persistPairingState() {
@@ -243,23 +287,30 @@ void AccountSession::persistPairingState() {
         {"hostConnection", m_hostConnection}};
     const auto revision = ++m_pairingRevision;
     const QPointer<AccountSession> guard(this);
-    m_stateStore->write(pairingStateKey(), QJsonDocument(record).toJson(QJsonDocument::Compact), [guard, revision](iisacc::accounts::SessionStore::Result result) {
+    requestSession(m_stateStore, [key = pairingStateKey(), &record](auto &store, auto done) {
+        store.write(key, QJsonDocument(record).toJson(QJsonDocument::Compact), std::move(done));
+    }, [guard, revision](iisacc::accounts::SessionStore::Result result) {
         if (!guard || revision != guard->m_pairingRevision) return;
         guard->m_pairingStorageError = result.error == iisacc::accounts::SessionStore::Error::None ? QString()
             : tr("Pairing works for this run, but its group-container state could not be saved.");
-        emit guard->changed();
+        notifySessionObserver(guard, &AccountSession::changed);
     });
 }
 void AccountSession::discardPairingState() {
     m_pairingSessionEnding = true;
     m_managedRelayDiscoveryTimer.stop(); m_managedRelayDiscoveryChecked = false; m_managedRelayDiscoveryAge.invalidate();
-    clearPairingCredentials(); ++m_pairingRevision;
+    const auto revision = ++m_pairingRevision;
     m_pairingLoadedSession.clear(); m_pairingStorageError.clear(); m_pairingRestoreRetryAt = {};
     m_pairingLoading = false; m_pairingRequestPending = false; m_rememberedPeers = {}; m_automaticPairingEnabled = true;
     m_serverConfiguration = {};
     m_hostConnection = {};
     m_verifiedThisRun = false;
-    if (m_stateStore) m_stateStore->remove(pairingStateKey(), [](auto) {});
+    const QPointer<AccountSession> guard(this);
+    clearPairingCredentials();
+    if (!guard || revision != m_pairingRevision || !m_pairingSessionEnding || !m_stateStore) return;
+    requestSession(m_stateStore, [key = pairingStateKey()](auto &store, auto done) {
+        store.remove(key, std::move(done));
+    }, [](auto) {});
 }
 void AccountSession::setAutomaticPairingEnabled(bool enabled) {
     if (m_automaticPairingEnabled == enabled) return;
@@ -277,8 +328,9 @@ void AccountSession::rememberPairedDevice(const QString &id, const QString &name
     while (m_rememberedPeers.size() >= 128) m_rememberedPeers.removeAt(0);
     m_rememberedPeers.append(QJsonObject{{"id", id}, {"name", name.left(128)}, {"kind", kind.left(32)},
         {"lastPairedAt", QDateTime::currentDateTimeUtc().toString(Qt::ISODate)}});
+    const QPointer<AccountSession> guard(this);
     persistPairingState();
-    emit rememberedDevicesChanged();
+    notifySessionObserver(guard, &AccountSession::rememberedDevicesChanged);
 }
 QJsonObject AccountSession::savedHostConnection() const {
     const auto drive = m_manager.account()->societyContainerDrive();
@@ -307,14 +359,14 @@ bool AccountSession::rememberHostConnection(const QString &host, const QString &
 }
 
 void AccountSession::clearPairingCredentials() {
-    if (m_pairingReply) {
-        auto *reply = m_pairingReply.data(); m_pairingReply = nullptr;
-        reply->disconnect(this); reply->abort(); reply->deleteLater();
-    }
+    const auto reply = std::exchange(m_pairingReply, {});
+    const bool changed = !m_pairingCredentials.isEmpty();
+    m_pairingCredentials = {};
     m_pairingExpiry.stop(); m_pairingRequestBlocked = false;
     m_managedRelayDiscoveryChecked = false; m_managedRelayDiscoveryAge.invalidate();
-    if (m_pairingCredentials.isEmpty()) return;
-    m_pairingCredentials = {}; emit pairingCredentialsChanged();
+    const QPointer<AccountSession> guard(this);
+    if (reply) reply->cancel();
+    if (changed) notifySessionObserver(guard, &AccountSession::pairingCredentialsChanged);
 }
 
 void AccountSession::requestPairingCredentials() {
@@ -327,7 +379,8 @@ void AccountSession::requestPairingCredentials() {
         m_managedRelayDiscoveryTimer.start(ManagedRelayRetryMs);
     const auto service = m_manager.serviceUrl();
     if (service.scheme() != "https" && !(service.scheme() == "http" && QHostAddress(service.host()).isLoopback())) return;
-    const auto session = m_manager.loginSession().value("id").toString();
+    const auto binding = m_manager.sessionBinding();
+    const QPointer<AccountSession> guard(this);
     auto device = m_manager.deviceInfo(); device.insert("pairingVersion", 2);
     // The account manager owns authenticated server transport and checks the
     // current session binding and origin before admitting the request.
@@ -335,35 +388,53 @@ void AccountSession::requestPairingCredentials() {
         iisacc::accounts::graphql::appSessionRequest(QJsonObject{{"intent", "pairing"},
             {"device", QJsonObject::fromVariantMap(device)}}));
     if (!reply) return;
+    if (!guard || m_pairingSessionEnding || m_pairingReply || !m_manager.matchesSessionBinding(binding)) {
+        iisacc::accounts::network::retireReply(reply, nullptr);
+        return;
+    }
     m_pairingRequestBlocked = true;
-    m_pairingReply = reply;
-    QTimer::singleShot(10000, reply, [reply] { if (!reply->isFinished()) reply->abort(); });
-    connect(reply, &QNetworkReply::readyRead, this, [reply] { if (reply->bytesAvailable() > 8192) reply->abort(); });
-    connect(reply, &QNetworkReply::finished, this, [this, reply, session, device] {
-        m_pairingReply = nullptr; reply->deleteLater();
+    // Retire the transport before publishing results. A destroyed, timed out
+    // or truncated response cannot pass partial JSON to the account manager.
+    using iisacc::accounts::network::ReplyData;
+    m_pairingReply = new iisacc::accounts::network::BoundedReply(this, reply, 8192, 10000,
+        [this, guard, binding](ReplyData response) {
+        m_pairingReply = nullptr;
         QTimer::singleShot(0, this, &AccountSession::verifyManagedRelaySession);
-        if (!signedIn() || m_manager.loginSession().value("id").toString() != session) return;
-        const auto httpStatus = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+        if (m_pairingSessionEnding || !m_manager.matchesSessionBinding(binding)) {
+            m_pairingRequestBlocked = false;
+            return;
+        }
 #ifdef SOCIETY_GROUP_STATE_RUNTIME_PROBE
-        qInfo("Society pairing response status=%d networkError=%d", httpStatus, int(reply->error()));
+        (void)iiSocietyHelper::detail::deliverDiagnostic(stderr, [&] {
+            qInfo("Society pairing response status=%d networkError=%d", response.status, int(response.error));
+        });
+        if (!guard || m_pairingSessionEnding || !m_manager.matchesSessionBinding(binding)) return;
 #endif
-        if (reply->bytesAvailable() > 8192) { persistPairingState(); return; }
-        const auto decoded = iisacc::accounts::graphql::decode(reply->readAll(), "appSession", httpStatus);
+        if (response.failure != ReplyData::Failure::none) { persistPairingState(); return; }
+        const auto decoded = iisacc::accounts::graphql::decode(response.body, "appSession", response.status);
         const auto status = decoded.status;
         const auto body = decoded.body;
-        if (m_manager.handleSessionResponse(status, body, session)) return;
-        if (!decoded.valid || reply->error() != QNetworkReply::NoError || status != 200) { persistPairingState(); return; }
+        if (m_manager.handleSessionResponse(status, body, binding.value("sessionId").toString())) return;
+        if (!guard || m_pairingSessionEnding || !m_manager.matchesSessionBinding(binding)) return;
+        if (!decoded.valid || response.error != QNetworkReply::NoError || status != 200) { persistPairingState(); return; }
         const auto proof = QJsonDocument::fromJson(body).object().value("pairing").toObject();
 #ifdef SOCIETY_GROUP_STATE_RUNTIME_PROBE
-        qInfo("Society pairing metadata version=%d seeds=%lld valid=%d", proof.value("version").toInt(1),
-            qlonglong(proof.value("seeds").toObject().size()), validPairingCredentials(proof));
+        (void)iiSocietyHelper::detail::deliverDiagnostic(stderr, [&] {
+            qInfo("Society pairing metadata version=%d seeds=%lld valid=%d", proof.value("version").toInt(1),
+                qlonglong(proof.value("seeds").toObject().size()), validPairingCredentials(proof));
+        });
+        if (!guard || m_pairingSessionEnding || !m_manager.matchesSessionBinding(binding)) return;
 #endif
         if (!validPairingCredentials(proof)) { persistPairingState(); return; }
         m_pairingRequestBlocked = proof.value("version").toInt(1) == 1;
         m_managedRelayDiscoveryChecked = true; m_managedRelayDiscoveryAge.start();
         if (m_managedRelayDiscoveryEnabled && m_verifiedThisRun && !m_pairingSessionEnding)
             m_managedRelayDiscoveryTimer.start(ManagedRelayRefreshMs);
-        m_pairingCredentials = proof; schedulePairingExpiry(); persistPairingState(); emit pairingCredentialsChanged();
+        m_pairingCredentials = proof;
+        schedulePairingExpiry();
+        persistPairingState();
+        if (guard && !m_pairingSessionEnding && m_manager.matchesSessionBinding(binding))
+            notifySessionObserver(this, &AccountSession::pairingCredentialsChanged);
     });
 }
 

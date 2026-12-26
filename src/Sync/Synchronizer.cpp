@@ -1,3 +1,4 @@
+#include "../Core/Diagnostic.h"
 #include <QtCore/QSet>
 #include "Synchronizer.h"
 #include <QJsonArray>
@@ -48,7 +49,8 @@ public:
     StatusSource status;
     QJsonObject snapshot;
     bool snapshotAcknowledged = false;
-    bool active = false; quint64 generation = 0;
+    bool active = false, retiring = false;
+    quint64 generation = 0, callbackFailures = 0;
     ContentPolicy policy = ContentPolicy::FullReplica;
     bool mergeInitialLocalFiles = false;
     QStringList requested, photoIdentities;
@@ -92,6 +94,24 @@ public:
     static bool isCurrentRun(const QPointer<Synchronizer> &owner, quint64 revision) {
         return owner && owner->d->active && owner->d->generation == revision;
     }
+    // Advisory notifications carry an already determined result. A receiver
+    // may delete the sender before throwing, so only a live handle may record it.
+    template<class Notify>
+    void observe(Notify &&notify) const noexcept {
+        const QPointer<Synchronizer> owner(q);
+        try { notify(); }
+        catch (...) { if (owner) ++owner->d->callbackFailures; }
+    }
+    // A failing continuation invalidates only its own run. The user can
+    // synchronously cancel, restart or destroy us inside any direct receiver.
+    template<class Action>
+    static void step(const QPointer<Synchronizer> &owner, quint64 revision, Action &&action) {
+        if (!isCurrentRun(owner, revision)) return;
+        try { action(); }
+        catch (...) {
+            if (isCurrentRun(owner, revision)) owner->d->finish(false, QStringLiteral("sync_step_failed"));
+        }
+    }
     void armRequestDeadline() {
         if (!active || requests.isEmpty()) { timeout.stop(); return; }
         qint64 earliest = (std::numeric_limits<qint64>::max)();
@@ -124,7 +144,7 @@ public:
         classificationAttempts.clear(); reboundClassifications.clear();
         classificationCandidates.clear(); timeout.stop();
         status.publish(ok ? StatusCode::Complete : error == "cancelled" ? StatusCode::Cancelled : StatusCode::Failed);
-        emit q->finished(peer, ok, error);
+        observe([&] { emit q->finished(peer, ok, error); });
     }
     void acknowledgeSnapshot(std::function<void()> done) {
         send({{"action", "snapshot.complete"}, {"manifest", manifestId}, {"snapshot", snapshot.value("id")}}, [this, done = std::move(done)](const auto &response) {
@@ -164,8 +184,16 @@ public:
         if (!active) return;
         const auto revision = generation; QPointer<Synchronizer> guard(q);
         QTimer::singleShot(0, q, [guard, revision, id] {
-            if (guard && guard->d->active && guard->d->generation == revision && guard->d->requests.contains(id))
+            if (!Private::isCurrentRun(guard, revision) || !guard->d->requests.contains(id)) return;
+            try {
                 emit guard->requestReady(id, guard->d->peer, guard->d->requests.value(id)->envelope);
+            } catch (...) {
+                if (guard) ++guard->d->callbackFailures;
+                // A receiver may have delivered a reply and then thrown. Do
+                // not reject its successor or replay an acknowledged write.
+                if (Private::isCurrentRun(guard, revision) && guard->d->requests.contains(id))
+                    guard->d->finish(false, QStringLiteral("sync_request_callback_failed"));
+            }
         });
     }
     void send(QJsonObject message, std::function<void(QJsonObject)> done) {
@@ -211,13 +239,13 @@ public:
             const QPointer<Synchronizer> guard(q); const auto revision = generation;
             const auto binding = store->binding();
             if (!store->errorString().isEmpty()) { finish(false, store->errorString()); return; }
-            emit q->mirrorChanged(binding);
+            observe([&] { emit q->mirrorChanged(binding); });
             if (!Private::isCurrentRun(guard, revision)) return;
             if (!store->prepareInitialLocalFiles()) { finish(false, store->errorString()); return; }
             const auto initial = bootstrapState();
             if (!initial) return;
             if (!*initial) {
-                emit q->hostValidated(peer);
+                observe([&] { emit q->hostValidated(peer); });
                 if (!Private::isCurrentRun(guard, revision)) return;
             }
             inlineBytes=qBound(qint64(0),qint64(r.value("inlineBytes").toInt()),Replica::InlineBytes);
@@ -599,15 +627,27 @@ public:
                 const QPointer<Synchronizer> guard(q); const auto revision = generation;
                 const auto binding = store->binding();
                 if (!store->errorString().isEmpty()) { finish(false, store->errorString()); return; }
-                emit q->mirrorChanged(binding);
+                observe([&] { emit q->mirrorChanged(binding); });
                 if (!Private::isCurrentRun(guard, revision)) return;
-                emit q->hostValidated(peer);
+                observe([&] { emit q->hostValidated(peer); });
                 if (!Private::isCurrentRun(guard, revision)) return;
             }
             if (!store->scan()) { finish(false, store->errorString()); return; }
             submitClassificationDraft([this] {
                 announceLocal([this] { entries = outgoing; through = pushThrough; index = 0; order(entries); pushNext(); });
             });return;
+        }
+        // Metadata-first consumers still need the per-item request and photo
+        // notifications. A full replica can retire a group of identical local
+        // proposals without requesting bytes or publishing progress twice.
+        if (policy == ContentPolicy::FullReplica && index + 1 < entries.size()) {
+            const auto confirmed = store->confirmMatchingFiles(peer, entries, index);
+            if (!confirmed) { finish(false, store->errorString()); return; }
+            if (*confirmed) {
+                index += *confirmed;
+                schedule([this] { pullNext(); });
+                return;
+            }
         }
         current = entries[index];
         const auto currentPath=current.value("path").toString();
@@ -647,7 +687,9 @@ public:
     }
     void schedule(std::function<void()> action) {
         const auto revision = generation; QPointer<Synchronizer> guard(q);
-        QTimer::singleShot(0, q, [guard, revision, action = std::move(action)] { if (guard && guard->d->active && revision == guard->d->generation) action(); });
+        QTimer::singleShot(0, q, [guard, revision, action = std::move(action)] {
+            Private::step(guard, revision, action);
+        });
     }
     bool refreshBetweenChunks() {
         if (!transferSlice.isValid()) transferSlice.start();
@@ -704,7 +746,7 @@ public:
                     if (!accepted(store->handle(peer, {{"action", "chunk"}, {"entry", current}, {"offset", QString::number(offset)}, {"data", chunk.value("data")}}))) return;
                     offset += qMin(Replica::ChunkBytes, size - offset); transferredInSlice = true;
                     const QPointer<Synchronizer> guard(q); const auto revision = generation;
-                    emit q->progress(current.value("path").toString(), offset, size);
+                    observe([&] { emit q->progress(current.value("path").toString(), offset, size); });
                     if (!Private::isCurrentRun(guard, revision)) return;
                 }
                 if (active && !pendingChunks) schedule([this] { pullChunk(); });
@@ -747,7 +789,7 @@ public:
                 if (inlined && size > 0) {
                     transferredInSlice = true;
                     const QPointer<Synchronizer> guard(q); const auto revision = generation;
-                    emit q->progress(current.value("path").toString(), size, size);
+                    observe([&] { emit q->progress(current.value("path").toString(), size, size); });
                     if (!Private::isCurrentRun(guard, revision)) return;
                 }
                 ++index;pushNext();return;
@@ -779,7 +821,7 @@ public:
                 while (active && acknowledgedChunks.contains(offset)) {
                     offset = acknowledgedChunks.take(offset); transferredInSlice = true;
                     const QPointer<Synchronizer> guard(q); const auto revision = generation;
-                    emit q->progress(current.value("path").toString(), offset, size);
+                    observe([&] { emit q->progress(current.value("path").toString(), offset, size); });
                     if (!Private::isCurrentRun(guard, revision)) return;
                 }
                 if (active && !pendingChunks) schedule([this] { pushChunk(); });
@@ -788,8 +830,9 @@ public:
     }
 };
 Synchronizer::Synchronizer(Replica *replica, QObject *parent) : QObject(parent), d(std::make_unique<Private>(this, replica)) {}
-Synchronizer::~Synchronizer() { stop(); }
+Synchronizer::~Synchronizer() { d->retiring = true; stop(); }
 bool Synchronizer::busy() const { return d->active; }
+quint64 Synchronizer::callbackFailureCount() const noexcept { return d->callbackFailures; }
 Status &Synchronizer::status() { return d->status.status(); }
 bool Synchronizer::setContentPolicy(ContentPolicy policy) {
     if (d->active) return false;
@@ -804,7 +847,7 @@ bool Synchronizer::setTransferWindow(int chunks) {
     d->configuredWindow = chunks; return true;
 }
 bool Synchronizer::start(const QString &peer) {
-    if (d->active || !d->store || !d->store->isOpen() || peer.isEmpty()) return false;
+    if (d->retiring || d->active || !d->store || !d->store->isOpen() || peer.isEmpty()) return false;
     d->active = true; ++d->generation; d->peer = peer; d->entries.clear();
     d->snapshot = {}; d->snapshotAcknowledged = false; d->status.publish(StatusCode::InProgress);
     d->transferSlice.invalidate(); d->transferredInSlice = false;
@@ -813,7 +856,10 @@ bool Synchronizer::start(const QString &peer) {
     d->pulled = 0; d->pushed = 0; d->advertisedHead = 0; d->advertisedRevision.clear(); d->describe(); return true;
 }
 void Synchronizer::setExpectedHost(QString host, QString container) {
-    stop(); d->expectedHost = std::move(host); d->expectedContainer = std::move(container);
+    const QPointer<Synchronizer> guard(this);
+    stop();
+    if (!guard || guard->d->active) return;
+    d->expectedHost = std::move(host); d->expectedContainer = std::move(container);
 }
 void Synchronizer::stop() { if (d->active) d->finish(false, "cancelled"); }
 void Synchronizer::receive(const QString &requestId, const QJsonObject &response) {
@@ -823,13 +869,23 @@ void Synchronizer::receive(const QString &requestId, const QJsonObject &response
     if (response.value("pending").toBool()) {
         const auto revision = d->generation; QPointer<Synchronizer> guard(this);
         const auto delay = request->pollDelay; request->pollDelay = qMin(100, delay * 2);
-        QTimer::singleShot(delay, this, [guard, revision, requestId] { if (guard && guard->d->active && guard->d->generation == revision) guard->d->transmit(requestId); }); return;
+        QTimer::singleShot(delay, this, [guard, revision, requestId] {
+            Private::step(guard, revision, [&] { guard->d->transmit(requestId); });
+        }); return;
     }
     if (!response.value("result").isObject()) { d->finish(false, "invalid_sync_response"); return; }
     d->requests.remove(requestId); d->armRequestDeadline();
-    if(qEnvironmentVariableIntValue("SOCIETY_SYNC_TRACE")==1)
-        qInfo("Society sync request action=%s elapsed_ms=%lld",qPrintable(request->envelope.value("message").toObject().value("action").toString()),
-            120000-(request->deadline-d->requestClock.elapsed()));
-    const auto done = std::move(request->callback); if (done) done(response.value("result").toObject());
+    if (qEnvironmentVariableIntValue("SOCIETY_SYNC_TRACE") == 1) {
+        // A custom message sink may stop or replace the active sync inline.
+        const QPointer<Synchronizer> guard(this);
+        const auto revision = d->generation;
+        (void)iiSocietyHelper::detail::deliverDiagnostic(stderr, [&] {
+            qInfo("Society sync request action=%s elapsed_ms=%lld",qPrintable(request->envelope.value("message").toObject().value("action").toString()),
+                120000-(request->deadline-d->requestClock.elapsed()));
+        });
+        if (!guard || revision != d->generation) return;
+    }
+    const auto done = std::move(request->callback);
+    if (done) Private::step(this, d->generation, [&] { done(response.value("result").toObject()); });
 }
 }

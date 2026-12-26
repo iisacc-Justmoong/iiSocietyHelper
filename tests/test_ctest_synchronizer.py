@@ -4,6 +4,8 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
 CASES = (
+    "receiverExceptionsStayWithTheCurrentRequest",
+    "matchingAcknowledgementsRollbackTogether",
     "cancellationFromMirrorNotificationDoesNotValidateHost",
     "cancellationAtBootstrapCompletionDoesNotValidateHost",
     "restartFromHostValidationDoesNotRequestAnOldPage",

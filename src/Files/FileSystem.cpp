@@ -158,6 +158,7 @@ public:
     explicit Private(FileSystem *owner) : q(owner), container(owner),
         callbacks(std::make_shared<detail::CallbackGate>(owner)) {}
     FileSystem *q;
+    detail::Notification notify;
     iiSocietyContainer::Container container;
     QTimer synchronization;
     std::unique_ptr<detail::PresenceWorker> mirrorWorker;
@@ -184,7 +185,7 @@ public:
         if (!synchronization.isActive()) synchronization.start();
         if (!containerState.isEmpty()) {
             containerState.clear();
-            emit q->containerStateChanged();
+            notify(q, [&] { emit q->containerStateChanged(); });
         }
     }
 
@@ -194,7 +195,10 @@ public:
         const auto root = std::filesystem::path(storage->drive().rootPath().toStdU16String());
         const auto id = storage->drive().identifier().toStdString();
         if (root == monitorRoot && id == monitorId) return;
+        const QPointer<FileSystem> guard(q);
+        const auto selectionEpoch = mirrorEpoch;
         stopMonitor();
+        if (!guard || shuttingDown || mirrorEpoch != selectionEpoch) return;
         monitorRoot = root; monitorId = id;
         const auto epoch = monitorEpoch;
         auto *owner = q;
@@ -205,6 +209,7 @@ public:
             const auto json = iiSocietyHelper::Monitoring::toJson(state);
             const auto value = QJsonDocument::fromJson(QByteArray::fromStdString(json)).object().toVariantMap();
             gate->post([owner, epoch, value] {
+                const QPointer<FileSystem> guard(owner);
                 auto &self = *owner->d;
                 if (self.monitorEpoch != epoch) return;
                 const auto previous = self.containerState;
@@ -218,9 +223,11 @@ public:
                 if (value.value("available").toBool() &&
                     (previous.value("revision") != value.value("revision") || previous.value("instanceId") != value.value("instanceId"))) {
                     owner->requestSynchronization();
-                    emit owner->storageChanged();
+                    if (!guard || self.monitorEpoch != epoch) return;
+                    if (!self.notify(owner, [&] { emit owner->storageChanged(); })) return;
                 }
-                emit owner->containerStateChanged();
+                if (self.monitorEpoch == epoch)
+                    self.notify(owner, [&] { emit owner->containerStateChanged(); });
             });
         });
     }
@@ -240,7 +247,7 @@ public:
     {
         if (error == message) return;
         error = message;
-        emit q->errorChanged();
+        notify(q, [&] { emit q->errorChanged(); });
     }
 
     bool ready()
@@ -254,8 +261,9 @@ public:
         // An app may start before Society has selected/created its first drive.
         if (!storage) return q->open(selection);
         if (!storage->drive().isValid()) {
+            const QPointer<FileSystem> guard(q);
             setError(QStringLiteral("The selected Society drive is unavailable or changed. Refresh its selection before accessing files."));
-            emit q->storageChanged();
+            if (guard) notify(q, [&] { emit q->storageChanged(); });
             return false;
         }
         return true;
@@ -282,6 +290,8 @@ FileSystem::FileSystem(Initialization initialization,QObject *parent)
         d->synchronization.start();open();
     }
 }
+quint64 FileSystem::callbackFailureCount() const noexcept { return d->notify.failures; }
+
 FileSystem::~FileSystem() {
     d->intakeCancellation.request_stop();
     ++d->monitorEpoch; ++d->mirrorEpoch;
@@ -314,14 +324,18 @@ bool FileSystem::open(const QString &containerPath)
 {
     if (d->shuttingDown) { setError(QStringLiteral("Society storage is shutting down.")); return false; }
     d->intakeCancellation.request_stop(); d->intakeCancellation = std::stop_source{};
-    ++d->mirrorEpoch;
+    const auto epoch = ++d->mirrorEpoch;
+    const QPointer<FileSystem> guard(this);
+    const auto current = [&] { return guard && !guard->d->shuttingDown && guard->d->mirrorEpoch == epoch; };
     d->selection = containerPath;
 #ifdef Q_OS_ANDROID
     d->remote = !iiSocietyContainer::androidIsStorageOwner();
     if (d->remote) {
         d->stopMonitor();
+        if (!current()) return false;
         d->storage.reset(); d->remoteId.clear(); d->remoteRoot.clear();
         const auto value = d->request(QStringLiteral("open"));
+        if (!current()) return false;
         if (!value.contains("error")) {
             const auto root = value.value("rootPath").toString();
             if (containerPath.isEmpty() || root == containerPath) {
@@ -329,19 +343,24 @@ bool FileSystem::open(const QString &containerPath)
                 d->remoteId = value.value("identifier").toString();
             } else d->setError(QStringLiteral("Android clients use Society's managed storage URI."));
         }
+        if (!current()) return false;
+        const bool available = !d->remoteId.isEmpty();
         synchronize();
-        emit storageChanged();
-        return !d->remoteId.isEmpty();
+        if (guard) d->notify(this, [&] { emit storageChanged(); });
+        return available;
     }
 #endif
     QString error;
     d->storage = SharedStorage::open(d->selection, &error);
     const bool available = d->storage.has_value();
     if (!available) d->stopMonitor();
+    if (!current()) return false;
     d->setError(error);
+    if (!current()) return false;
     d->startMonitor();
+    if (!current()) return false;
     synchronize();
-    emit storageChanged();
+    if (guard && d->mirrorEpoch == epoch + 1) d->notify(this, [&] { emit storageChanged(); });
     return available;
 }
 bool FileSystem::openForApplication(const QString &application) {
@@ -383,7 +402,7 @@ bool FileSystem::adoptStorage(const PreparedStorage &prepared) {
     d->container.synchronize(state->id,state->root,state->aliases,state->available,state->error);
     if(!guard||d->mirrorEpoch!=epoch)return false;
     d->startMonitor();if(!guard||d->mirrorEpoch!=epoch)return false;
-    emit storageChanged();return true;
+    d->notify(this, [&] { emit storageChanged(); });return true;
 }
 bool FileSystem::refresh() { return open(d->selection); }
 bool FileSystem::isAvailable() const {
@@ -530,7 +549,9 @@ bool FileSystem::synchronize() {
     }
 #endif
     const auto epoch = ++d->mirrorEpoch; // Invalidate replies queued before an explicit save/refresh.
-    const auto snapshot = scanMirror(d->storage);
+    MirrorSnapshot snapshot;
+    try { snapshot = scanMirror(d->storage); }
+    catch (...) { snapshot.error = QStringLiteral("Cannot read the selected Society drive."); }
     const QPointer<FileSystem> guard(this);
     d->setError(snapshot.error);
     if (!guard || epoch != d->mirrorEpoch) return false;
@@ -543,7 +564,12 @@ void FileSystem::requestSynchronization()
     if (d->shuttingDown) return;
 #ifdef Q_OS_ANDROID
     // The existing provider adapter owns its Android request context.
-    if (d->remote) { const auto ok = synchronize(); emit synchronizationFinished(ok); return; }
+    if (d->remote) {
+        const QPointer<FileSystem> guard(this);
+        const auto ok = synchronize();
+        if (guard) d->notify(this, [&] { emit synchronizationFinished(ok); });
+        return;
+    }
 #endif
     if (d->mirrorInFlight) { d->mirrorPending = true; return; }
     d->mirrorInFlight = true;
@@ -551,11 +577,12 @@ void FileSystem::requestSynchronization()
     const auto storage = d->storage;
     const auto intakeStop = d->intakeCancellation.get_token();
     const auto callbacks = d->callbacks;
-    if (!d->mirrorWorker) d->mirrorWorker = std::make_unique<detail::PresenceWorker>(detail::PresenceWorker::Shutdown::detachActive);
-    d->mirrorWorker->post([this, callbacks, epoch, storage, intakeStop] {
+    const bool accepted = detail::PresenceWorker::submit(d->mirrorWorker,
+        [this, callbacks, epoch, storage, intakeStop] {
         MirrorSnapshot snapshot;
         try { snapshot = scanMirror(storage); }
         catch (const std::exception &error) { snapshot.error = QString::fromUtf8(error.what()); }
+        catch (...) { snapshot.error = QStringLiteral("Cannot read the selected Society drive."); }
         // Mirror discovery and RAW capture have independent coalesced owners.
         // Switching a selection must not wait for the previous archive.
         callbacks->post([this, callbacks, epoch, storage, intakeStop, snapshot = std::move(snapshot)] {
@@ -567,22 +594,35 @@ void FileSystem::requestSynchronization()
                 if (epoch == d->mirrorEpoch)
                     d->container.synchronize(snapshot.id, snapshot.root, snapshot.aliases, snapshot.available, snapshot.error);
                 if (!guard) return;
-                if (storage && snapshot.available && !intakeStop.stop_requested()) {
-                    if (!d->intakeWorker) d->intakeWorker = std::make_unique<detail::PresenceWorker>(detail::PresenceWorker::Shutdown::detachActive);
-                    d->intakeWorker->post([this, callbacks, epoch, storage, intakeStop] {
+                if (epoch == d->mirrorEpoch && storage && snapshot.available && !intakeStop.stop_requested()) {
+                    const bool scheduled = detail::PresenceWorker::submit(d->intakeWorker,
+                        [this, callbacks, epoch, storage, intakeStop] {
                         if (intakeStop.stop_requested()) return;
-                        QString error; storage->reconcileFiles(&error, intakeStop);
+                        QString error;
+                        try { storage->reconcileFiles(&error, intakeStop); }
+                        catch (...) { error = QStringLiteral("Cannot reconcile files in the selected Society drive."); }
                         if (!error.isEmpty() && !intakeStop.stop_requested())
                             callbacks->post([this, epoch, error] {
                                 if (epoch == d->mirrorEpoch) d->setError(error);
                             });
-                    });
+                    }, detail::PresenceWorker::Shutdown::detachActive);
+                    if (!scheduled) d->setError(QStringLiteral("The file intake worker is unavailable."));
+                    if (!guard) return;
                 }
             }
-            emit synchronizationFinished(epoch == d->mirrorEpoch && snapshot.available);
+            d->notify(this, [&] { emit synchronizationFinished(epoch == d->mirrorEpoch && snapshot.available); });
             if (guard && std::exchange(d->mirrorPending, false)) requestSynchronization();
         });
-    });
+    }, detail::PresenceWorker::Shutdown::detachActive);
+    // A closed shutdown barrier or thread creation failure must not leave the
+    // queue permanently busy. Report the rejection on the caller's thread.
+    if (!accepted) {
+        const QPointer<FileSystem> guard(this);
+        d->mirrorInFlight = false;
+        d->setError(QStringLiteral("The drive synchronization worker is unavailable."));
+        if (guard && d->mirrorEpoch == epoch)
+            d->notify(this, [&] { emit synchronizationFinished(false); });
+    }
 }
 
 QList<iiSocietyContainer::StoredModel> FileSystem::models()

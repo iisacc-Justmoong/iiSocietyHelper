@@ -1,3 +1,4 @@
+#include "Diagnostic.h"
 #include <iiFileProviderDevice.h>
 #include <iiFileProviderNative.h>
 #include "iiSocietyHelper.h"
@@ -101,6 +102,18 @@ bool intactRoot(const QString &root)
     const QFileInfo info(root);
     return info.isDir() && !info.isSymLink() && info.canonicalFilePath() == root
         && local::validateDirectory(root, nullptr);
+}
+
+// Presence cleanup is best effort. Never follow a replacement observation
+// directory or prevent completion of a stop ticket after an I/O exception.
+bool removePresence(const QString &root, const QString &instance) noexcept
+{
+    if (instance.isEmpty()) return true;
+    try {
+        if (!intactRoot(root)) return false;
+        const auto path = iiFileProvider::Directory(root).filePath(instance + ".json");
+        return iiFileProvider::FileDevice::remove(path) || !QFileInfo::exists(path);
+    } catch (...) { return false; }
 }
 
 struct PresenceResult {
@@ -227,6 +240,7 @@ public:
     };
 
     Helper *q;
+    detail::Notification notify;
     QTimer *timer;
     QFileSystemWatcher *watcher;
     FileSystem *fileSystem;
@@ -264,26 +278,22 @@ public:
         if (output) *output = copiedMessage;
         if (error != copiedMessage) {
             error = copiedMessage;
-            emit q->errorChanged();
+            notify(q, [&] { emit q->errorChanged(); });
         }
-        if (guard) emit guard->errorOccurred(copiedMessage);
-        qCWarning(presenceLog).noquote() << copiedMessage;
+        if (guard) notify(q, [&] { emit guard->errorOccurred(copiedMessage); });
+        (void)iiSocietyHelper::detail::deliverDiagnostic(stderr, [&] { qCWarning(presenceLog).noquote() << copiedMessage; });
         return false;
     }
 
-    bool rootIntact() const
-    {
-        return intactRoot(root);
-    }
-
-    QString recordPath() const { return iiFileProvider::Directory(root).filePath(local.instanceId + ".json"); }
-
     bool publish()
     {
-        const auto result = inspectPresence(root, local, ++sequence, true, false);
+        PresenceResult result;
+        try { result = inspectPresence(root, local, ++sequence, true, false); }
+        catch (...) { result.error = QStringLiteral("Cannot publish Society Helper presence."); }
         if (result.error.isEmpty()) { local.lastSeenAt = result.publishedAt; return true; }
+        const QPointer<Helper> guard(q);
         q->stop();
-        return fail(result.error);
+        return guard && fail(result.error);
     }
 
     void requestCycle(bool publish)
@@ -300,13 +310,14 @@ public:
         const auto peer = local;
         const auto heartbeat = publish ? ++sequence : sequence;
         const auto callbacks = cycleCallbacks;
-        if (!presenceWorker) presenceWorker = std::make_unique<detail::PresenceWorker>();
-        presenceWorker->post([this, callbacks, epoch, directory, peer, heartbeat, publish] {
+        const bool admitted = detail::PresenceWorker::submit(presenceWorker,
+            [this, callbacks, epoch, directory, peer, heartbeat, publish] {
             PresenceResult result;
             try {
                 result = inspectPresence(directory, peer, heartbeat, publish);
             }
             catch (const std::exception &error) { result.error = QString::fromUtf8(error.what()); }
+            catch (...) { result.error = QStringLiteral("Cannot inspect Society Helper presence."); }
             callbacks->post([this, epoch, result = std::move(result)] {
                 const QPointer<Helper> guard(q);
                 if (!running || presenceEpoch != epoch) return;
@@ -323,6 +334,10 @@ public:
                     requestCycle(std::exchange(publishPending, false));
             });
         });
+        if (!admitted) {
+            cycleInFlight = false;
+            fail(QStringLiteral("The presence worker could not accept the next observation."));
+        }
     }
 
     void queueAutomatic(const QString &topic, const QVariantMap &payload)
@@ -336,13 +351,13 @@ public:
     {
         if (!running || automaticInFlight || automaticMessages.isEmpty()) return;
         automaticInFlight = true;
-        if (!automaticWorker) automaticWorker = std::make_unique<detail::PresenceWorker>();
         const auto epoch = presenceEpoch;
         const auto directory = root;
         const auto callbacks = cycleCallbacks;
-        auto messages = std::exchange(automaticMessages, {});
         // History commits cannot hold up the independently scheduled heartbeat.
-        automaticWorker->post([this, callbacks, epoch, directory, messages = std::move(messages)] {
+        // Keep the owner copy until acceptance so shutdown can drain a rejected batch.
+        const bool admitted = detail::PresenceWorker::submit(automaticWorker,
+            [this, callbacks, epoch, directory, messages = automaticMessages] {
             QStringList queued;
             QString error;
             try {
@@ -354,12 +369,13 @@ public:
                         else queued.append(id);
                     }
             } catch (const std::exception &failure) { error = QString::fromUtf8(failure.what()); }
+            catch (...) { error = QStringLiteral("Cannot enqueue Society Helper history."); }
             callbacks->post([this, epoch, queued, error] {
                 const QPointer<Helper> guard(q);
                 if (presenceEpoch == epoch) automaticInFlight = false;
                 for (const auto &id : queued) {
                     if (!guard) return;
-                    emit q->dataQueued(id);
+                    notify(q, [&] { emit q->dataQueued(id); });
                 }
                 if (!guard || !running || presenceEpoch != epoch) return;
                 if (!error.isEmpty()) fail(error);
@@ -367,6 +383,11 @@ public:
                 scheduleAutomatic();
             });
         });
+        if (admitted) automaticMessages.clear();
+        else {
+            automaticInFlight = false;
+            fail(QStringLiteral("The delivery worker could not accept the pending messages."));
+        }
     }
 
     void flushAutomatic()
@@ -379,7 +400,7 @@ public:
             if (!guard) return;
             const auto id = delivery.enqueue(message.sender, message.topic, message.payload);
             if (id.isEmpty()) fail(delivery.errorString());
-            else emit q->dataQueued(id);
+            else notify(q, [&] { emit q->dataQueued(id); });
         }
     }
 
@@ -434,21 +455,27 @@ public:
         // A slot may stop/restart this helper. Do not deliver the old scan's remaining events.
         for (const auto &peer : appeared) {
             if (!guard || !running || local.instanceId != instance) return;
-            qCInfo(presenceLog).noquote() << local.application.id << "observed" << peer.application.id << peer.instanceId;
-            emit q->peerAppeared(peer);
+            (void)iiSocietyHelper::detail::deliverDiagnostic(stderr, [&] {
+                qCInfo(presenceLog).noquote() << local.application.id << "observed" << peer.application.id << peer.instanceId;
+            });
+            if (!guard || !running || local.instanceId != instance) return;
+            notify(q, [&] { emit q->peerAppeared(peer); });
         }
         for (const auto &peer : updated) {
             if (!guard || !running || local.instanceId != instance) return;
-            emit q->peerUpdated(peer);
+            notify(q, [&] { emit q->peerUpdated(peer); });
         }
         for (const auto &[peer, reason] : departed) {
             if (!guard || !running || local.instanceId != instance) return;
-            qCInfo(presenceLog).noquote() << local.application.id << "lost" << peer.application.id << peer.instanceId
-                << (reason == DepartureReason::Withdrawn ? "withdrawn" : "timed-out");
-            emit q->peerDisappeared(peer, reason);
+            (void)iiSocietyHelper::detail::deliverDiagnostic(stderr, [&] {
+                qCInfo(presenceLog).noquote() << local.application.id << "lost" << peer.application.id << peer.instanceId
+                    << (reason == DepartureReason::Withdrawn ? "withdrawn" : "timed-out");
+            });
+            if (!guard || !running || local.instanceId != instance) return;
+            notify(q, [&] { emit q->peerDisappeared(peer, reason); });
         }
         if (guard && running && local.instanceId == instance && (!appeared.isEmpty() || !updated.isEmpty() || !departed.isEmpty()))
-            emit q->peersChanged();
+            notify(q, [&] { emit q->peersChanged(); });
     }
 };
 
@@ -466,6 +493,8 @@ Helper::Helper(FileSystem::Initialization initialization, QObject *parent)
         d->queueAutomatic("helper.peerDisappeared", payload);
     });
 }
+
+quint64 Helper::callbackFailureCount() const noexcept { return d->notify.failures; }
 
 Helper::~Helper() {
     if (d->startTicket) {
@@ -525,24 +554,31 @@ bool Helper::start(const ApplicationInfo &application, const ObservationOptions 
     d->local = {application, QUuid::createUuid().toString(QUuid::WithoutBraces), QCoreApplication::applicationPid(),
                 Activity::Unknown, QDateTime::currentDateTimeUtc(), {}};
     d->sequence = 0;
-    ++d->presenceEpoch;
+    const auto epoch = ++d->presenceEpoch;
+    const QPointer<Helper> guard(this);
     d->lastScan = d->clock.elapsed();
     d->observations.clear();
     if (!d->publish()) {
-        if (error) *error = d->error;
+        if (guard && error) *error = d->error;
         return false;
     }
     if (!d->error.isEmpty()) {
         d->error.clear();
-        emit errorChanged();
+        d->notify(this, [&] { emit errorChanged(); });
+        if (!guard || d->presenceEpoch != epoch) return false;
     }
     d->running = true;
     sendData("helper.started", d->local.toVariantMap());
-    qCInfo(presenceLog).noquote() << application.id << "observing as" << d->local.instanceId;
+    if (!guard || !d->running || d->presenceEpoch != epoch) return false;
+    (void)iiSocietyHelper::detail::deliverDiagnostic(stderr, [&] {
+        qCInfo(presenceLog).noquote() << application.id << "observing as" << d->local.instanceId;
+    });
+    if (!guard || !d->running || d->presenceEpoch != epoch) return false;
     d->watcher->addPath(d->root); // Timer polling remains available if the OS cannot watch it.
     d->timer->start(options.heartbeatIntervalMs);
     d->requestCycle(false);
-    emit runningChanged();
+    if (!guard || !d->running || d->presenceEpoch != epoch) return false;
+    d->notify(this, [&] { emit runningChanged(); });
     return true;
 }
 
@@ -561,8 +597,8 @@ bool Helper::startAsync(const ApplicationInfo &application, const ObservationOpt
     d->fullyStopped = false;
     const auto callbacks = d->lifecycleCallbacks;
     d->cycleCallbacks = std::make_shared<detail::CallbackGate>(this);
-    d->hooks = hooks;
-    auto *worker = QThread::create([this, ticket, callbacks, application, options, hooks] {
+    d->hooks.beforeStopIo = std::move(hooks.beforeStopIo);
+    auto *worker = QThread::create([this, ticket, callbacks, application, options, hooks = std::move(hooks)] {
         AsyncStartResult result; result.options = options;
         try {
             if (hooks.beforeStartIo) hooks.beforeStartIo();
@@ -603,11 +639,11 @@ bool Helper::startAsync(const ApplicationInfo &application, const ObservationOpt
             }
         } catch (const std::exception &error) { result.error = QString::fromUtf8(error.what()); }
         catch (...) { result.error = QStringLiteral("Cannot prepare Society Helper observation."); }
-        if (!result.error.isEmpty() && result.published && intactRoot(result.root)) {
-            iiFileProvider::FileDevice::remove(iiFileProvider::Directory(result.root).filePath(result.local.instanceId + ".json"));
+        if (!result.error.isEmpty() && result.published) {
+            (void)removePresence(result.root, result.local.instanceId);
             result.published = false;
         }
-        callbacks->post([this, ticket, result] {
+        const bool posted = callbacks->post([this, ticket, result] {
             {
                 std::lock_guard lock(ticket->mutex);
                 if (ticket->cancelled || d->startTicket != ticket) return;
@@ -618,41 +654,65 @@ bool Helper::startAsync(const ApplicationInfo &application, const ObservationOpt
             const QPointer<Helper> guard(this);
             if (!result.error.isEmpty() || !result.published) {
                 d->fail(result.error.isEmpty() ? QStringLiteral("Cannot prepare Society Helper observation.") : result.error);
-                if (guard) emit lifecycleChanged();
-                if (guard) emit startFinished(false);
+                if (guard) d->notify(this, [&] { emit lifecycleChanged(); });
+                if (guard) d->notify(this, [&] { emit startFinished(false); });
                 return;
             }
             d->root = result.root; d->options = result.options; d->local = result.local;
             d->sequence = 1; ++d->presenceEpoch; d->lastScan = d->clock.elapsed();
             d->observations.clear(); d->running = true;
-            if (!d->error.isEmpty()) { d->error.clear(); emit errorChanged(); if (!guard) return; }
+            const auto current = [&] {
+                return guard && guard->d->running && guard->d->local.instanceId == result.local.instanceId;
+            };
+            if (!d->error.isEmpty()) {
+                d->error.clear();
+                d->notify(this, [&] { emit errorChanged(); });
+                if (!current()) return;
+            }
             d->timer->start(result.options.heartbeatIntervalMs);
             d->requestCycle(false);
-            qCInfo(presenceLog).noquote() << d->local.application.id << "observing as" << d->local.instanceId;
-            emit dataQueued(result.startedId); if (!guard) return;
-            emit lifecycleChanged(); if (!guard) return;
-            emit runningChanged(); if (!guard) return;
-            emit startFinished(true);
+            if (!current()) return;
+            (void)iiSocietyHelper::detail::deliverDiagnostic(stderr, [&] {
+                qCInfo(presenceLog).noquote() << d->local.application.id << "observing as" << d->local.instanceId;
+            });
+            if (!current()) return;
+            d->notify(this, [&] { emit dataQueued(result.startedId); }); if (!current()) return;
+            d->notify(this, [&] { emit lifecycleChanged(); }); if (!current()) return;
+            d->notify(this, [&] { emit runningChanged(); }); if (!current()) return;
+            d->notify(this, [&] { emit startFinished(true); });
         });
-        bool accepted;
-        {
+        bool accepted = false;
+        if (posted) {
             std::unique_lock lock(ticket->mutex);
             ticket->changed.wait(lock, [&] { return ticket->cancelled || ticket->accepted; });
             accepted = ticket->accepted;
         }
-        if (!accepted && result.published && intactRoot(result.root)) {
-            if (!result.startedId.isEmpty()) {
-                DeliveryStore delivery; QString ignored;
-                if (delivery.open(result.root, &ignored)) (void)delivery.enqueue(result.local, "helper.stopped", result.local.toVariantMap());
-            }
-            iiFileProvider::FileDevice::remove(iiFileProvider::Directory(result.root).filePath(result.local.instanceId + ".json"));
+        if (!accepted && result.published) {
+            try {
+                if (!result.startedId.isEmpty() && intactRoot(result.root)) {
+                    DeliveryStore delivery; QString ignored;
+                    if (delivery.open(result.root, &ignored))
+                        (void)delivery.enqueue(result.local, "helper.stopped", result.local.toVariantMap());
+                }
+            } catch (...) { /* A failed history write cannot keep the ticket open. */ }
+            (void)removePresence(result.root, result.local.instanceId);
         }
         { std::lock_guard lock(ticket->mutex); ticket->finished = true; }
         ticket->changed.notify_all();
     });
+    // A rejected queued callback cannot acknowledge the start. Retire the
+    // pending ticket here only if it is still owned by this generation.
+    connect(worker, &QThread::finished, this, [this, ticket] {
+        if (d->startTicket != ticket) return;
+        d->startTicket.reset();
+        const QPointer<Helper> guard(this);
+        d->fail(QStringLiteral("Cannot deliver the observation startup result."));
+        if (guard) d->notify(this, [&] { emit lifecycleChanged(); });
+        if (guard) d->notify(this, [&] { emit startFinished(false); });
+    });
     connect(worker, &QThread::finished, worker, &QObject::deleteLater);
     worker->start();
-    emit lifecycleChanged();
+    d->notify(this, [&] { emit lifecycleChanged(); });
     return true;
 }
 
@@ -670,14 +730,14 @@ bool Helper::stopAsync()
         });
         connect(worker, &QThread::finished, this, [this] {
             d->stopping = false; d->fullyStopped = true; const QPointer<Helper> guard(this);
-            emit lifecycleChanged(); if (guard) emit stopFinished();
+            d->notify(this, [&] { emit lifecycleChanged(); }); if (guard) d->notify(this, [&] { emit stopFinished(); });
         });
         connect(worker, &QThread::finished, worker, &QObject::deleteLater);
-        worker->start(); emit lifecycleChanged(); return true;
+        worker->start(); d->notify(this, [&] { emit lifecycleChanged(); }); return true;
     }
     if (!d->running) {
         d->fullyStopped = true;
-        QTimer::singleShot(0, this, [this] { emit stopFinished(); });
+        QTimer::singleShot(0, this, [this] { d->notify(this, [&] { emit stopFinished(); }); });
         return true;
     }
     const auto state = std::make_shared<AsyncStopData>();
@@ -689,15 +749,17 @@ bool Helper::stopAsync()
         if (state->automatic) state->automatic->drain();
         state->presence.reset(); state->automatic.reset();
         QString error;
-        if (state->delivery.isOpen() || state->delivery.open(state->root, &error)) {
-            for (const auto &message : state->pending)
-                if (state->delivery.enqueue(message.sender, message.topic, message.payload).isEmpty()) error = state->delivery.errorString();
-            if (state->delivery.enqueue(state->local, "helper.stopped", state->local.toVariantMap()).isEmpty())
-                error = state->delivery.errorString();
-        }
+        try {
+            if (state->delivery.isOpen() || state->delivery.open(state->root, &error)) {
+                for (const auto &message : state->pending)
+                    if (state->delivery.enqueue(message.sender, message.topic, message.payload).isEmpty()) error = state->delivery.errorString();
+                if (state->delivery.enqueue(state->local, "helper.stopped", state->local.toVariantMap()).isEmpty())
+                    error = state->delivery.errorString();
+            }
+        } catch (...) { error = QStringLiteral("Cannot record Society Helper shutdown."); }
         if (state->error.isEmpty()) state->error = error;
-        if (!state->local.instanceId.isEmpty() && intactRoot(state->root))
-            iiFileProvider::FileDevice::remove(iiFileProvider::Directory(state->root).filePath(state->local.instanceId + ".json"));
+        if (!removePresence(state->root, state->local.instanceId) && state->error.isEmpty())
+            state->error = QStringLiteral("Cannot remove Society Helper presence.");
         state->delivery.close();
     });
     state->delivery.swap(d->delivery);
@@ -706,7 +768,7 @@ bool Helper::stopAsync()
         return d->fail(QStringLiteral("Cannot transfer Society delivery storage to the shutdown worker."));
     }
     state->root = d->root; state->local = d->local; state->pending = std::exchange(d->automaticMessages, {});
-    state->beforeIo = d->hooks.beforeStopIo;
+    state->beforeIo = std::move(d->hooks.beforeStopIo);
     state->presence = std::move(d->presenceWorker); state->automatic = std::move(d->automaticWorker);
     const bool hadPeers = !peers().isEmpty();
     d->stopping = true; d->running = false; ++d->presenceEpoch; d->timer->stop();
@@ -716,13 +778,13 @@ bool Helper::stopAsync()
     connect(worker, &QThread::finished, this, [this, state] {
         d->stopping = false; d->fullyStopped = true; const QPointer<Helper> guard(this);
         if (!state->error.isEmpty()) d->fail(state->error);
-        if (!guard) return; emit lifecycleChanged(); if (guard) emit stopFinished();
+        if (!guard) return; d->notify(this, [&] { emit lifecycleChanged(); }); if (guard) d->notify(this, [&] { emit stopFinished(); });
     });
     connect(worker, &QThread::finished, worker, &QObject::deleteLater);
     worker->start();
-    const QPointer<Helper> guard(this); emit runningChanged();
-    if (guard && hadPeers) emit peersChanged();
-    if (guard) emit lifecycleChanged();
+    const QPointer<Helper> guard(this); d->notify(this, [&] { emit runningChanged(); });
+    if (guard && hadPeers) d->notify(this, [&] { emit peersChanged(); });
+    if (guard) d->notify(this, [&] { emit lifecycleChanged(); });
     return true;
 }
 
@@ -752,13 +814,13 @@ void Helper::stop()
     d->running = false;
     d->timer->stop();
     if (!d->watcher->directories().isEmpty()) d->watcher->removePaths(d->watcher->directories());
-    if (!d->local.instanceId.isEmpty() && d->rootIntact()) iiFileProvider::FileDevice::remove(d->recordPath());
+    (void)removePresence(d->root, d->local.instanceId);
     d->observations.clear();
     d->delivery.close();
     d->stopping = false;
     d->fullyStopped = true;
-    if (wasRunning) emit runningChanged();
-    if (guard && hadPeers) emit peersChanged();
+    if (wasRunning) d->notify(this, [&] { emit runningChanged(); });
+    if (guard && hadPeers) d->notify(this, [&] { emit peersChanged(); });
 }
 
 void Helper::setActivity(Activity activity)
@@ -767,7 +829,9 @@ void Helper::setActivity(Activity activity)
     if (d->local.activity == activity) return;
     d->local.activity = activity;
     if (d->running) {
+        const QPointer<Helper> guard(this);
         d->requestCycle(true);
+        if (!guard || !d->running) return;
         d->queueAutomatic("helper.activity", d->local.toVariantMap());
     }
 }
@@ -778,7 +842,7 @@ QString Helper::sendData(const QString &topic, const QVariantMap &payload)
     if (!d->delivery.isOpen()) { QString error; if (!d->delivery.open(d->root, &error)) { d->fail(error); return {}; } }
     const auto id = d->delivery.enqueue(d->local, topic, payload);
     if (id.isEmpty()) d->fail(d->delivery.errorString());
-    else emit dataQueued(id);
+    else d->notify(this, [&] { emit dataQueued(id); });
     return id;
 }
 
@@ -797,7 +861,9 @@ QString Helper::sendObject(const QString &topic, const QVariant &value)
 QString Helper::sendObjectImpl(const QString &topic, const QObject *object, const QVariant *value)
 {
     if (QThread::currentThread() != thread()) {
-        qCWarning(presenceLog) << "Send objects on Society Helper's event-loop thread.";
+        (void)iiSocietyHelper::detail::deliverDiagnostic(stderr, [&] {
+            qCWarning(presenceLog) << "Send objects on Society Helper's event-loop thread.";
+        });
         return {};
     }
     if (!d->running) { d->fail(QStringLiteral("Start Society Helper before sending objects.")); return {}; }
@@ -827,7 +893,9 @@ iisacc::accounts::Account *Helper::account() const { return d->account.data(); }
 bool Helper::setAccountManager(iisacc::accounts::AccountManager *manager)
 {
     if (QThread::currentThread() != thread() || (manager && manager->thread() != thread())) {
-        qCWarning(presenceLog) << "Reference AccountManager on the same event-loop thread as Society Helper.";
+        (void)iiSocietyHelper::detail::deliverDiagnostic(stderr, [&] {
+            qCWarning(presenceLog) << "Reference AccountManager on the same event-loop thread as Society Helper.";
+        });
         return false;
     }
     // A destroyed manager's QPointer is already null when its signal runs; its
@@ -842,14 +910,14 @@ bool Helper::setAccountManager(iisacc::accounts::AccountManager *manager)
             setAccountManager(nullptr);
         }));
         d->accountConnections.append(connect(d->account, &iisacc::accounts::Account::changed,
-            this, &Helper::accountChanged));
+            this, [this] { d->notify(this, [&] { emit accountChanged(); }); }));
     }
     const auto revision = ++d->accountRevision;
     const QPointer<Helper> guard(this);
     const auto current = [&] { return guard && guard->d->accountRevision == revision; };
-    emit accountManagerChanged();
+    d->notify(this, [&] { emit accountManagerChanged(); });
     if (!current()) return false;
-    emit accountChanged();
+    d->notify(this, [&] { emit accountChanged(); });
     return current();
 }
 

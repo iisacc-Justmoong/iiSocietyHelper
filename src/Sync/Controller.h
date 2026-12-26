@@ -40,6 +40,9 @@ public:
     void claimPrimaryHost(const QString &device);
     bool available() const;
     bool busy() const;
+    // Direct receiver and request-sender exceptions observed on this
+    // controller's owning thread. Worker errors retain their request results.
+    [[nodiscard]] quint64 callbackFailureCount() const noexcept;
     // Incoming progress is tied to the active peer authorization and snapshot;
     // unrelated requests and superseded snapshots cannot finish that status.
     Status &status();

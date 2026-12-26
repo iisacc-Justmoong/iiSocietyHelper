@@ -142,7 +142,7 @@ C++23/Qt SDK synchronizes Society container data running on different devices. I
 - Components: `iiSocietyHelper::Client`; Tasks performed: Account discovery, pairing and host access; Dependency boundaries: Uses Core Sync and Account; never references Product sources.
 - Components: Society  app; Tasks performed: First login/host selection, app lifecycle/screen; Dependency boundaries: Connects Client's shared authentication configuration and Sync and manages host roles.
 
-Reuses the existing Qt 6.8.3 Core/Gui/Network/Sql, SQLite, and TLS from iiWebServer 0.6.0. No new external library, server, or paid service is added. Hashing uses Qt's [QCryptographicHash](https://doc.qt.io/qt-6.8/qcryptographichash.html), inter-process work exclusion uses [QLockFile](https://doc.qt.io/qt-6.8/qlockfile.html), and the persistent journal uses [SQLite WAL](https://sqlite.org/wal.html). Maintenance and licensing follow the terms of the existing Qt/SQLite/SDK configuration. Only the version and conflict policies specific to Society are implemented in this SDK.
+Reuses the existing Qt 6.8.3 Core/Gui/Network/Sql, SQLite, and TLS from iiWebServer 0.6.0. No new external library, server, or paid service is added. Hashing uses Qt's [QCryptographicHash](https://doc.qt.io/qt-6.8/qcryptographichash.html), inter-process work exclusion uses [QLockFile](https://doc.qt.io/qt-6.8/qlockfile.html), and the replica journal uses SQLite rollback journaling in DELETE mode with synchronous=EXTRA. Maintenance and licensing follow the terms of the existing Qt/SQLite/SDK configuration. Only the version and conflict policies specific to Society are implemented in this SDK.
 
 <a id="공개-api"></a>
 
@@ -357,6 +357,15 @@ Initial `MetadataFirst` connection does not wait for the full download of photo 
 
 `iiSocietyHelper.Sync.Controller.ExclusiveDownload`는 대상 파일의 동시 생성과 기존 `download()`의 교체 호환성을 검사한다. 제품과 같은 의존성의 macOS arm64 전체 빌드, iiSDKBuilder 라이브러리 빌드, 독점 다운로드·오프라인 Controller·전송·경로 제한·CTest 계약 검사는 통과했다. 넓은 회귀 중 `Sync.HostDrive`는 현재 컨테이너의 기본 모델 폴더를 예상하지 못하는 두 사례가 실패했고, `Sync.Controller`의 외부 파일 인덱싱 한 사례는 시간 초과되었다. 두 실패 묶음은 변경 전 Helper 라이브러리에서도 재현되었다. 실제 기기와 Windows·Linux 실행은 검증하지 않았다.
 
+## 복제 저널과 요청 단위 복구
+
+- `.society-sync/journal.sqlite`를 열 때 일반 파일인지 확인하고 식별자를 보관한다. 데이터베이스 페이지 매핑은 `mmap_size=0`으로 끈다. 복제 작업 잠금 안에서 SQLite가 `journal_mode=DELETE`로 전환하고, 연결에 `synchronous=EXTRA`를 적용한다. 이 설정은 복제 저널에 한정된다.
+- 기존 WAL의 체크포인트와 보조 파일 정리는 SQLite에 맡긴다. 다른 읽기 연결 등으로 전환하지 못하면 `sync_journal_mode_unavailable`을 반환한다. 이전 연결을 종료한 뒤 다시 열어야 한다. 운영자가 WAL이나 SHM을 직접 지우면 미반영 데이터가 손실될 수 있다.
+- 연결한 파일이 사라지거나 교체되었음을 확인하면 `sync_journal_unavailable_or_replaced`로 중단한다. 초기화에 실패한 연결은 SQL 객체가 정리된 뒤 해제한다. 일시적인 접근 실패를 빈 저널이나 새 복제본으로 해석하지 않는다.
+- 호스트가 확인한 연속 파일 중 로컬 제출 상태·리비전·내용·실제 파일 상태가 일치하는 항목만 잠금 안에서 다시 검사한다. 한 번에 최대 32개를 같은 트랜잭션에서 확정한다. 중간에 쓰기가 실패하면 묶음 전체를 되돌린다. 도중에 편집된 파일과 별도 처리가 필요한 항목은 일반 경로를 따른다.
+- 호스트에 데이터를 반영하기 전에는 작업 잠금을 획득한 뒤에도 상대의 권한을 확인한다. 취소 판단이 예외로 실패하면 취소로 처리한다. 외부 저장소 어댑터의 오류는 해당 요청의 실패로 반환한다.
+- `Replica`, `Controller`, `Synchronizer`의 `callbackFailureCount()`는 각 객체가 가둔 콜백 실패를 집계한다. 진행·상태·완료 통지가 실패하더라도 기존 확정 결과를 유지한다. 요청 전송 중 예외가 발생하면 아직 응답을 받지 않은 같은 요청만 `sync_request_callback_failed`로 종료한다. 동기 응답을 보낸 뒤 발생한 예외가 다음 요청을 실패시키지 않는다.
+- `Sync.JournalIsolation`, `Sync.CallbackIsolation`, `Sync.ProviderIsolation`, `Sync.Synchronizer`, `Sync.Controller`가 열기 실패·재시도와 권한 변경, 구독자 재진입, 트랜잭션 복구를 검사한다.
 
 ---
 수정: Codex (GPT-6) · 2026-12-13 14:53 KST · 0.12.1 독점 원격 다운로드 계약과 회귀 검증 기록
@@ -857,7 +866,9 @@ Files 생성 경로가 동기화 상한을 넘더라도 사전 검증을 통과�
 
 ---
 수정: Codex (GPT-6) · 2026-12-18 19:14 KST · Windows 삭제에서 복구 링크의 파일 선택 기준을 갱신한다.
+수정: Codex (GPT-6) · 2026-12-26 00:36 KST · 복제 저널의 안전한 전환, 변경 확인 트랜잭션, 요청·통지 실패 계약을 기록한다.
 
 ## 작성·변경 기록
 
 - 변경: Codex | 2026-12-18T19:14:19+09:00 | 열린 파일 기준의 삭제 보완과 교체 경합·Windows 미실행을 구분한다.
+- 변경: Codex | 2026-12-26T00:36:40+09:00 | 복제 저널의 안전한 전환, 변경 확인 트랜잭션, 요청·통지 실패 계약을 기록한다.

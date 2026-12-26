@@ -37,9 +37,15 @@ public:
             return {};
         });
         helper_ctest::SignalRecorder finished(&sync, &Controller::providerFinished);
-        sync.placeObject("files/test", std::make_shared<BadId>());
+        int completions = 0, changes = 0;
+        connect(&sync, &Controller::providerFinished, &sync, [&] { ++completions; throw 17; });
+        bool escaped = false;
+        try { sync.placeObject("files/test", std::make_shared<BadId>()); }
+        catch (...) { escaped = true; }
+        CTEST_CHECK(!escaped && completions == 1);
         CTEST_WAIT_DEFAULT(finished.size() == 1);
         CTEST_CHECK(!finished[0][3].toBool() && !finished[0][4].toString().isEmpty());
+        connect(&sync, &Controller::changed, &sync, [&] { ++changes; throw 18; });
         QTemporaryDir root(society_test::root(QString::fromUtf8(SYNC_TEST_DIRECTORY)) + "/adapter-XXXXXX.societycontainer");
         CTEST_CHECK(iiSocietyContainer::SocietyDrive::create(root.path()));
         sync.open(root.path(), QString(64, 'a'));
@@ -50,6 +56,19 @@ public:
         CTEST_WAIT_DEFAULT(attempts > 1 && !sync.busy() && !sync.errorString().isEmpty());
         CTEST_CHECK(sync.available());
         sync.closeAndWait();
+        CTEST_CHECK(changes >= 2);
+        CTEST_COMPARE(sync.callbackFailureCount(), quint64(changes + completions + 1));
+
+        // The close notification can release the last owner synchronously.
+        // The worker must be retired exactly once even if the observer throws.
+        auto disposable = std::make_unique<Controller>(RequestSender{});
+        disposable->open(root.path(), QString(64, 'a'));
+        CTEST_WAIT_DEFAULT(disposable->available());
+        connect(disposable.get(), &Controller::changed, this, [&] {
+            if (disposable && !disposable->available()) { disposable.reset(); throw 19; }
+        });
+        disposable->closeAndWait();
+        CTEST_CHECK(!disposable);
     }
     void transientOperationLockKeepsTheOriginalRequestPending() {
         QTemporaryDir root((society_test::root(QString::fromUtf8(SYNC_TEST_DIRECTORY)) + QStringLiteral("/pending-lock-XXXXXX.societycontainer")));

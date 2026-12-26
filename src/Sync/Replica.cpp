@@ -1976,6 +1976,56 @@ bool Replica::acceptJournal(const QString &peer, const QJsonObject &page) {
     if (!ledger.accept(page) || !d->db.commit()) { d->db.rollback(); return d->fail(ledger.error.isEmpty() ? "namespace_commit_failed" : ledger.error); }
     return true;
 }
+std::optional<qsizetype> Replica::confirmMatchingFiles(const QString &peer,
+        const QList<QJsonObject> &received, qsizetype first) {
+    // A run of local uploads can come back in one verified changes page.
+    // Keep DELETE journal durability without a lock and fsync per confirmation.
+    // The speculative read only rejects ineligible rows. Every accepted row
+    // is checked again under the operation lock and the same transaction.
+    if (first < 0 || first + 1 >= received.size()) return 0;
+    const auto &candidate = received.at(first);
+    if (candidate.value("kind") != "file" ||
+        !record(candidate.value("path").toString()).contains("baseRevision")) return 0;
+    auto operation = d->lock();
+    if (!operation) return std::nullopt;
+    const auto reject = [&](const QString &error) -> std::optional<qsizetype> {
+        d->fail(error);
+        return std::nullopt;
+    };
+    if (!d->db.transaction()) return reject("journal_transaction_failed");
+    bool committed = false;
+    const auto rollback = qScopeGuard([&] { if (!committed) d->db.rollback(); });
+    if (peer.isEmpty() || peer != d->meta("host")) return reject("host_revision_required");
+    const auto ledger = d->journal();
+    constexpr qsizetype limit = 32;
+    qsizetype count = 0;
+    for (; count < limit && first + count < received.size(); ++count) {
+        if (d->files.cancelled && d->files.cancelled()) return reject("cancelled");
+        const auto &incoming = received.at(first + count);
+        const auto path = incoming.value("path").toString();
+        // Companion bindings, remote-only files, changes since upload and all
+        // conflicts require merge() and its ordinary per-entry follow-up.
+        if (incoming.value("kind") != "file" || path.endsWith(".iisacc.json", Qt::CaseInsensitive)) break;
+        if (!validRecord(incoming) || !ledger.contains(incoming)) return reject("host_revision_required");
+        QString stamp;
+        const auto local = d->entry(path, &stamp);
+        if (!d->error.isEmpty()) return std::nullopt;
+        if (!local.contains("baseRevision") || stamp.isEmpty() || stamp == "remote" ||
+            local.value("version") != incoming.value("version") || !contentEqual(incoming, local)) break;
+        if (!d->entry(path + ".iisacc.json").isEmpty()) break;
+        if (!d->error.isEmpty()) return std::nullopt;
+        detail::FileState state;
+        const auto native = physical(path);
+        if (!d->files.exactPath(native) || !d->files.state(native, &state)) return reject(d->files.error);
+        if (state.kind != "file" || state.stamp != stamp) break;
+        if (!d->save(incoming, stamp)) return std::nullopt;
+    }
+    if (!count) return 0;
+    if (!d->journalIntact()) return std::nullopt;
+    if (!d->db.commit()) return reject("journal_transaction_failed");
+    committed = true;
+    return count;
+}
 bool Replica::verifyHostChanges(const QString &peer, qint64 after, qint64 through,
                                 const QList<QJsonObject> &received) {
     // One SQLite read snapshot keeps every locally reconstructed page on the
@@ -2246,9 +2296,10 @@ QJsonObject Replica::handleRequest(const QString &peer, const QJsonObject &reque
             if(staged.kind!="deleted"&&!d->files.remove(part))return d->failed(d->files.error);
             if(!d->files.append(part,0,inlinePayload))return d->failed(d->files.error);
         }
+        // Do not leak an interrupted operation's proposal into a later scan.
+        const auto clearProposal = qScopeGuard([&] { d->proposal.clear(); d->proposalBase.clear(); });
         d->proposal = e.value("version").toString(); d->proposalBase = e.value("baseRevision").toString();
         const auto result = d->merge(peer,e,action != "begin"||inlineCommit,request.value("classification").toObject(),lock);
-        d->proposal.clear(); d->proposalBase.clear();
         if(inlineCommit&&result.value("complete").toBool()&&!d->files.remove(part))return d->failed(d->files.error);
         if (result.value("complete").toBool() || (action == "begin" && !result.value("ok").toBool())) {
             d->transferLeases.remove(part);

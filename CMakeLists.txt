@@ -243,6 +243,7 @@ target_sources(iiSocietyHelper PRIVATE
     src/Storage/PairingCredentials.h src/Storage/PairingCredentials.cpp
     src/Discovery/HybridDiscoveryService.h src/Discovery/HybridDiscoveryService.cpp src/Discovery/DiscoveryFactory.cpp
     src/Discovery/LanBeaconDiscovery.h src/Discovery/LanBeaconDiscovery.cpp
+    src/Core/Diagnostic.h src/Storage/SessionRequest.h
     src/Storage/GroupSessionStore.h src/Storage/GroupSessionStore.cpp src/Storage/StateCrypto.h src/Storage/StateCrypto.cpp src/Core/Export.h)
 add_library(iiSocietyHelper::iiSocietyHelper ALIAS iiSocietyHelper)
 target_compile_features(iiSocietyHelper PUBLIC cxx_std_23)
@@ -253,7 +254,7 @@ endif()
 target_link_libraries(iiSocietyHelper PUBLIC Qt6::Core Qt6::Sql
     iiSocietyContainer::iiSocietyContainer iiSharedCanvas::Core iiAccountManager::iiAccountManager Qt6::Network Qt6::Gui iiWebServer::iiWebServer)
 target_link_libraries(iiSocietyHelper PRIVATE iiFileProvider::iiFileProvider iiSocietyHelper::Monitoring iiFileProvider::Temporary iiFileProvider::Catalog)
-target_link_libraries(iiSocietyHelper PRIVATE Threads::Threads)
+target_link_libraries(iiSocietyHelper PRIVATE Threads::Threads iiSDKCore::Runtime)
 if(WIN32)
     target_link_libraries(iiSocietyHelper PRIVATE advapi32)
 endif()
@@ -550,6 +551,12 @@ if(BUILD_TESTING)
     set_tests_properties(iiSocietyHelper.delivery_native_database PROPERTIES TIMEOUT 120)
     add_test(NAME iiSocietyHelper.native_delivery_boundary COMMAND "${Python3_EXECUTABLE}" -B
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_native_delivery_boundary.py")
+    add_executable(iiSocietyHelper_notification_failure_tests tests/notification_failures.cpp)
+    target_link_libraries(iiSocietyHelper_notification_failure_tests PRIVATE iiSocietyHelper::iiSocietyHelper iiFileProvider::Native)
+    target_compile_definitions(iiSocietyHelper_notification_failure_tests PRIVATE
+        HELPER_TEST_DIRECTORY="${CMAKE_CURRENT_SOURCE_DIR}/resources")
+    iisociety_fixture_test(iiSocietyHelper.notification_failures iiSocietyHelper_notification_failure_tests)
+    set_tests_properties(iiSocietyHelper.notification_failures PROPERTIES TIMEOUT 60)
     add_executable(iiSocietyHelper_observation_tests tests/observation.cpp)
     target_link_libraries(iiSocietyHelper_observation_tests PRIVATE iiSocietyHelper::iiSocietyHelper iiFileProvider::Native)
     target_compile_definitions(iiSocietyHelper_observation_tests PRIVATE
@@ -651,6 +658,15 @@ include(cmake/Package.cmake)
 include(cmake/SyncTests.cmake)
 if(BUILD_TESTING)
     find_package(Python3 REQUIRED COMPONENTS Interpreter)
+    if(UNIX AND NOT CMAKE_CROSSCOMPILING AND TARGET iiSocietyHelper_observation_tests
+       AND TARGET iiSocietyHelper_sync_controller_tests AND TARGET iiSocietyHelper_session_tests)
+        add_test(NAME iiSocietyHelper.closed_diagnostics COMMAND ${_helper_test_runner}
+            "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/closed_diagnostics.py"
+            "$<TARGET_FILE:iiSocietyHelper_observation_tests>"
+            "$<TARGET_FILE:iiSocietyHelper_sync_controller_tests>"
+            "$<TARGET_FILE:iiSocietyHelper_session_tests>")
+        set_tests_properties(iiSocietyHelper.closed_diagnostics PROPERTIES TIMEOUT 180)
+    endif()
     add_test(NAME iiSocietyHelper.module_boundary COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/module_boundary.py")
     # The consolidated suites share one physical fixture volume. Preserve their
     # strict transfer deadlines when the caller requests parallel CTest jobs.

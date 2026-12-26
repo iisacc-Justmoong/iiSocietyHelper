@@ -1,3 +1,4 @@
+#include "../Core/Diagnostic.h"
 #include <iiSocietyHelper/NearbyDevices.h>
 #include <iiSocietyHelper/PairingCredentials.h>
 #include <iiWebServer.h>
@@ -16,7 +17,8 @@
 namespace {
 qint64 now() { return QDateTime::currentMSecsSinceEpoch(); }
 void trace(const char *message) {
-    if (qEnvironmentVariableIntValue("SOCIETY_DISCOVERY_TRACE") == 1) qInfo("Society pairing: %s", message);
+    if (qEnvironmentVariableIntValue("SOCIETY_DISCOVERY_TRACE") == 1)
+        (void)iiSocietyHelper::detail::deliverDiagnostic(stderr, [&] { qInfo("Society pairing: %s", message); });
 }
 bool token(const QString &s) { static const QRegularExpression re("\\A[A-Za-z0-9_.:-]{1,128}\\z"); return re.match(s).hasMatch(); }
 bool hash(const QString &s) { static const QRegularExpression re("\\A[a-f0-9]{64}\\z"); return re.match(s).hasMatch(); }
@@ -416,8 +418,10 @@ void NearbyDevices::receive() {
                 QStringList expected;
                 for (const auto &candidate : m_endpoints) if (candidate.record.value("id") == p.value("from"))
                     expected.append(candidate.address.toString() + ':' + QString::number(candidate.port));
-                qInfo().noquote() << "Society pairing: source" << datagram.senderAddress().toString() << datagram.senderPort()
-                    << "observed routes" << expected.join(',');
+                (void)iiSocietyHelper::detail::deliverDiagnostic(stderr, [&] {
+                    qInfo().noquote() << "Society pairing: source" << datagram.senderAddress().toString() << datagram.senderPort()
+                        << "observed routes" << expected.join(',');
+                });
             }
             continue;
         }
@@ -428,10 +432,12 @@ void NearbyDevices::receive() {
         if (automatic && (!verify(p) || !verify(peer->record) || p.value("nonce") != m_record.value("nonce")
             || p.value("senderNonce") != peer->record.value("nonce"))) {
             if (qEnvironmentVariableIntValue("SOCIETY_DISCOVERY_TRACE") == 1)
-                qInfo() << "Society pairing: rejected" << op << "host" << desktop()
-                    << "packetProof" << verify(p) << "recordProof" << verify(peer->record)
-                    << "recipientInstance" << (p.value("nonce") == m_record.value("nonce"))
-                    << "senderInstance" << (p.value("senderNonce") == peer->record.value("nonce"));
+                (void)iiSocietyHelper::detail::deliverDiagnostic(stderr, [&] {
+                    qInfo() << "Society pairing: rejected" << op << "host" << desktop()
+                        << "packetProof" << verify(p) << "recordProof" << verify(peer->record)
+                        << "recipientInstance" << (p.value("nonce") == m_record.value("nonce"))
+                        << "senderInstance" << (p.value("senderNonce") == peer->record.value("nonce"));
+                });
             continue;
         }
         if (op == "invite") {

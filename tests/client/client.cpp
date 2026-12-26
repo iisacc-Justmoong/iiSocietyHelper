@@ -541,6 +541,63 @@ public:
         CTEST_COMPARE(outcomes[1], Store::Error::Missing);
         CTEST_COMPARE(outcomes[2], Store::Error::Missing);
         CTEST_CHECK(!QFileInfo::exists(fixture.filePath("state.lock")));
+        // A consumer can discard the entire store inside its final callback.
+        // The retained request must not log through a disconnected host sink.
+        auto retired=std::make_unique<GroupSessionStore>(fixture.path(), &keys, &legacy);
+        retired->read("after",[&](auto result) {
+            outcomes.append(result.error);
+            retired.reset();
+            throw 44;
+        });
+        CTEST_WAIT_DEFAULT(!retired);
+        CTEST_COMPARE(outcomes.size(), 4);
+        CTEST_COMPARE(outcomes.last(), Store::Error::Missing);
+        CTEST_CHECK(!QFileInfo::exists(fixture.filePath("state.lock")));
+
+        // Exercise the account's own pairing record, independently of the
+        // encrypted group-store adapter. Duplicate callbacks and synchronous
+        // failures must not retire the following write or escape a Qt slot.
+        class PairingStore final : public MemorySessionStore {
+        public:
+            bool failWrite = false, finishInline = false;
+            void read(const QString &key, Completion done) override {
+                if (!key.startsWith("pairing-v1-")) return MemorySessionStore::read(key, std::move(done));
+                done({Error::Missing, {}});
+                done({Error::Missing, {}});
+            }
+            void write(const QString &key, const QByteArray &data, Completion done) override {
+                if (key.startsWith("pairing-v1-")) {
+                    if (failWrite) throw 45;
+                    if (finishInline) {
+                        done({Error::None, {}});
+                        done({Error::Unavailable, {}});
+                        throw 46;
+                    }
+                }
+                MemorySessionStore::write(key, data, std::move(done));
+            }
+        } pairing;
+        AccountServer authority;
+        CTEST_CHECK(authority.server.listen(QHostAddress::LocalHost));
+        auto account = std::make_unique<AccountSession>(authority.url(), &pairing, nullptr);
+        int restored = 0;
+        QObject::connect(account.get(), &AccountSession::pairingStateRestored, [&] { ++restored; });
+        CTEST_CHECK(account->login("builder@example.com", "FixtureOnly1!"));
+        CTEST_WAIT_DEFAULT(account->signedIn() && !account->busy() && restored > 0);
+        CTEST_COMPARE(restored, 1);
+        pairing.failWrite = true;
+        account->setAutomaticPairingEnabled(false);
+        CTEST_CHECK(!account->errorString().isEmpty());
+        pairing.failWrite = false;
+        pairing.finishInline = true;
+        account->setAutomaticPairingEnabled(true);
+        CTEST_CHECK(account->errorString().isEmpty());
+        QObject::connect(account.get(), &AccountSession::rememberedDevicesChanged, [&] {
+            account.reset();
+            throw 47;
+        });
+        account->rememberPairedDevice("fixture", "Fixture", "fixture");
+        CTEST_CHECK(!account);
     }
 
     void stateRemovalReportsLegacyFailure() {

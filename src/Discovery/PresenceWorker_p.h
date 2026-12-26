@@ -1,5 +1,6 @@
 #pragma once
 
+#include <atomic>
 #include <condition_variable>
 #include <functional>
 #include <memory>
@@ -35,6 +36,7 @@ class PresenceWorker final {
         std::mutex mutex;
         std::condition_variable changed, idle;
         std::function<void()> pending;
+        std::atomic_size_t failures{0};
         bool active = false, stopping = false;
     };
 public:
@@ -43,19 +45,36 @@ public:
         : m_state(std::make_shared<State>()), m_shutdown(shutdown),
           m_thread([state = m_state] { run(state); }) {}
     ~PresenceWorker() {
+        // An active capture can release the last worker handle. The running
+        // thread owns State separately and exits after the current call.
+        std::function<void()> abandoned;
         {
             std::lock_guard lock(m_state->mutex);
             m_state->stopping = true;
-            m_state->pending = {};
+            abandoned = std::exchange(m_state->pending, {});
         }
         m_state->changed.notify_one();
-        if (m_shutdown == Shutdown::detachActive) m_thread.detach();
+        abandoned = {};
+        if (m_shutdown == Shutdown::detachActive || m_thread.get_id() == std::this_thread::get_id())
+            m_thread.detach();
         else m_thread.join();
     }
     PresenceWorker(const PresenceWorker &) = delete;
     PresenceWorker &operator=(const PresenceWorker &) = delete;
 
+    // Constructing a thread or copying a provider closure may itself fail.
+    // Callers clear their in-flight flag and report failure when rejected.
+    template<class Operation>
+    static bool submit(std::unique_ptr<PresenceWorker> &worker, Operation &&operation,
+                       Shutdown shutdown = Shutdown::wait) noexcept {
+        try {
+            if (!worker) worker = std::make_unique<PresenceWorker>(shutdown);
+            return worker->post(std::forward<Operation>(operation));
+        } catch (...) { return false; }
+    }
+
     bool post(std::function<void()> operation) {
+        if (!operation) return false;
         if (m_shutdown == Shutdown::detachActive) {
             auto &registry = detachedRegistry();
             std::shared_ptr<DetachedTicket> ticket;
@@ -67,20 +86,33 @@ public:
             }
             operation = [ticket = std::move(ticket), operation = std::move(operation)] { operation(); };
         }
+        // Release a superseded capture outside the lock. A capture's last
+        // owner can post or retire work while its destructor runs.
+        std::function<void()> superseded;
         {
             std::lock_guard lock(m_state->mutex);
             if (m_state->stopping) return false;
-            m_state->pending = std::move(operation);
+            superseded = std::exchange(m_state->pending, std::move(operation));
         }
         m_state->changed.notify_one();
         return true;
     }
+    [[nodiscard]] std::size_t failureCount() const noexcept {
+        return m_state->failures.load(std::memory_order_relaxed);
+    }
     void clearAndWait() {
-        std::unique_lock lock(m_state->mutex);
-        m_state->pending = {};
-        m_state->idle.wait(lock, [state = m_state] { return !state->active; });
+        const auto state = m_state;
+        const bool self = m_thread.get_id() == std::this_thread::get_id();
+        std::unique_lock lock(state->mutex);
+        auto abandoned = std::exchange(state->pending, {});
+        lock.unlock();
+        abandoned = {};
+        if (self) return;
+        lock.lock();
+        state->idle.wait(lock, [&] { return !state->active; });
     }
     void drain() {
+        if (m_thread.get_id() == std::this_thread::get_id()) return;
         std::unique_lock lock(m_state->mutex);
         m_state->idle.wait(lock, [state = m_state] { return !state->active && !state->pending; });
     }
@@ -92,9 +124,11 @@ public:
         registry.closing = true;
         registry.idle.wait(lock, [&] { return registry.admitted == 0; });
     }
-    static bool retireDetached(std::function<void()> operation) {
-        auto worker = std::make_shared<PresenceWorker>(Shutdown::detachActive);
-        return worker->post([worker, operation = std::move(operation)] { operation(); });
+    static bool retireDetached(std::function<void()> operation) noexcept {
+        try {
+            auto worker = std::make_shared<PresenceWorker>(Shutdown::detachActive);
+            return worker->post([worker, operation = std::move(operation)] { operation(); });
+        } catch (...) { return false; }
     }
 
 private:
@@ -106,7 +140,10 @@ private:
             auto operation = std::exchange(state->pending, {});
             state->active = true;
             lock.unlock();
-            operation();
+            // A failed operation still retires its detached ticket, clears
+            // active, releases every barrier and admits the latest update.
+            try { operation(); }
+            catch (...) { state->failures.fetch_add(1, std::memory_order_relaxed); }
             operation = {};
             lock.lock();
             state->active = false;

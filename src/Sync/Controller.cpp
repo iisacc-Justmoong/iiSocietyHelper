@@ -1,3 +1,4 @@
+#include "../Core/Diagnostic.h"
 #include "Controller.h"
 #include <QElapsedTimer>
 #include <QDebug>
@@ -208,7 +209,9 @@ public:
     void initialize() {
         store = std::make_unique<Replica>(); sync = new Synchronizer(store.get(), this); timer = new QTimer(this);
         if (qEnvironmentVariableIntValue("SOCIETY_SYNC_TRACE") == 1)
-            qInfo("Society sync: watcher budget=%lld", qlonglong(watchPathLimit()));
+            (void)iiSocietyHelper::detail::deliverDiagnostic(stderr, [&] {
+                qInfo("Society sync: watcher budget=%lld", qlonglong(watchPathLimit()));
+            });
         sync->setContentPolicy(policy);
         sync->setMergeInitialLocalFiles(mergeInitialLocalFiles);
         store->setVerificationProgress([this](const QString &path, qint64 done, qint64 total) {
@@ -259,13 +262,17 @@ public:
         const bool trace=qEnvironmentVariableIntValue("SOCIETY_SYNC_TRACE")==1;
         QElapsedTimer startup;if(trace)startup.start();
         QString error; const auto storage = iiSocietyContainer::SharedStorage::open(path, &error, true);
-        if(trace)qInfo("Society sync startup shared_open_ms=%lld",startup.restart());
+        if(trace) (void)iiSocietyHelper::detail::deliverDiagnostic(stderr, [&] {
+            qInfo("Society sync startup shared_open_ms=%lld",startup.restart());
+        });
         bool ok = storage && store->open(storage->drive().rootPath(), scope);
         const auto binding = ok ? store->binding() : QJsonObject{};
         if (ok && !store->errorString().isEmpty()) { store->close(); ok = false; }
-        if(trace)qInfo("Society sync startup replica_open_ms=%lld",startup.restart());
+        if(trace) (void)iiSocietyHelper::detail::deliverDiagnostic(stderr, [&] {
+            qInfo("Society sync startup replica_open_ms=%lld",startup.restart());
+        });
         if (ok) { container = storage->drive().rootPath(); if (!hostAccess) refreshWatches(); }
-        if(trace)qInfo("Society sync startup watches_ms=%lld",startup.elapsed());
+        if(trace) (void)iiSocietyHelper::detail::deliverDiagnostic(stderr, [&] { qInfo("Society sync startup watches_ms=%lld",startup.elapsed()); });
         if (ok) emit mirrorChanged(generation, binding);
         emit status(generation, ok, false, ok ? QString() : storage ? store->errorString() : error);
     }
@@ -376,7 +383,20 @@ public:
     // Status belongs to a specific received snapshot, not every request from
     // the same device. A new descriptor receives a new owner-thread epoch.
     struct IncomingSnapshot { QJsonObject descriptor; qint64 deadline = 0; quint64 generation = 0; };
-    Controller *q; RequestSender send; QThread *thread = new QThread; SyncWorker *worker;
+    Controller *q;
+    // Pin the same stateful transport through calls that release the controller.
+    std::shared_ptr<RequestSender> send;
+    QThread *thread = new QThread;
+    SyncWorker *worker;
+    quint64 callbackFailures = 0;
+    // Direct owner-thread notifications have no return channel. Preserve the
+    // published state and never dereference this after a receiver destroys q.
+    template<class Notify>
+    void observe(Notify &&notify) const noexcept {
+        const QPointer<Controller> owner(q);
+        try { notify(); }
+        catch (...) { if (owner) ++owner->d->callbackFailures; }
+    }
     std::shared_ptr<std::atomic<quint64>> cancellation = std::make_shared<std::atomic<quint64>>(0);
     std::shared_ptr<std::atomic<quint64>> inspection = std::make_shared<std::atomic<quint64>>(0);
     std::stop_source verificationStop;
@@ -407,14 +427,19 @@ public:
         if (shutdown || !provider) return;
         // Read the adapter identity before admission. A failed descriptor
         // cannot strand a thread slot or suppress a completion notification.
+        const QPointer<Controller> owner(q);
+        const auto initialGeneration = cancellation->load();
         QString providerId;
         try { providerId = provider->id(); }
         catch (...) {
-            emit q->providerFinished(objectPath, {}, restore, false, QStringLiteral("provider_unavailable"));
+            if (owner && initialGeneration == cancellation->load())
+                observe([&] { emit q->providerFinished(objectPath, {}, restore, false, QStringLiteral("provider_unavailable")); });
             return;
         }
+        if (!owner || initialGeneration != cancellation->load()) return;
         if (!ready || providerThreads.size() >= 2) {
-            emit q->providerFinished(objectPath, providerId, restore, false, !ready ? "sync_container_unavailable" : "provider_busy"); return;
+            observe([&] { emit q->providerFinished(objectPath, providerId, restore, false, !ready ? "sync_container_unavailable" : "provider_busy"); });
+            return;
         }
         auto task = new QThread; auto job = new ProviderWorker;
         job->moveToThread(task); providerThreads.insert(task);
@@ -437,14 +462,16 @@ public:
             emit job->finished(ok, error);
         });
         QObject::connect(job, &ProviderWorker::finished, q, [this, revision, objectPath, providerId, restore](bool ok, const QString &error) {
-            if (revision == cancellation->load()) emit q->providerFinished(objectPath, providerId, restore, ok, error);
+            if (revision == cancellation->load())
+                observe([&] { emit q->providerFinished(objectPath, providerId, restore, ok, error); });
         });
         QObject::connect(task, &QThread::finished, job, &QObject::deleteLater);
         QObject::connect(task, &QThread::finished, q, [this, task] { providerThreads.remove(task); });
         QObject::connect(task, &QThread::finished, task, &QObject::deleteLater);
         task->start();
     }
-    Private(Controller *owner, RequestSender sender) : q(owner), send(std::move(sender)), worker(new SyncWorker) {
+    Private(Controller *owner, RequestSender sender)
+        : q(owner), send(std::make_shared<RequestSender>(std::move(sender))), worker(new SyncWorker) {
         snapshotClock.start(); snapshotTimeout.setParent(q); snapshotTimeout.setObjectName(QStringLiteral("Sync.snapshotDeadline"));
         snapshotTimeout.setSingleShot(true); snapshotTimeout.setTimerType(Qt::PreciseTimer);
         QObject::connect(&snapshotTimeout, &QTimer::timeout, q, [this] {
@@ -459,32 +486,36 @@ public:
         worker->cancellation = cancellation; worker->inspection = inspection; worker->moveToThread(thread);
         thread->setObjectName("iiSocietyHelper::Sync-worker");
         QObject::connect(worker, &SyncWorker::namespaceChanged, q, [this](quint64 generation, QJsonObject state) {
-            if (generation == cancellation->load()) emit q->namespaceChanged(state);
+            if (generation == cancellation->load()) observe([&] { emit q->namespaceChanged(state); });
         });
         QObject::connect(worker, &SyncWorker::mirrorChanged, q, [this](quint64 generation, const QJsonObject &binding) {
-            if (generation == cancellation->load()) emit q->mirrorChanged(binding);
+            if (generation == cancellation->load()) observe([&] { emit q->mirrorChanged(binding); });
         });
         QObject::connect(thread, &QThread::finished, worker, &QObject::deleteLater);
         QObject::connect(worker, &SyncWorker::inspected, q,
             [this](quint64 revision, const QString &path, const QString &scope, const QJsonObject &binding, const QString &identifier, const QString &primary) {
                 if (!shutdown && inspection->load() == revision)
-                    emit q->containerInspected(path, scope, binding, identifier, primary);
+                    observe([&] { emit q->containerInspected(path, scope, binding, identifier, primary); });
             });
         QObject::connect(worker, &SyncWorker::status, q, [this](quint64 generation, bool available, bool active, const QString &message) {
             if (generation != cancellation->load()) return;
             if (active || !incomingSnapshots.isEmpty()) syncStatus.publish(StatusCode::InProgress);
             else if (!message.isEmpty()) syncStatus.publish(message == "cancelled" ? StatusCode::Cancelled : StatusCode::Failed);
             if (!opening && ready == available && busy == active && error == message) return;
+            const QPointer<Controller> owner(q);
             if (!message.isEmpty() && qEnvironmentVariableIntValue("SOCIETY_SYNC_TRACE") == 1)
-                qWarning().noquote() << "Society sync error:" << message;
-            ready = available; busy = active; opening = false; error = message; emit q->changed();
+                (void)iiSocietyHelper::detail::deliverDiagnostic(stderr, [&] { qWarning().noquote() << "Society sync error:" << message; });
+            if (!owner || generation != cancellation->load()) return;
+            ready = available; busy = active; opening = false; error = message;
+            observe([&] { emit q->changed(); });
         });
         QObject::connect(worker, &SyncWorker::request, q, [this](quint64 generation, const QString &id, const QString &peer, const QJsonObject &payload) {
             if (generation != cancellation->load() || !authorized.contains(peer)) return;
             QString networkId;
             const QPointer<Controller> owner(q);
-            try { if (send) networkId = send(peer, payload); }
-            catch (...) { /* An unavailable transport completes this request below. */ }
+            const auto transport = send;
+            try { if (*transport) networkId = (*transport)(peer, payload); }
+            catch (...) { if (owner) ++owner->d->callbackFailures; }
             if (!owner || generation != cancellation->load()) return;
             if (networkId.isEmpty()) {
                 QMetaObject::invokeMethod(worker, [w = worker, id, generation] { if (w->generation == generation) w->sync->receive(id, {{"ok", false}, {"error", "transport_unavailable"}}); });
@@ -510,16 +541,20 @@ public:
                 if (!busy && incomingSnapshots.isEmpty()) syncStatus.publish(result.value("ok").toBool() ? StatusCode::Complete : StatusCode::Failed);
             }
         });
-        QObject::connect(worker, &SyncWorker::hostValidated, q, [this](quint64 generation, const QString &peer) { if (generation == cancellation->load()) emit q->hostValidated(peer); });
+        QObject::connect(worker, &SyncWorker::hostValidated, q, [this](quint64 generation, const QString &peer) {
+            if (generation == cancellation->load()) observe([&] { emit q->hostValidated(peer); });
+        });
         QObject::connect(worker, &SyncWorker::synchronized, q, [this](quint64 generation, const QString &peer) {
             if (generation == cancellation->load()) {
                 syncStatus.publish(incomingSnapshots.isEmpty() ? StatusCode::Complete : StatusCode::InProgress);
-                emit q->synchronized(peer);
+                observe([&] { emit q->synchronized(peer); });
             }
         });
-        QObject::connect(worker, &SyncWorker::progress, q, [this](quint64 generation, const QString &path, qint64 done, qint64 total) { if (generation == cancellation->load()) emit q->progress(path, done, total); });
+        QObject::connect(worker, &SyncWorker::progress, q, [this](quint64 generation, const QString &path, qint64 done, qint64 total) {
+            if (generation == cancellation->load()) observe([&] { emit q->progress(path, done, total); });
+        });
         QObject::connect(worker, &SyncWorker::verificationProgress, q, [this](quint64 generation, const QString &path, qint64 done, qint64 total) {
-            if (generation == cancellation->load()) emit q->verificationProgress(path, done, total);
+            if (generation == cancellation->load()) observe([&] { emit q->verificationProgress(path, done, total); });
         });
         thread->start();
     }
@@ -542,6 +577,7 @@ Controller::Controller(RequestSender sender, QObject *parent) : QObject(parent),
 Controller::~Controller() { close(); }
 bool Controller::available() const { return d->ready; }
 bool Controller::busy() const { return d->busy; }
+quint64 Controller::callbackFailureCount() const noexcept { return d->callbackFailures; }
 Status &Controller::status() { return d->syncStatus.status(); }
 QString Controller::errorString() const { return d->error; }
 void Controller::open(const QString &container, const QString &accountScope) {
@@ -566,7 +602,7 @@ void Controller::openInternal(const QString &container, const QString &accountSc
     QMetaObject::invokeMethod(d->worker, [w = d->worker, container, accountScope, revision, hostAccess, verificationStop] {
         w->configure(container, accountScope, revision, hostAccess, verificationStop);
     });
-    emit changed();
+    d->observe([&] { emit changed(); });
 }
 void Controller::close() {
     if (d->scope.isEmpty() && d->path.isEmpty()) return;
@@ -574,7 +610,9 @@ void Controller::close() {
 }
 void Controller::closeAndWait() {
     if (d->shutdown) return;
+    const QPointer<Controller> owner(this);
     close();
+    if (!owner || d->shutdown) return;
     // configure() and any cancelled filesystem operation precede this barrier
     // on the same worker queue. No old replica handle survives the return.
     QMetaObject::invokeMethod(d->worker, [] {}, Qt::BlockingQueuedConnection);

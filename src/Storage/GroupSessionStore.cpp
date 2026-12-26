@@ -1,3 +1,4 @@
+#include "SessionRequest.h"
 #include <iiFileProviderDevice.h>
 #include <iiSocietyHelper/GroupSessionStore.h>
 #include <iiSocietyHelper/StateCrypto.h>
@@ -55,36 +56,13 @@ using SessionAdapter = iisacc::accounts::SessionStore;
 // must never hold a lock or stop delivery of another queued request.
 void notifySession(const SessionAdapter::Completion &completion, SessionAdapter::Result result) noexcept {
     try { if (completion) completion(std::move(result)); }
-    catch (...) { qWarning("Society session completion failed"); }
+    catch (...) {
+        // Delivery is final. The receiver may have closed both this store and
+        // the host's diagnostic pipe before throwing. Never use either here.
+    }
 }
 
-// SessionStore callbacks are serialized on the owner thread. The first
-// callback consumes the continuation, even when a provider subsequently
-// throws or reports the same operation again. A missing provider is never
-// treated as an absent record, which would authorize creating a new key.
-template<class Start>
-void requestSession(QPointer<SessionAdapter> adapter, Start start, SessionAdapter::Completion completion) {
-    const auto pending = std::make_shared<SessionAdapter::Completion>(std::move(completion));
-    const auto retired = std::make_shared<QMetaObject::Connection>();
-    const auto reply = [pending, retired](SessionAdapter::Result result) {
-        auto deliver = std::exchange(*pending, {});
-        if (!deliver) return;
-        QObject::disconnect(*retired);
-        deliver(std::move(result));
-    };
-    try {
-        if (adapter) {
-            // QObject drops outstanding queued calls during destruction.
-            // Release the owner's file lock even if no reply can now arrive.
-            *retired = QObject::connect(adapter, &QObject::destroyed, [reply] {
-                reply({SessionAdapter::Error::Unavailable, {}});
-            });
-            start(*adapter, reply);
-            return;
-        }
-    } catch (...) { /* Declined before handoff or threw after completing. */ }
-    reply({SessionAdapter::Error::Unavailable, {}});
-}
+using iiSocietyHelper::detail::requestSession;
 
 constexpr auto tombstone = "SGS0";
 constexpr auto version = "SGS1";
@@ -283,7 +261,9 @@ void GroupSessionStore::next() {
         if (QDateTime::currentMSecsSinceEpoch() < request.lockDeadline) {
             m_pending.prepend(std::move(request)); QTimer::singleShot(50, this, [this] { next(); }); return;
         }
-        qWarning("Society group state remained busy in another store."); finish(std::move(request), {Error::Unavailable, {}}); return;
+        // No logging dependency on this failure path. The lock owner keeps
+        // its lease and the caller receives the ordinary unavailable result.
+        finish(std::move(request), {Error::Unavailable, {}}); return;
     }
     if (request.operation == Operation::Remove) {
         if (!m_legacy) { finish(std::move(request), {}); return; }

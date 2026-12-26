@@ -33,6 +33,32 @@ bool waitUntil(Predicate predicate, int timeoutMilliseconds)
 
 class PresenceWorkerTests final {
 public:
+    // Only the latest pending job survives coalescing. Even a non-standard
+    // exception from the active job must release the drain barrier.
+    void workerSurvivesFailureAndLastOwnerRelease() {
+        using Worker = iiSocietyHelper::detail::PresenceWorker;
+        Worker worker;
+        std::atomic_int completed = 0;
+        CTEST_CHECK(!worker.post({}));
+        CTEST_CHECK(worker.post([] { throw 42; }));
+        worker.drain();
+        CTEST_COMPARE(worker.failureCount(), std::size_t(1));
+        CTEST_CHECK(worker.post([&] { ++completed; }));
+        worker.drain();
+        CTEST_COMPARE(completed.load(), 1);
+        auto last = std::make_shared<Worker>();
+        auto gone = std::make_shared<std::promise<void>>();
+        auto finished = gone->get_future();
+        auto release = std::make_shared<std::binary_semaphore>(0);
+        CTEST_CHECK(last->post([owner=last,release,gone]() mutable {
+            release->acquire();
+            owner.reset();
+            gone->set_value();
+        }));
+        last.reset();
+        release->release();
+        CTEST_COMPARE(finished.wait_for(std::chrono::seconds(5)), std::future_status::ready);
+    }
     void slowIoDoesNotBlockTheApplicationLoop() {
         iiSocietyHelper::detail::PresenceWorker worker;
         std::promise<void> started, release;
@@ -110,9 +136,11 @@ public:
         callbacks->post([&] { called = true; });
         QCoreApplication::sendPostedEvents(&owner);
         CTEST_CHECK(called);
+        CTEST_COMPARE(callbacks->failureCount(), quint64(1));
         called = false;
         callbacks->post([&] { called = true; });
         callbacks->close();
+        CTEST_CHECK(!callbacks->post([&] { called = true; }));
         QCoreApplication::processEvents();
         CTEST_CHECK(!called);
     }
@@ -146,6 +174,7 @@ int main(int argc, char** argv)
     QCoreApplication application(argc, argv);
     helper_ctest::CTestRunner runner;
     PresenceWorkerTests tests;
+    runner.run("workerSurvivesFailureAndLastOwnerRelease", [&] { tests.workerSurvivesFailureAndLastOwnerRelease(); });
     runner.run("slowIoDoesNotBlockTheApplicationLoop", [&] { tests.slowIoDoesNotBlockTheApplicationLoop(); });
     runner.run("pendingUpdatesAreBoundedAndKeepTheLatest", [&] { tests.pendingUpdatesAreBoundedAndKeepTheLatest(); });
     runner.run("drainPreservesAQueuedCommit", [&] { tests.drainPreservesAQueuedCommit(); });

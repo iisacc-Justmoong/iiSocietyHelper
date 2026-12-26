@@ -10,9 +10,9 @@
   },
   "source": {
     "path": "docs/Sync/Namespace.md",
-    "sha256": "366d07d9981c937fdbf63665a2fd7b9f9231a607331326bdcbbdfc6237b47110",
-    "bytes": 10373,
-    "line_count": 79,
+    "sha256": "f45931b988b97f8abefb5b354f2664402af487db059bdc13b40b88d7332739a0",
+    "bytes": 11143,
+    "line_count": 91,
     "encoding": "utf-8",
     "language": "ko"
   },
@@ -233,10 +233,10 @@
     },
     {
       "id": "b000025",
+      "kind": "list",
       "start_line": 43,
       "end_line": 45,
       "raw": "- 객체: 기본 local 투영; 저장 대상: Society 호스트의 로컬 디렉터리; 동작: 네트워크 없이 변경을 확정하고 모든 복제의 원본으로 사용\n- 객체: `DirectoryObjectProvider`; 저장 대상: 별도 Mac 디렉터리 또는 마운트한 NAS; 동작: 스트리밍 해시·크기 검사 후 원자적 저장, hard link 불필요\n- 객체: `RemoteObjectProvider`; 저장 대상: 명시적으로 설정한 NAS/S3 rclone remote; 동작: iiWebServer StorageBridge 사용, S3 multipart 지원은 선택한 rclone에 위임, 저장 후 다시 읽어 해시 검사\n",
-      "kind": "list",
       "items": [
         {
           "marker": "-",
@@ -370,7 +370,7 @@
       "kind": "paragraph",
       "start_line": 75,
       "end_line": 75,
-      "raw": "SQLite schema 2에서 3으로 이전할 때 기존 호스트의 최신 레코드를 시작 리비전으로 가져온다. 과거에 저장하지 않았던 이력은 만들어내지 않는다. 기존 미러는 확정 저널을 처음부터 받고, 작업 파일과 오프라인 편집은 보존한다. SQLite WAL과 authority metadata는 기기 로컬 디스크에 둔다. NAS/S3에는 객체 바이트만 저장한다. 리비전 이력은 자동 GC하지 않는다.\n"
+      "raw": "SQLite schema 2에서 3으로 이전할 때 기존 호스트의 최신 레코드를 시작 리비전으로 가져온다. 과거에 저장하지 않았던 이력은 만들어내지 않는다. 기존 미러는 확정 저널을 처음부터 받고, 작업 파일과 오프라인 편집은 보존한다. SQLite 복제 저널과 authority metadata는 기기 로컬 디스크에 둔다. NAS/S3에는 객체 바이트만 저장한다. 리비전 이력은 자동 GC하지 않는다.\n"
     },
     {
       "id": "b000042",
@@ -399,6 +399,106 @@
       "start_line": 79,
       "end_line": 79,
       "raw": "`iiSocietyHelper::Sync.Namespace`는 오프라인 확정, 3개 노드의 호스트 결정 수렴, 메타데이터/작업 상태 분리, 이력·상한 스냅샷, 위조·재전송 롤백, schema 이전, 공급자 장애·손상·복구를 검사한다. `IIWEBSERVER_TEST_RCLONE`을 설정하면 로컬의 인증된 S3 호환 서버로 실제 저장·읽기·SHA-256 왕복을 실행한다. 이는 AWS 실계정이나 실제 NAS·모바일 무선 전송 검증과 구분한다.\n"
+    },
+    {
+      "id": "b000046",
+      "kind": "blank",
+      "start_line": 80,
+      "end_line": 80,
+      "raw": "\n"
+    },
+    {
+      "id": "b000047",
+      "kind": "heading",
+      "start_line": 81,
+      "end_line": 81,
+      "raw": "## 복제 저널의 가용성\n",
+      "level": 2,
+      "title": "복제 저널의 가용성"
+    },
+    {
+      "id": "b000048",
+      "kind": "blank",
+      "start_line": 82,
+      "end_line": 82,
+      "raw": "\n"
+    },
+    {
+      "id": "b000049",
+      "kind": "list",
+      "start_line": 83,
+      "end_line": 84,
+      "raw": "- 네임스페이스 리비전과 커서는 같은 복제 저널의 커밋 상태를 기준으로 읽는다. 저장소가 교체되거나 저널을 열 수 없는 경우에는 변경을 승인하거나 커서를 앞당기지 않는다.\n- 기존 WAL에서 롤백 저널로 전환할 때도 이전 리비전과 커서를 보존한다. 전환 실패 시 [초기 준비 절차](../SyncStartup.md)를 따른다.\n",
+      "items": [
+        {
+          "marker": "-",
+          "text": "네임스페이스 리비전과 커서는 같은 복제 저널의 커밋 상태를 기준으로 읽는다. 저장소가 교체되거나 저널을 열 수 없는 경우에는 변경을 승인하거나 커서를 앞당기지 않는다.",
+          "checked": null
+        },
+        {
+          "marker": "-",
+          "text": "기존 WAL에서 롤백 저널로 전환할 때도 이전 리비전과 커서를 보존한다. 전환 실패 시 [초기 준비 절차](../SyncStartup.md)를 따른다.",
+          "checked": null
+        }
+      ]
+    },
+    {
+      "id": "b000050",
+      "kind": "blank",
+      "start_line": 85,
+      "end_line": 85,
+      "raw": "\n"
+    },
+    {
+      "id": "b000051",
+      "kind": "thematic_break",
+      "start_line": 86,
+      "end_line": 86,
+      "raw": "---\n"
+    },
+    {
+      "id": "b000052",
+      "kind": "paragraph",
+      "start_line": 87,
+      "end_line": 87,
+      "raw": "수정: Codex (GPT-6) · 2026-12-26 01:57 KST · 권한 이력과 복제 저널의 기기 로컬 보관 및 장애 처리 원칙을 명시한다.\n"
+    },
+    {
+      "id": "b000053",
+      "kind": "blank",
+      "start_line": 88,
+      "end_line": 88,
+      "raw": "\n"
+    },
+    {
+      "id": "b000054",
+      "kind": "heading",
+      "start_line": 89,
+      "end_line": 89,
+      "raw": "## 작성·변경 기록\n",
+      "level": 2,
+      "title": "작성·변경 기록"
+    },
+    {
+      "id": "b000055",
+      "kind": "blank",
+      "start_line": 90,
+      "end_line": 90,
+      "raw": "\n"
+    },
+    {
+      "id": "b000056",
+      "kind": "list",
+      "start_line": 91,
+      "end_line": 91,
+      "raw": "- 변경: Codex | 2026-12-26T01:57:21+09:00 | 권한 이력과 복제 저널의 기기 로컬 보관 및 장애 처리 원칙을 명시한다.\n",
+      "items": [
+        {
+          "marker": "-",
+          "text": "변경: Codex | 2026-12-26T01:57:21+09:00 | 권한 이력과 복제 저널의 기기 로컬 보관 및 장애 처리 원칙을 명시한다.",
+          "checked": null
+        }
+      ]
     }
   ],
   "outline": [
@@ -433,6 +533,22 @@
       "title": "이전·내구성·검증",
       "anchor": "이전내구성검증",
       "start_line": 73
+    },
+    {
+      "block_id": "b000047",
+      "parent_id": "b000001",
+      "level": 2,
+      "title": "복제 저널의 가용성",
+      "anchor": "복제-저널의-가용성",
+      "start_line": 81
+    },
+    {
+      "block_id": "b000054",
+      "parent_id": "b000001",
+      "level": 2,
+      "title": "작성·변경 기록",
+      "anchor": "작성변경-기록",
+      "start_line": 89
     }
   ],
   "indexes": {
@@ -482,7 +598,7 @@
       {
         "block_id": "b000041",
         "line": 75,
-        "text": "SQLite schema 2에서 3으로 이전할 때 기존 호스트의 최신 레코드를 시작 리비전으로 가져온다. 과거에 저장하지 않았던 이력은 만들어내지 않는다. 기존 미러는 확정 저널을 처음부터 받고, 작업 파일과 오프라인 편집은 보존한다. SQLite WAL과 authority metadata는 기기 로컬 디스크에 둔다. NAS/S3에는 객체 바이트만 저장한다. 리비전 이력은 자동 GC하지 않는다.",
+        "text": "SQLite schema 2에서 3으로 이전할 때 기존 호스트의 최신 레코드를 시작 리비전으로 가져온다. 과거에 저장하지 않았던 이력은 만들어내지 않는다. 기존 미러는 확정 저널을 처음부터 받고, 작업 파일과 오프라인 편집은 보존한다. SQLite 복제 저널과 authority metadata는 기기 로컬 디스크에 둔다. NAS/S3에는 객체 바이트만 저장한다. 리비전 이력은 자동 GC하지 않는다.",
         "basis": "lexical_match",
         "context": "paragraph"
       }
@@ -502,6 +618,13 @@
         "target": "https://rclone.org/commands/rclone_copyto/",
         "kind": "external",
         "line": 71
+      },
+      {
+        "block_id": "b000049",
+        "label": "초기 준비 절차",
+        "target": "../SyncStartup.md",
+        "kind": "relative",
+        "line": 84
       }
     ],
     "tables": []

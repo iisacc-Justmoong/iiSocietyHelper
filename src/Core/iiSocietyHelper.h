@@ -115,6 +115,9 @@ public:
     // timer or storage-monitor worker starts until an explicit storage command.
     FileSystem(Initialization initialization, QObject *parent = nullptr);
     ~FileSystem() override;
+    // Read on the owner thread. Failed direct notifications are counted
+    // independently from the drive error and synchronization result.
+    [[nodiscard]] quint64 callbackFailureCount() const noexcept;
     // On the owner thread: cancel new mirror/intake work and retire the native
     // monitor without waiting. Call before the process-wide shutdown barrier.
     void prepareForShutdown();
@@ -243,6 +246,8 @@ public:
     // The default constructor retains its existing eager-discovery behavior.
     explicit Helper(FileSystem::Initialization storageInitialization, QObject *parent = nullptr);
     ~Helper() override;
+    // Owner-thread diagnostic only. Never includes message or peer data.
+    [[nodiscard]] quint64 callbackFailureCount() const noexcept;
 
     [[nodiscard]] bool start(const ApplicationInfo &application,
                              const ObservationOptions &options = {}, QString *error = nullptr);

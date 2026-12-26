@@ -16,10 +16,15 @@
 #include <QCoreApplication>
 #include <QEvent>
 #include <exception>
+#include <memory>
 #include <QTemporaryDir>
 #include <QTimer>
 #include <QElapsedTimer>
 #include <QProcess>
+#include <QSqlDatabase>
+#include <QSqlQuery>
+#include <QScopeGuard>
+#include <QUuid>
 
 using namespace iiSocietyHelper::Sync;
 static void put(const QString &path, QByteArray data) { QDir().mkpath(QFileInfo(path).absolutePath()); QFile f(path); CTEST_CHECK(f.open(QIODevice::WriteOnly)); CTEST_COMPARE(f.write(data), data.size()); }
@@ -40,6 +45,124 @@ class SyncTests : public QObject {
         CTEST_CHECK_MESSAGE(completed[0][1].toBool(), qPrintable(completed[0][2].toString()));
     }
 public:
+    // Direct receivers can fail before issuing a reply or after consuming it.
+    // Neither an old request nor its terminal signal may fail a new generation.
+    void receiverExceptionsStayWithTheCurrentRequest() {
+        const auto root = society_test::root(QString::fromUtf8(SYNC_TEST_DIRECTORY));
+        QTemporaryDir a(root + "/events-client-XXXXXX.societycontainer"), b(root + "/events-host-XXXXXX.societycontainer");
+        CTEST_CHECK(iiSocietyContainer::SocietyDrive::create(a.path()) && iiSocietyContainer::SocietyDrive::create(b.path()));
+        Replica client, host;
+        CTEST_CHECK(client.open(a.path(), QString(64, 'a')) && host.open(b.path(), QString(64, 'a')));
+        cycle(client, host);
+        Synchronizer sync(&client);
+        helper_ctest::SignalRecorder done(&sync, &Synchronizer::finished);
+        int notifications = 0;
+        connect(&sync, &Synchronizer::finished, &sync, [&] { ++notifications; throw 1; });
+        CTEST_CHECK(sync.start("host"));
+        bool escaped = false;
+        try { sync.stop(); } catch (...) { escaped = true; }
+        CTEST_CHECK(!escaped && !sync.busy() && done.size() == 1 && notifications == 1);
+        bool reject = true;
+        connect(&sync, &Synchronizer::requestReady, &sync, [&](const auto &id, const auto &, const auto &wire) {
+            if (reject) { reject = false; throw 2; }
+            const auto request = wire.value("message").toObject();
+            const auto response = host.handle("client", request);
+            sync.receive(id, {{"ok", true}, {"result", response}});
+            if (request.value("action") == "describe") throw 3;
+        });
+        CTEST_CHECK(sync.start("host"));
+        CTEST_WAIT_COMPARE_TIMEOUT(done.size(), 2, 5000);
+        CTEST_CHECK(!sync.busy() && !done[1][1].toBool());
+        CTEST_COMPARE(done[1][2].toString(), QStringLiteral("sync_request_callback_failed"));
+        int bindings = 0, validations = 0, advances = 0;
+        connect(&sync, &Synchronizer::mirrorChanged, &sync, [&] { ++bindings; throw 4; });
+        connect(&sync, &Synchronizer::hostValidated, &sync, [&] { ++validations; throw 5; });
+        connect(&sync, &Synchronizer::progress, &sync, [&] { ++advances; throw 6; });
+        put(a.filePath("Files/next"), "after error");
+        CTEST_CHECK(sync.start("host"));
+        CTEST_WAIT_COMPARE_TIMEOUT(done.size(), 3, 20000);
+        CTEST_CHECK_MESSAGE(done[2][1].toBool(), qPrintable(done[2][2].toString()));
+        CTEST_CHECK(!sync.busy() && notifications == 3 && bindings && validations && advances);
+        CTEST_COMPARE(sync.callbackFailureCount(), quint64(notifications + bindings + validations + advances + 2));
+        CTEST_COMPARE(get(b.filePath("Files/next")), QByteArray("after error"));
+
+        auto disposable = std::make_unique<Synchronizer>(&client);
+        connect(disposable.get(), &Synchronizer::finished, this, [&] { disposable.reset(); throw 7; });
+        CTEST_CHECK(disposable->start("host"));
+        disposable->setExpectedHost("replacement", host.containerId());
+        CTEST_CHECK(!disposable);
+    }
+
+    // A fault in the second acknowledgement must leave both matching local
+    // proposals retryable. The remote files have already been published.
+    void matchingAcknowledgementsRollbackTogether() {
+        const auto root = society_test::root(QString::fromUtf8(SYNC_TEST_DIRECTORY));
+        QTemporaryDir a(root + "/ack-client-XXXXXX.societycontainer"), b(root + "/ack-host-XXXXXX.societycontainer");
+        CTEST_CHECK(iiSocietyContainer::SocietyDrive::create(a.path()) && iiSocietyContainer::SocietyDrive::create(b.path()));
+        Replica client, host;
+        CTEST_CHECK(client.open(a.path(), QString(64, 'a')) && host.open(b.path(), QString(64, 'a')));
+        cycle(client, host);
+        put(a.filePath("Files/ack-a"), "one");
+        put(a.filePath("Files/ack-b"), "two");
+        CTEST_CHECK(client.scan());
+        const auto beforeA = client.record("files/ack-a"), beforeB = client.record("files/ack-b");
+        CTEST_CHECK(!beforeA.isEmpty() && !beforeB.isEmpty());
+        const auto name = QUuid::createUuid().toString();
+        const auto clean = qScopeGuard([&] { QSqlDatabase::removeDatabase(name); });
+        auto fault = QSqlDatabase::addDatabase("QSQLITE", name);
+        fault.setDatabaseName(a.filePath(".society-sync/journal.sqlite"));
+        CTEST_CHECK(fault.open());
+        QSqlQuery sql(fault);
+        CTEST_CHECK(sql.exec("CREATE TRIGGER reject_second BEFORE UPDATE ON entries "
+            "WHEN NEW.path='files/ack-b' AND instr(CAST(NEW.data AS TEXT),'\"revision\"')>0 "
+            "BEGIN SELECT RAISE(ABORT, 'acknowledgement unavailable'); END"));
+        Synchronizer sync(&client);
+        helper_ctest::SignalRecorder done(&sync, &Synchronizer::finished);
+        connect(&sync, &Synchronizer::requestReady, &sync, [&](const auto &id, const auto &, const auto &wire) {
+            sync.receive(id, {{"ok", true}, {"result", host.handle("client", wire.value("message").toObject())}});
+        });
+        CTEST_CHECK(sync.start("host"));
+        CTEST_WAIT_COMPARE_TIMEOUT(done.size(), 1, 20000);
+        CTEST_CHECK(!done[0][1].toBool() && !sync.busy());
+        CTEST_COMPARE(get(b.filePath("Files/ack-a")), QByteArray("one"));
+        CTEST_COMPARE(get(b.filePath("Files/ack-b")), QByteArray("two"));
+        CTEST_COMPARE(client.record("files/ack-a"), beforeA);
+        CTEST_COMPARE(client.record("files/ack-b"), beforeB);
+        CTEST_CHECK(sql.exec("DROP TRIGGER reject_second"));
+        CTEST_CHECK(sync.start("host"));
+        CTEST_WAIT_COMPARE_TIMEOUT(done.size(), 2, 20000);
+        CTEST_CHECK_MESSAGE(done[1][1].toBool(), qPrintable(done[1][2].toString()));
+        for (const auto *path : {"files/ack-a", "files/ack-b"}) {
+            CTEST_CHECK(!host.record(path).value("revision").toString().isEmpty());
+            CTEST_COMPARE(client.record(path).value("revision"), host.record(path).value("revision"));
+        }
+
+        // Edit the second proposal after the host consumed its bytes. The
+        // matching prefix can commit, but the new local bytes must survive.
+        put(a.filePath("Files/ack-a"), "next a");
+        put(a.filePath("Files/ack-b"), "next b");
+        Synchronizer edited(&client);
+        helper_ctest::SignalRecorder completed(&edited, &Synchronizer::finished);
+        bool changed = false;
+        connect(&edited, &Synchronizer::requestReady, &edited, [&](const auto &id, const auto &, const auto &wire) {
+            const auto request = wire.value("message").toObject();
+            const auto response = host.handle("client", request);
+            if (!changed && request.value("action") == "commit" && response.value("complete").toBool()
+                && request.value("entry").toObject().value("path") == "files/ack-b") {
+                put(a.filePath("Files/ack-b"), "edited while awaiting confirmation");
+                changed = true;
+            }
+            edited.receive(id, {{"ok", true}, {"result", response}});
+        });
+        CTEST_CHECK(edited.start("host"));
+        CTEST_WAIT_COMPARE_TIMEOUT(completed.size(), 1, 20000);
+        CTEST_CHECK_MESSAGE(completed[0][1].toBool(), qPrintable(completed[0][2].toString()));
+        CTEST_CHECK(changed);
+        CTEST_COMPARE(get(a.filePath("Files/ack-b")), QByteArray("edited while awaiting confirmation"));
+        cycle(client, host);
+        CTEST_COMPARE(get(b.filePath("Files/ack-b")), QByteArray("edited while awaiting confirmation"));
+    }
+
     // A direct observer may stop a ready mirror during the binding notification.
     // The cancelled generation must not announce a usable host afterwards.
     void cancellationFromMirrorNotificationDoesNotValidateHost() {
@@ -907,6 +1030,8 @@ int main(int argc, char** argv)
     struct FlushDeferredDeletes {
         ~FlushDeferredDeletes() { QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete); }
     };
+    runner.run("receiverExceptionsStayWithTheCurrentRequest", [&] { FlushDeferredDeletes cleanup; tests.receiverExceptionsStayWithTheCurrentRequest(); });
+    runner.run("matchingAcknowledgementsRollbackTogether", [&] { FlushDeferredDeletes cleanup; tests.matchingAcknowledgementsRollbackTogether(); });
     runner.run("cancellationFromMirrorNotificationDoesNotValidateHost", [&] { FlushDeferredDeletes cleanup; tests.cancellationFromMirrorNotificationDoesNotValidateHost(); });
     runner.run("cancellationAtBootstrapCompletionDoesNotValidateHost", [&] { FlushDeferredDeletes cleanup; tests.cancellationAtBootstrapCompletionDoesNotValidateHost(); });
     runner.run("restartFromHostValidationDoesNotRequestAnOldPage", [&] { FlushDeferredDeletes cleanup; tests.restartFromHostValidationDoesNotRequestAnOldPage(); });

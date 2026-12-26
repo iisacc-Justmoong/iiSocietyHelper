@@ -84,7 +84,7 @@
       "document_id": "urn:iisacc:document:532e21319bde002f6f3504bdfdf4d32452c30e7357e85712e59c78bf7d860add",
       "source": "docs/FILESYSTEM_SHUTDOWN.md",
       "agent_json": "docs/FILESYSTEM_SHUTDOWN.agent.json",
-      "source_sha256": "4d458ed775103c1be9c5a9213a5747fb3584414e794aa9b991d25dc56cdee788",
+      "source_sha256": "30cf489980176cfe357295b36c82f3984d602d064116013bc3960717d296bd61",
       "role": "guide"
     },
     {
@@ -196,7 +196,7 @@
       "document_id": "urn:iisacc:document:6a8fcdaa49f0863d232d3d3d4a710f7adac90c677cfac7c850c33eb7ecb557dc",
       "source": "docs/Sync/Namespace.md",
       "agent_json": "docs/Sync/Namespace.agent.json",
-      "source_sha256": "366d07d9981c937fdbf63665a2fd7b9f9231a607331326bdcbbdfc6237b47110",
+      "source_sha256": "f45931b988b97f8abefb5b354f2664402af487db059bdc13b40b88d7332739a0",
       "role": "guide"
     },
     {
@@ -217,7 +217,7 @@
       "document_id": "urn:iisacc:document:a03c56e3bb25caf98ac44fc4e016e4190f03177e38f1bd77e9d4a2faaf02dc5e",
       "source": "docs/Sync/README.md",
       "agent_json": "docs/Sync/README.agent.json",
-      "source_sha256": "af26ab68c17dc8a4cebdc006ea453f8008d22c7020537d84d72d6fd095f6f52c",
+      "source_sha256": "3583f2447b6afa8403d0da9b8fa177d052320b946c089f868c7b527e0fae79ad",
       "role": "overview"
     },
     {
@@ -245,7 +245,7 @@
       "document_id": "urn:iisacc:document:f22c9550773631137c0ebec8ca2a6345075976f2fa4d6b93d97cf68f64c496fc",
       "source": "docs/SyncStartup.md",
       "agent_json": "docs/SyncStartup.agent.json",
-      "source_sha256": "a5c4c34ceab08e1ec3f6dae4247c4025577298470051e5d4c6737f9866a246f5",
+      "source_sha256": "2efc6ecc13c7ac2f2a8044186cdeb59deb672f9f74601349912f5e82ebf37333",
       "role": "guide"
     },
     {

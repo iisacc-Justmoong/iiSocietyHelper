@@ -15,6 +15,9 @@ public:
     void stop();
     void setExpectedHost(QString host, QString container);
     bool busy() const;
+    // Owner-thread diagnostic across runs. Includes direct receiver failures,
+    // even when a synchronous reply already consumed the request.
+    [[nodiscard]] quint64 callbackFailureCount() const noexcept;
     Status &status();
     // FullReplica remains available for explicit backup/replica consumers.
     // Society interactive clients use MetadataFirst.
