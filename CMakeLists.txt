@@ -28,6 +28,14 @@ endif()
 include(GNUInstallDirs)
 include(CMakePackageConfigHelpers)
 include(CTest)
+include(cmake/iiSocietyHelperMemoryConfig.cmake)
+install(FILES cmake/iiSocietyHelperMemoryConfig.cmake DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/iiSocietyHelperMemory)
+
+if(BUILD_TESTING)
+    add_executable(iiSocietyHelperContainerMemoryTests tests/container_memory.cpp)
+    target_link_libraries(iiSocietyHelperContainerMemoryTests PRIVATE iiSocietyHelper::ContainerMemory)
+    add_test(NAME iiSocietyHelper.ContainerMemory COMMAND iiSocietyHelperContainerMemoryTests)
+endif()
 if(BUILD_TESTING)
     set(IISOCIETYHELPER_SYNC_TEST_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/resources" CACHE STRING
         "Test data directory as seen by the target runtime")
@@ -97,6 +105,7 @@ install(FILES "${CMAKE_CURRENT_BINARY_DIR}/iiSocietyHelperNativeConfig.cmake"
     "${CMAKE_CURRENT_BINARY_DIR}/iiSocietyHelperNativeConfigVersion.cmake"
     DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/iiSocietyHelperNative COMPONENT ResidentClient)
 set(_helper_root_headers
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/Files/ContainerMemory.h"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/Core/Export.h"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/Account/AccountSession.h"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/Client/Client.h"
@@ -158,6 +167,7 @@ if(BUILD_TESTING)
 endif()
 option(IISOCIETYHELPER_BUILD_CORE "Build the account, IPC, storage, sync and remote-generation facade" ON)
 if(NOT IISOCIETYHELPER_BUILD_CORE)
+    install(FILES src/Files/ContainerMemory.h DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/iiSocietyHelper)
     set(IISOCIETYHELPER_BUILD_GENERATION_HOST OFF)
     set(IISOCIETYHELPER_WITH_BLE OFF)
     include(cmake/Monitoring.cmake)
@@ -258,7 +268,8 @@ target_link_libraries(iiSocietyHelper PRIVATE Threads::Threads iiSDKCore::Runtim
 if(WIN32)
     target_link_libraries(iiSocietyHelper PRIVATE advapi32)
 endif()
-target_sources(iiSocietyHelper PRIVATE src/Files/FilePresentation.cpp src/Files/FilePresentation_p.h)
+target_sources(iiSocietyHelper PRIVATE src/Files/ContainerMirror.cpp src/Files/ContainerMirror.h
+    src/Files/ParallelSections_p.h src/Files/FilePresentation.cpp src/Files/FilePresentation_p.h)
 target_link_libraries(iiSocietyHelper PRIVATE iiFileProvider::Native)
 target_include_directories(iiSocietyHelper PUBLIC
     "$<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/src>"
@@ -615,10 +626,13 @@ if(BUILD_TESTING)
         target_link_libraries(iiSocietyHelper_filesystem_tests PRIVATE iiSocietyHelper::iiSocietyHelper iiSocietyHelper::Monitoring iiFileProvider::iiFileProvider iiFileProvider::Native Qt6::Qml)
         target_compile_definitions(iiSocietyHelper_filesystem_tests PRIVATE
             HELPER_TEST_DIRECTORY="${CMAKE_CURRENT_SOURCE_DIR}/resources"
+            HELPER_TREE_PYTHON="${Python3_EXECUTABLE}"
+            HELPER_TREE_MODULE="${CMAKE_CURRENT_SOURCE_DIR}/src/Files"
             HELPER_FILESYSTEM_PEER="$<TARGET_FILE:iiSocietyHelper_filesystem_peer>"
             HELPER_DIAGNOSTIC_EXECUTABLE="$<TARGET_FILE:ii-society-helper>")
         add_dependencies(iiSocietyHelper_filesystem_tests iiSocietyHelper_filesystem_peer ii-society-helper)
         iisociety_fixture_test(iiSocietyHelper.filesystem iiSocietyHelper_filesystem_tests)
+        iisociety_fixture_test(iiSocietyHelper.filesystem.tree iiSocietyHelper_filesystem_tests parallelContainerTreePreservesSectionsAndEmptyDirectories)
         iisociety_fixture_test(iiSocietyHelper.filesystem.offline iiSocietyHelper_filesystem_tests deferredStorageDoesNotDiscoverTheDefaultDrive)
         add_test(NAME iiSocietyHelper.filesystem_ctest_contract
             COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_ctest_filesystem.py")
@@ -647,7 +661,7 @@ install(TARGETS iiSocietyHelper EXPORT iiSocietyHelperTargets
     LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR}
     ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR} FRAMEWORK DESTINATION ${CMAKE_INSTALL_LIBDIR})
 install(FILES src/Core/iiSocietyHelper.h src/Delivery/DeliveryStore.h DESTINATION ${CMAKE_INSTALL_INCLUDEDIR})
-install(FILES src/Client/resident_client.py DESTINATION ${CMAKE_INSTALL_DATADIR}/iiSocietyHelper/python)
+install(FILES src/Client/resident_client.py src/Files/container_tree.py DESTINATION ${CMAKE_INSTALL_DATADIR}/iiSocietyHelper/python)
 install(FILES ${_helper_root_headers} DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/iiSocietyHelper)
 install(DIRECTORY src/Sync src/Monitoring src/Generation DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/iiSocietyHelper FILES_MATCHING PATTERN "*.h"
     PATTERN "ConfinedFiles.h" EXCLUDE PATTERN "NamespaceJournal.h" EXCLUDE

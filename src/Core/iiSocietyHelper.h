@@ -2,6 +2,7 @@
 
 #include <iiSocietyHelper/Export.h>
 #include <iiSocietyHelper/Client.h>
+#include <iiSocietyHelper/ContainerMemory.h>
 #include <iiSocietyHelper/AccountSession.h>
 
 #include <iiAccountManager/AccountManager.h>
@@ -11,6 +12,7 @@
 
 #include <QDateTime>
 #include <QObject>
+#include <QMap>
 #include <QString>
 #include <QUrl>
 #include <QVariantList>
@@ -84,6 +86,27 @@ public:
     [[nodiscard]] static QVariant decode(const QVariantMap &payload, QString *error = nullptr);
 };
 
+/// One section, directory or file. Directories have an empty alias, including
+/// empty folders. Files own the same metadata values as the flat mirror. A
+/// catalog-only node has no local payload or placeholder (available == false).
+struct ContainerNode {
+    QString name;
+    bool available = false;
+    QVariantMap alias;
+    QMap<QString, ContainerNode> children; // Direct children by exact leaf name.
+    bool operator==(const ContainerNode &) const = default;
+};
+
+/// Detached, implicitly shared value. Sections use logical keys, names use
+/// the drive layout. An empty id denotes no accepted snapshot. A bounded scan
+/// reports omitted entries so absence cannot be mistaken for deletion.
+using ContainerTree = BasicContainerTree<QString, QString, QMap<QString, ContainerNode>>;
+
+/// Blocking, observational native scan of an explicit ready drive. No default
+/// discovery, layout upgrades or watcher registration. An empty id signals failure.
+[[nodiscard]] IISOCIETYHELPER_EXPORT ContainerTree inspectContainerTree(
+    const QString &path, QString *error = nullptr);
+
 // Immutable storage selection and already discovered Alias values. No QObject,
 // worker, timer, account session or writable file binding is retained. A default
 // value is invalid; isValid() means captured, not that the drive is still mounted.
@@ -144,6 +167,9 @@ public:
     [[nodiscard]] QVariantList sections() const; // {key, name, path}
     [[nodiscard]] QString errorString() const;
     [[nodiscard]] iiSocietyContainer::Container *container() const;
+    /// Copy on the owner thread without I/O. The returned tree can be read
+    /// independently after a later refresh, selection change or owner teardown.
+    [[nodiscard]] ContainerTree containerTree() const;
     // Credential-free state published by SocietyContainerDaemon. Delivery is on
     // this QObject's thread; daemonRunning becomes false for stale heartbeats.
     [[nodiscard]] QVariantMap containerState() const;
@@ -219,6 +245,8 @@ public:
 signals:
     void storageChanged();
     void synchronizationFinished(bool success);
+    // Also emitted for directory-only changes invisible to the Alias list.
+    void containerTreeChanged();
     void containerStateChanged();
     void errorChanged();
 

@@ -35,6 +35,7 @@
 #include <QCryptographicHash>
 #include <QDirIterator>
 #include <future>
+#include "Files/ParallelSections_p.h"
 
 using namespace iiSocietyHelper;
 using namespace iiSocietyContainer;
@@ -195,6 +196,75 @@ public:
         CTEST_CHECK(!iiSocietyHelper::exportMedia(QUrl::fromLocalFile(invalid),QUrl::fromLocalFile(target)).success);
         CTEST_COMPARE(iiFileProvider::File::read(target),output);CTEST_COMPARE(iiFileProvider::File::read(source),bytes);
     }
+    // A snapshot owns its hierarchy independently of drive and QObject lifetimes.
+    void parallelContainerTreePreservesSectionsAndEmptyDirectories() {
+        // A serial implementation times out here. No disk speed assumption:
+        // the first two readers must both enter before either can return.
+        std::promise<void> entered[2];
+        auto first = entered[0].get_future(), second = entered[1].get_future();
+        const auto order = iiSocietyHelper::detail::readSections(9, [&](std::size_t i) {
+            if (i < 2) {
+                entered[i].set_value();
+                if ((i ? first : second).wait_for(std::chrono::seconds(5)) != std::future_status::ready)
+                    throw std::runtime_error("section readers did not overlap");
+            }
+            return i;
+        });
+        for (std::size_t i = 0; i < order.size(); ++i) CTEST_COMPARE(order[i], i);
+        const auto root = createDrive("tree");
+        CTEST_CHECK(!root.isEmpty());
+        CTEST_CHECK(QDir().mkpath(root + "/Files/a/empty"));
+        CTEST_CHECK(createText(root + "/Files/a/item.txt", "local"));
+        CTEST_CHECK(createText(root + "/Files/a/.secret", "private"));
+        CTEST_CHECK(createText(root + "/Published/item.txt", "published"));
+        CTEST_CHECK(createText(root + "/Photos/item.txt", "photo"));
+        CTEST_CHECK(createText(root + "/Generation History/frame.png", "frame"));
+#ifndef Q_OS_WIN
+        CTEST_CHECK(QFile::link(root + "/Photos", root + "/Files/redirect"));
+#endif
+        FileSystem files(FileSystem::Initialization::Deferred);
+        CTEST_CHECK(files.containerTree().sections.isEmpty());
+        bool consistent = false;
+        connect(files.container(), &Container::stateChanged, this, [&] {
+            consistent = files.containerTree().containerId == files.container()->containerId();
+        });
+        helper_ctest::SignalRecorder changed(&files, &FileSystem::containerTreeChanged);
+        CTEST_CHECK(files.open(root));
+        const auto tree = files.containerTree();
+        CTEST_CHECK(consistent && !tree.truncated);
+        CTEST_COMPARE(tree.rootPath, root);
+        CTEST_COMPARE(tree.sections.size(), allStoreSections().size());
+        for (const auto section : allStoreSections())
+            CTEST_COMPARE(tree.sections.value(storeSectionKey(section)).name, storeSectionName(section));
+        const auto folder = tree.sections.value("files").children.value("a");
+        CTEST_CHECK(folder.available && folder.alias.isEmpty());
+        CTEST_CHECK(folder.children.value("empty").available);
+        CTEST_CHECK(!folder.children.contains(".secret"));
+        CTEST_CHECK(!tree.sections.value("files").children.contains("redirect"));
+        CTEST_COMPARE(folder.children.value("item.txt").alias, files.container()->alias("files/a/item.txt"));
+        CTEST_COMPARE(tree.sections.value("photos").children.value("item.txt").alias.value("size").toLongLong(), 5);
+        CTEST_COMPARE(tree.sections.value("published").children.value("item.txt").alias.value("size").toLongLong(), 9);
+        CTEST_CHECK(tree.sections.value("generation-history").children.contains("frame.png"));
+        CTEST_CHECK(files.container()->alias("photos/item.txt").isEmpty());
+        QProcess python;
+        python.start(QStringLiteral(HELPER_TREE_PYTHON), {"-B", "-c",
+            "import sys; sys.path.insert(0,sys.argv[1]); from container_tree import read_container_tree; "
+            "t=read_container_tree(*sys.argv[2:]); "
+            "print(t['sections']['photos']['children']['item.txt']['alias']['key'])",
+            QStringLiteral(HELPER_TREE_MODULE), QStringLiteral(HELPER_DIAGNOSTIC_EXECUTABLE), root});
+        CTEST_CHECK(python.waitForFinished(20000));
+        CTEST_CHECK_MESSAGE(python.exitCode() == 0, python.readAllStandardError().constData());
+        CTEST_COMPARE(python.readAllStandardOutput().trimmed(), QByteArray("photos/item.txt"));
+        CTEST_CHECK(files.synchronize());
+        CTEST_COMPARE(changed.count(), 1);
+        CTEST_CHECK(QDir().rmdir(root + "/Files/a/empty"));
+        CTEST_CHECK(files.synchronize());
+        CTEST_COMPARE(changed.count(), 2);
+        CTEST_CHECK(!files.containerTree().sections.value("files").children.value("a").children.contains("empty"));
+        CTEST_CHECK(tree.sections.value("files").children.value("a").children.contains("empty"));
+        CTEST_CHECK(!files.open(m_fixture.filePath("absent")));
+        CTEST_CHECK(files.containerTree().sections.isEmpty());
+    }
     void backgroundMirrorCoalescesWithoutBlockingInputAndRejectsOldSelections() {
         const auto root = createDrive("background-mirror"); CTEST_CHECK(!root.isEmpty());
         FileSystem files; CTEST_CHECK(files.open(root));
@@ -215,6 +285,7 @@ public:
         CTEST_CHECK_MESSAGE(dispatchMs < 100, qPrintable(QString("300 asynchronous requests took %1 ms").arg(dispatchMs)));
         CTEST_CHECK(inputs > 0);
         CTEST_CHECK(completed.count() >= 1);
+        CTEST_CHECK(files.containerTree().sections.value("files").children.contains("item-599.txt"));
         const auto expected = files.alias("files", "item-599.txt");
         CTEST_COMPARE(files.container()->alias("files/item-599.txt"), expected);
 
@@ -223,6 +294,7 @@ public:
         CTEST_CHECK(files.open(other));
         CTEST_WAIT_VERIFY(completed.count() >= 2 && completed.last().first().toBool(), 10000);
         CTEST_COMPARE(files.container()->rootPath(), other);
+        CTEST_COMPARE(files.containerTree().rootPath, other);
         CTEST_CHECK(files.container()->alias("files/item-599.txt").isEmpty());
         CTEST_CHECK(files.synchronize()); // The explicit durability/refresh contract remains synchronous.
     }
@@ -346,7 +418,11 @@ public:
         CTEST_CHECK(SocietyDrive::completeReplica(root, host));
         const auto ready = SocietyDrive::open(root); CTEST_CHECK(ready);
         StorageMap map(*ready);
-        CTEST_CHECK(map.publish({QJsonObject{{"path", "files/not-downloaded/document.iisc"}, {"kind", "file"},
+        CTEST_CHECK(createText(root + "/Files/resident.txt", "mine"));
+        CTEST_CHECK(map.publish({QJsonObject{{"path", "photos/empty"}, {"kind", "directory"}},
+            QJsonObject{{"path", "files/resident.txt"}, {"kind", "file"}, {"size", "900"}},
+            QJsonObject{{"path", "files/resident.txt/invalid"}, {"kind", "file"}},
+            QJsonObject{{"path", "files/not-downloaded/document.iisc"}, {"kind", "file"},
             {"size", "1024"}, {"version", QString(64, 'a')}}}));
         iiSocietyHelper::Monitoring::Publisher publisher;
         CTEST_CHECK(publisher.start(std::filesystem::path(root.toStdU16String()), ready->identifier().toStdString()));
@@ -357,6 +433,16 @@ public:
         const auto alias = files.container()->alias("files/not-downloaded/document.iisc");
         CTEST_CHECK(alias["exists"].toBool()); CTEST_CHECK(!alias["available"].toBool());
         CTEST_COMPARE(alias["size"].toLongLong(), 1024);
+        const auto parent = files.containerTree().sections.value("files").children.value("not-downloaded");
+        CTEST_CHECK(!parent.available);
+        CTEST_COMPARE(parent.children.value("document.iisc").alias, alias);
+        const auto photos = files.containerTree().sections.value("photos");
+        CTEST_CHECK(photos.children.contains("empty") && !photos.children.value("empty").available);
+        CTEST_CHECK(!QFileInfo::exists(root + "/Photos/empty"));
+        const auto resident = files.containerTree().sections.value("files").children.value("resident.txt");
+        CTEST_CHECK(resident.available && resident.children.isEmpty());
+        CTEST_COMPARE(resident.alias.value("size").toLongLong(), 4);
+        CTEST_CHECK(files.container()->alias("files/resident.txt/invalid").isEmpty());
         CTEST_CHECK(alias["source"].toUrl().isEmpty());
         CTEST_CHECK(!QFileInfo::exists(root + "/Files/not-downloaded"));
         CTEST_CHECK(files.alias("files", "../Models/file.iisc").isEmpty());
@@ -471,6 +557,9 @@ public:
         CTEST_COMPARE(adopted.rootPath(),root);CTEST_COMPARE(adopted.container()->aliases().size(),1);
         CTEST_CHECK(adopted.container()->alias("files/captured.txt")["available"].toBool());
         CTEST_CHECK(adopted.container()->alias("files/later.txt").isEmpty());
+        const auto tree = adopted.containerTree();
+        CTEST_CHECK(tree.sections.value("files").children.contains("captured.txt"));
+        CTEST_CHECK(!tree.sections.value("files").children.contains("later.txt"));
         CTEST_CHECK(adopted.synchronize());CTEST_COMPARE(adopted.container()->aliases().size(),2);
         FileSystem independent(FileSystem::Initialization::Deferred);CTEST_CHECK(independent.adoptStorage(state));CTEST_COMPARE(independent.container()->aliases().size(),1);
     }
@@ -761,6 +850,7 @@ int main(int argc, char** argv)
     runner.run("nativeCanvasMediaExportUsesFullReadOnlyFrame:working", [&] { FileSystemTests tests; FlushDeferredDeletes cleanup; tests.init("nativeCanvasMediaExportUsesFullReadOnlyFrame"); tests.nativeCanvasMediaExportUsesFullReadOnlyFrame(QStringLiteral("working")); });
     runner.run("nativeCanvasMediaExportUsesFullReadOnlyFrame:readonly-working", [&] { FileSystemTests tests; FlushDeferredDeletes cleanup; tests.init("nativeCanvasMediaExportUsesFullReadOnlyFrame"); tests.nativeCanvasMediaExportUsesFullReadOnlyFrame(QStringLiteral("readonly-working")); });
     runner.run("nativeCanvasMediaExportUsesFullReadOnlyFrame:live-working", [&] { FileSystemTests tests; FlushDeferredDeletes cleanup; tests.init("nativeCanvasMediaExportUsesFullReadOnlyFrame"); tests.nativeCanvasMediaExportUsesFullReadOnlyFrame(QStringLiteral("live-working")); });
+    runner.run("parallelContainerTreePreservesSectionsAndEmptyDirectories", [&] { FileSystemTests tests; FlushDeferredDeletes cleanup; tests.init("parallelContainerTreePreservesSectionsAndEmptyDirectories"); tests.parallelContainerTreePreservesSectionsAndEmptyDirectories(); });
     runner.run("backgroundMirrorCoalescesWithoutBlockingInputAndRejectsOldSelections", [&] { FileSystemTests tests; FlushDeferredDeletes cleanup; tests.init("backgroundMirrorCoalescesWithoutBlockingInputAndRejectsOldSelections"); tests.backgroundMirrorCoalescesWithoutBlockingInputAndRejectsOldSelections(); });
     runner.run("richInformationUsesTheSelectedContainerAndPreservesOriginals", [&] { FileSystemTests tests; FlushDeferredDeletes cleanup; tests.init("richInformationUsesTheSelectedContainerAndPreservesOriginals"); tests.richInformationUsesTheSelectedContainerAndPreservesOriginals(); });
     runner.run("nativeMediaExportUsesProviderAndPreservesFailedDestinations", [&] { FileSystemTests tests; FlushDeferredDeletes cleanup; tests.init("nativeMediaExportUsesProviderAndPreservesFailedDestinations"); tests.nativeMediaExportUsesProviderAndPreservesFailedDestinations(); });

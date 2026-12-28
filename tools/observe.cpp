@@ -10,6 +10,20 @@
 
 using namespace iiSocietyHelper;
 
+// Serialize only the requested snapshot. Keys retain their exact spelling,
+// including names that would otherwise collide with node metadata fields.
+static QJsonObject treeNodes(const QMap<QString, ContainerNode> &nodes)
+{
+    QJsonObject result;
+    for (auto it = nodes.cbegin(); it != nodes.cend(); ++it) {
+        QJsonObject node{{"name", it->name}, {"available", it->available}};
+        if (it->alias.isEmpty()) node.insert("children", treeNodes(it->children));
+        else node.insert("alias", QJsonObject::fromVariantMap(it->alias));
+        result.insert(it.key(), node);
+    }
+    return result;
+}
+
 int main(int argc, char **argv)
 {
     QCoreApplication app(argc, argv);
@@ -23,6 +37,7 @@ int main(int argc, char **argv)
         {"name", "Display name of this observer.", "name", "Society Helper Observer"},
         {"heartbeat-ms", "Heartbeat interval.", "ms", "1000"},
         {"timeout-ms", "Peer timeout.", "ms", "5000"},
+        {"container-tree", "Inspect a ready native Society drive and print its metadata tree.", "path"},
         {"filesystem", "Print the configured Society source paths and exit without starting observation."},
         {"exit-after-ms", "Exit cleanly after this duration; zero runs until terminated.", "ms", "0"}
     });
@@ -30,6 +45,13 @@ int main(int argc, char **argv)
     const auto write = [](const QJsonObject &event) {
         QTextStream(stdout) << QJsonDocument(event).toJson(QJsonDocument::Compact) << Qt::endl;
     };
+    if (parser.isSet("container-tree")) {
+        QString error;
+        const auto tree = inspectContainerTree(parser.value("container-tree"), &error);
+        write({{"containerId", tree.containerId}, {"rootPath", tree.rootPath},
+               {"sections", treeNodes(tree.sections)}, {"truncated", tree.truncated}, {"error", error}});
+        return tree.containerId.isEmpty() ? 1 : 0;
+    }
     Helper helper;
     if (parser.isSet("filesystem")) {
         const auto *storage = helper.fileSystem();

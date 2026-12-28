@@ -11,6 +11,7 @@ CASES = (
     "nativeCanvasMediaExportUsesFullReadOnlyFrame:working",
     "nativeCanvasMediaExportUsesFullReadOnlyFrame:readonly-working",
     "nativeCanvasMediaExportUsesFullReadOnlyFrame:live-working",
+    "parallelContainerTreePreservesSectionsAndEmptyDirectories",
     "backgroundMirrorCoalescesWithoutBlockingInputAndRejectsOldSelections",
     "richInformationUsesTheSelectedContainerAndPreservesOriginals",
     "nativeMediaExportUsesProviderAndPreservesFailedDestinations",

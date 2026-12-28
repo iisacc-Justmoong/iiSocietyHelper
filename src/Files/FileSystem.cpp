@@ -3,7 +3,7 @@
 #include "PresenceWorker_p.h"
 #include "CallbackGate_p.h"
 #include "ManagedFileOperation_p.h"
-#include <QSet>
+#include "ContainerMirror.h"
 #include <QPointer>
 #include <utility>
 #include "iiSocietyHelper.h"
@@ -11,7 +11,6 @@
 #include <ApplicationStorage.h>
 #include <QDir>
 #include <QFileInfo>
-#include <QDirIterator>
 #include <QCryptographicHash>
 #include <QDateTime>
 #include <QLocale>
@@ -35,118 +34,16 @@ namespace iiSocietyHelper {
 using iiSocietyContainer::SharedStorage;
 using iiSocietyContainer::StoreSection;
 
-namespace {
-bool providerControl(const QString &relative) {
-    for (const auto &part : relative.split('/'))
-        if (iiFileProvider::native::Presentation::isControlFile(std::filesystem::path(part.toStdU16String()))) return true;
-    return false;
-}
-QVariantMap fileAlias(const SharedStorage &storage, StoreSection section,
-                      const QString &sectionKey, const QString &relativePath,
-                      const QString &native, const QJsonObject &object = {})
-{
-    const QFileInfo info(native);
-    const bool available = info.isFile() && !info.isSymLink() && !info.isJunction() && info.canonicalFilePath() == native;
-    const auto key = sectionKey + '/' + relativePath;
-    const bool exists = available || (!object.isEmpty() && object.value("kind").toString() == "file");
-    const auto size = available ? info.size() : object.value("size").toVariant().toLongLong();
-    const auto suffix = info.suffix().toLower();
-    const bool image = QStringList{"png","jpg","jpeg","webp","bmp","gif","tif","tiff","avif","heic","heif"}.contains(suffix);
-    const auto source = available ? QUrl::fromLocalFile(native) : QUrl{};
-    auto preview = image ? source : QUrl{};
-    if (!preview.isEmpty()) preview.setQuery(QString("v=%1-%2").arg(info.lastModified().toMSecsSinceEpoch()).arg(info.size()));
-    QVariantMap value{{"id", storage.drive().identifier() + '/' + key}, {"containerId", storage.drive().identifier()}, {"key", key},
-        {"informationKey", key}, {"informationAvailable", exists},
-        {"section", sectionKey}, {"relativePath", relativePath}, {"name", info.fileName()},
-        {"exists", exists}, {"available", available}, {"path", available ? native : QString{}},
-        {"source", source}, {"previewSource", preview}, {"thumbnailSource", preview},
-        {"isImage", image}, {"size", size},
-        {"modified", info.lastModified().toUTC()}, {"folderPath", info.absolutePath()},
-        {"history", sectionKey == "generation-history"},
-        {"iconName", image ? "fileTypesimage" : suffix == "iisc" ? "application" : "fileTypestext"},
-        {"description", iiSocietyContainer::storeSectionName(section) + " · " + (image ? "Image" : suffix == "iisc" ? "Canvas" : "Document")},
-        {"metadata1", suffix.toUpper() + " · " + QLocale().formattedDataSize(size)},
-        {"metadata2", "Society / " + iiSocietyContainer::storeSectionName(section)}};
-    if (available) value["version"] = QString::number(info.lastModified().toMSecsSinceEpoch()) + ':' + QString::number(info.size());
-    else if (!object.isEmpty()) value["version"] = object.value("version").toString();
-    if (!available && !object.isEmpty()) {
-        const auto remotePreview = iiSocietyContainer::StorageMap(storage.drive()).previewPath(object);
-        value["previewSource"] = remotePreview.isEmpty() ? QUrl{} : QUrl::fromLocalFile(remotePreview);
-        value["thumbnailSource"] = value["previewSource"];
-    }
-    return value;
-}
-
-struct MirrorSnapshot {
-    QString id, root, error;
-    QVariantList aliases;
-    bool available = false;
-};
-
-// This is value-only I/O. No QObject, timer or application binding is accessed.
-MirrorSnapshot scanMirror(const std::optional<SharedStorage> &storage)
-{
-    MirrorSnapshot result;
-    if (!storage || !storage->drive().isValid()) {
-        result.error = QStringLiteral("The selected Society drive is unavailable or changed.");
-        return result;
-    }
-    result.id = storage->drive().identifier();
-    result.root = storage->drive().rootPath();
-    QSet<QString> residentKeys;
-    for (const auto section : {StoreSection::Files, StoreSection::Published, StoreSection::GenerationHistory}) {
-        const auto key = iiSocietyContainer::storeSectionKey(section);
-        const auto directory = storage->filePath(section);
-        if (directory.isEmpty()) continue;
-        QDirIterator files(directory, QDir::Files | QDir::NoSymLinks,
-            key == "generation-history" ? QDirIterator::NoIteratorFlags : QDirIterator::Subdirectories);
-        while (files.hasNext() && result.aliases.size() < 25000) {
-            const auto native = files.next();
-            const auto relative = QDir(directory).relativeFilePath(native);
-            if (files.fileName().startsWith('.') || providerControl(relative)) continue;
-            // The batch pins and checks the drive once at each boundary. Each
-            // resident leaf still rejects traversal and redirected ancestors.
-            const auto logical = key + '/' + relative;
-            if (iiSocietyContainer::StorageMap::physicalPath(logical).isEmpty()) continue;
-            const auto row = fileAlias(*storage, section, key, relative, native);
-            if (row.value("available").toBool()) {
-                residentKeys.insert(logical);
-                result.aliases.append(row);
-            }
-        }
-    }
-    const iiSocietyContainer::StorageMap map(storage->drive());
-    if (!map.isLocalAuthority()) for (const auto &entry : map.objects()) {
-        if (result.aliases.size() >= 25000) break;
-        const auto object = entry.toObject();
-        const auto key = object.value("path").toString();
-        const auto sectionKey = key.section('/', 0, 0);
-        if (object.value("kind") != "file" || residentKeys.contains(key) || providerControl(key)
-            || iiSocietyContainer::StorageMap::physicalPath(key).isEmpty()) continue;
-        const auto section = sectionKey == "files" ? StoreSection::Files
-            : sectionKey == "published" ? StoreSection::Published : StoreSection::GenerationHistory;
-        if (sectionKey != "files" && sectionKey != "published" && sectionKey != "generation-history") continue;
-        const auto relative = key.mid(sectionKey.size() + 1);
-        const auto native = QDir(storage->drive().sectionPath(section)).filePath(relative);
-        result.aliases.append(fileAlias(*storage, section, sectionKey, relative, native, object));
-        residentKeys.insert(key);
-    }
-    // A package replaced during a scan must not publish another drive's rows.
-    result.available = storage->drive().isValid();
-    if (!result.available) {
-        result.id.clear(); result.root.clear(); result.aliases.clear();
-        result.error = QStringLiteral("The selected Society drive changed during synchronization.");
-    }
-    return result;
-}
-} // namespace
+using detail::fileAlias;
+using detail::providerControl;
+using detail::MirrorSnapshot;
+using detail::scanMirror;
 
 class PreparedStorage::Data {
 public:
     std::optional<SharedStorage> storage;
-    QString selection,error,id,root;
-    QVariantList aliases;
-    bool available=false;
+    QString selection, error;
+    MirrorSnapshot mirror;
 #ifdef Q_OS_ANDROID
     bool remote=false;
     QString remoteId,remoteRoot;
@@ -160,6 +57,22 @@ public:
     FileSystem *q;
     detail::Notification notify;
     iiSocietyContainer::Container container;
+    MirrorSnapshot mirror;
+
+    // Install both views before any observer runs. A direct slot can replace
+    // the selection or delete the owner, invalidating a pending notification.
+    void publish(MirrorSnapshot next, std::optional<bool> treeChanged = {})
+    {
+        const auto epoch = mirrorEpoch;
+        const QPointer<FileSystem> guard(q);
+        const bool changed = treeChanged ? *treeChanged : mirror.tree != next.tree;
+        mirror = std::move(next);
+        container.synchronize(mirror.tree.containerId, mirror.tree.rootPath,
+                              mirror.aliases, mirror.available, mirror.error);
+        if (guard && epoch == mirrorEpoch && changed)
+            notify(q, [&] { emit q->containerTreeChanged(); });
+    }
+
     QTimer synchronization;
     std::unique_ptr<detail::PresenceWorker> mirrorWorker;
     std::unique_ptr<detail::PresenceWorker> intakeWorker;
@@ -379,8 +292,7 @@ bool FileSystem::openForApplication(const QString &application) {
 PreparedStorage FileSystem::preparedStorage() const {
     PreparedStorage result;auto data=std::make_shared<PreparedStorage::Data>();
     data->storage=d->storage;data->selection=d->selection;data->error=d->error;
-    data->id=d->container.containerId();data->root=d->container.rootPath();
-    data->aliases=d->container.aliases();data->available=d->container.available();
+    data->mirror = d->mirror;
 #ifdef Q_OS_ANDROID
     data->remote=d->remote;data->remoteId=d->remoteId;data->remoteRoot=d->remoteRoot;
 #endif
@@ -399,7 +311,7 @@ bool FileSystem::adoptStorage(const PreparedStorage &prepared) {
     d->remote=state->remote;d->remoteId=state->remoteId;d->remoteRoot=state->remoteRoot;
 #endif
     d->setError(state->error);if(!guard||d->mirrorEpoch!=epoch)return false;
-    d->container.synchronize(state->id,state->root,state->aliases,state->available,state->error);
+    d->publish(state->mirror);
     if(!guard||d->mirrorEpoch!=epoch)return false;
     d->startMonitor();if(!guard||d->mirrorEpoch!=epoch)return false;
     d->notify(this, [&] { emit storageChanged(); });return true;
@@ -437,6 +349,7 @@ QString FileSystem::containerId() const {
 }
 QString FileSystem::errorString() const { return d->error; }
 void FileSystem::setError(const QString &message) { d->setError(message); }
+ContainerTree FileSystem::containerTree() const { return d->mirror.tree; }
 iiSocietyContainer::Container *FileSystem::container() const { return &d->container; }
 QVariantMap FileSystem::containerState() const { return d->containerState; }
 
@@ -509,43 +422,76 @@ QVariantMap FileSystem::aliasForPath(const QString &source) {
 bool FileSystem::synchronize() {
 #ifdef Q_OS_ANDROID
     if (d->remote) {
-        if (!isAvailable()) {
-            d->container.synchronize({}, {}, {}, false, errorString()); return false;
+        // Binder owns this synchronous request context. Do not dispatch the
+        // provider on native filesystem workers or treat content URIs as paths.
+        const auto epoch = ++d->mirrorEpoch;
+        const QPointer<FileSystem> guard(this);
+        const bool ready = isAvailable();
+        if (!guard || epoch != d->mirrorEpoch) return false;
+        if (!ready) {
+            d->publish({{}, {}, errorString()});
+            return false;
         }
-        QVariantList values;
-        for (const auto &section : {QString("files"), QString("published"), QString("generation-history")}) {
+        MirrorSnapshot snapshot;
+        snapshot.tree.containerId = d->remoteId;
+        snapshot.tree.rootPath = d->remoteRoot;
+        for (const auto area : iiSocietyContainer::allStoreSections()) {
+            const auto section = iiSocietyContainer::storeSectionKey(area);
+            auto &root = snapshot.tree.sections[section];
+            root.name = iiSocietyContainer::storeSectionName(area);
+            root.available = true;
             QStringList pending{QString{}};
-            while (!pending.isEmpty() && values.size() < 25000) {
+            qsizetype files = 0, directories = 0;
+            while (!pending.isEmpty()) {
                 const auto directory = pending.takeLast();
                 const auto response = d->request("list", section, directory);
+                if (!guard || epoch != d->mirrorEpoch) return false;
                 if (response.contains("error")) {
-                    d->container.synchronize(d->remoteId, d->remoteRoot, {}, false, errorString()); return false;
+                    d->publish({{}, {}, errorString()});
+                    return false;
                 }
+                auto *parent = &root;
+                for (const auto &part : directory.split('/', Qt::SkipEmptyParts))
+                    parent = &parent->children[part];
                 for (const auto &entry : response.value("entries").toArray()) {
                     const auto object = entry.toObject(); const auto name = object.value("name").toString();
-                    if (name.isEmpty() || name.startsWith('.') || providerControl(name) || name.contains('/') || name.contains('\\') || name.contains(QChar::Null)) continue;
+                    if (name.isEmpty() || name.startsWith('.') || providerControl(name) || name.contains('/')) continue;
                     const auto relative = directory.isEmpty() ? name : directory + '/' + name;
+                    if (iiSocietyContainer::StorageMap::physicalPath(section + '/' + relative).isEmpty()) continue;
                     if (object.value("isDirectory").toBool()) {
-                        if (section != "generation-history" && relative.count('/') < 64) pending.append(relative);
+                        if (relative.count('/') >= 64 || directories >= detail::entryLimit) {
+                            snapshot.tree.truncated = true;
+                            continue;
+                        }
+                        ++directories;
+                        parent->children.insert(name, ContainerNode{name, true});
+                        pending.append(relative);
                         continue;
                     }
+                    if (files >= detail::entryLimit) { snapshot.tree.truncated = true; continue; }
                     const auto suffix = QFileInfo(name).suffix().toLower();
                     const bool image = QStringList{"png","jpg","jpeg","webp","bmp","gif","tif","tiff","avif","heic","heif"}.contains(suffix);
                     const auto key = section + '/' + relative; const auto source = QUrl(object.value("path").toString());
                     if (source.scheme() != "content") continue;
                     const auto size = object.value("size").toVariant().toLongLong();
-                    values.append(QVariantMap{{"id", d->remoteId + '/' + key}, {"containerId", d->remoteId}, {"key", key},
+                    QVariantMap alias{{"id", d->remoteId + '/' + key}, {"containerId", d->remoteId}, {"key", key},
                         {"section", section}, {"relativePath", relative}, {"name", name}, {"exists", true}, {"available", true},
                         {"path", source.toString()}, {"source", source}, {"previewSource", image ? source : QUrl{}},
                         {"thumbnailSource", image ? source : QUrl{}}, {"isImage", image}, {"size", size},
                         {"history", section == "generation-history"}, {"modified", QDateTime{}},
                         {"iconName", image ? "fileTypesimage" : suffix == "iisc" ? "application" : "fileTypestext"},
                         {"metadata1", suffix.toUpper() + " · " + QLocale().formattedDataSize(size)},
-                        {"metadata2", "Society / " + section}});
+                        {"metadata2", "Society / " + section}};
+                    ++files;
+                    parent->children.insert(name, ContainerNode{name, true, alias});
+                    if (snapshot.aliases.size() < detail::entryLimit && detail::listed(area, relative, false))
+                        snapshot.aliases.append(alias);
                 }
             }
         }
-        d->container.synchronize(d->remoteId, d->remoteRoot, values, true); return true;
+        snapshot.available = true;
+        d->publish(std::move(snapshot));
+        return true;
     }
 #endif
     const auto epoch = ++d->mirrorEpoch; // Invalidate replies queued before an explicit save/refresh.
@@ -555,7 +501,7 @@ bool FileSystem::synchronize() {
     const QPointer<FileSystem> guard(this);
     d->setError(snapshot.error);
     if (!guard || epoch != d->mirrorEpoch) return false;
-    d->container.synchronize(snapshot.id, snapshot.root, snapshot.aliases, snapshot.available, snapshot.error);
+    d->publish(snapshot);
     return snapshot.available;
 }
 
@@ -578,21 +524,22 @@ void FileSystem::requestSynchronization()
     const auto intakeStop = d->intakeCancellation.get_token();
     const auto callbacks = d->callbacks;
     const bool accepted = detail::PresenceWorker::submit(d->mirrorWorker,
-        [this, callbacks, epoch, storage, intakeStop] {
+        [this, callbacks, epoch, storage, intakeStop, previous = d->mirror.tree] {
         MirrorSnapshot snapshot;
         try { snapshot = scanMirror(storage); }
         catch (const std::exception &error) { snapshot.error = QString::fromUtf8(error.what()); }
         catch (...) { snapshot.error = QStringLiteral("Cannot read the selected Society drive."); }
         // Mirror discovery and RAW capture have independent coalesced owners.
         // Switching a selection must not wait for the previous archive.
-        callbacks->post([this, callbacks, epoch, storage, intakeStop, snapshot = std::move(snapshot)] {
+        const bool treeChanged = snapshot.tree != previous;
+        callbacks->post([this, callbacks, epoch, storage, intakeStop, treeChanged, snapshot = std::move(snapshot)] {
             const QPointer<FileSystem> guard(this);
             d->mirrorInFlight = false;
             if (epoch == d->mirrorEpoch) {
                 d->setError(snapshot.error);
                 if (!guard) return;
                 if (epoch == d->mirrorEpoch)
-                    d->container.synchronize(snapshot.id, snapshot.root, snapshot.aliases, snapshot.available, snapshot.error);
+                    d->publish(snapshot, treeChanged);
                 if (!guard) return;
                 if (epoch == d->mirrorEpoch && storage && snapshot.available && !intakeStop.stop_requested()) {
                     const bool scheduled = detail::PresenceWorker::submit(d->intakeWorker,

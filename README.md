@@ -201,6 +201,61 @@ Survival signals, delivery SQLite ·ACK are not replication targets. Specifying 
 
 <a id="앱에서-사용하기"></a>
 
+### Container hierarchy
+
+`helper.fileSystem()->containerTree()` returns the last published metadata
+snapshot without disk access. Copy it on the owner thread. The value survives
+refreshes, storage transfers and owner destruction. Listen for
+`FileSystem::containerTreeChanged` to include directory-only changes.
+
+```cpp
+const auto tree = helper.fileSystem()->containerTree();
+const auto files = tree.sections.value("files");
+const auto project = files.children.value("Project");
+const auto document = project.children.value("cover.iisc");
+if (!document.alias.isEmpty() && document.available) {
+    const auto source = document.alias.value("source").toUrl();
+    // The file can change after the scan. Use the normal read API when needed.
+}
+```
+
+The section keys follow the drive's nine-section catalog. Direct children
+are keyed by exact leaf name. Section and folder aliases are empty, including
+empty folders. A catalog-only file retains its Alias with `available == false`.
+The existing flat Alias list still covers Files, Published and Generation History.
+Native scans use up to four readers per scan and join before publication.
+Android provider requests retain their synchronous context and content URIs.
+Treat an empty `containerId` as unavailable and check `truncated` before inferring
+absence. See [storage limits and merge rules](docs/ApplicationStorage.md).
+
+For an explicit native drive, `inspectContainerTree(path, &error)` performs a
+blocking observation without opening the default selection. The installed
+`ii-society-helper --container-tree <path>` prints the same hierarchy as JSON.
+Python clients can import `read_container_tree(executable, path)` from
+`share/iiSocietyHelper/python/container_tree.py`. The result is a dictionary
+with nested `children` for folders and `alias` for files.
+
+### Native container memory
+
+Native C++23 clients can use the same drive and section hierarchy without Qt.
+
+```cmake
+find_package(iiSocietyHelperMemory CONFIG REQUIRED)
+target_link_libraries(MyApp PRIVATE iiSocietyHelper::ContainerMemory)
+```
+
+Include `<iiSocietyHelper/ContainerMemory.h>` and create one
+`iiSocietyHelper::native::ContainerMemory<Row>` per storage binding. Reserve a
+ticket with `begin()` before reading. Call `publish()` with the verified drive
+ID, root path, section key and completed section. Check the returned reference
+before use. Use `snapshot()` for a read without I/O. A new publication replaces
+the refreshed section while earlier readers keep their original data alive.
+
+Society uses daemon directory windows. Dreamscapes retains verified daemon
+pages or local listings. Congregation reads pinned section paths and local
+directories. These process-local snapshots only cover the queried data.
+Access checks, materialization and file contents stay with the storage provider.
+
 ## Use from app
 
 ```cmake
@@ -672,3 +727,17 @@ version supplied by its caller and uses `unknown` when it is absent.
 ## 작성·변경 기록
 
 - 변경: Codex | 2026-12-17T02:50:33+09:00 | 원격 다운로드 응답 형식과 기존 파일 보존 계약을 반영한다.
+
+---
+수정: Codex (GPT-6) · 2026-12-28 07:59 KST · 컨테이너 섹션 병렬 읽기와 계층 스냅샷 조회 계약을 추가한다.
+
+## 작성·변경 기록
+
+- 변경: Codex | 2026-12-28T07:59:45+09:00 | 컨테이너 섹션 병렬 읽기와 계층 스냅샷 조회 계약을 추가한다.
+
+---
+수정: Codex (GPT-6) · 2026-12-28 10:51 KST · 네이티브 앱의 메모리 컨테이너 연결 방법을 추가한다.
+
+## 작성·변경 기록
+
+- 변경: Codex | 2026-12-28T10:51:55+09:00 | 네이티브 앱의 메모리 컨테이너 연결 방법을 추가한다.
