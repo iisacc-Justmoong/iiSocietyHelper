@@ -552,9 +552,46 @@ LAN과 중계의 목록 사례가 다시 실패했다. 이번에는 잘못된 �
 검증한 결과가 아니다. 앞서 고정 버전을 사용한 시험에서 관찰된 디렉터리 변경의
 원인은 이 첫 페이지 재시도만으로 해결되었다고 판단하지 않는다.
 
+## 앱에서 Society 데몬을 필요할 때 시작하기
+
+앱에서 기본 백엔드에 연결하려면 네이티브 C++의 `ResidentNative::connect()`, 이벤트 기반
+`ResidentClient::connectToDaemon()`, Python의 `ResidentClient().connect()`를 사용한다.
+기존 연결 호출에 별도의 사전 기동 단계가 필요하지 않다. 네이티브와 Python의 동기
+호출은 작업 스레드에서 수행한다. Qt 클라이언트는 소유 스레드에서 타이머로 기다린다.
+
+- 같은 사용자 데몬이 응답하면 그 연결을 사용한다. 소켓이 없거나 연결이 거부된 경우에만
+  한 번의 연결 요청에서 최대 한 번 데몬을 실행한다. Windows에서는 해당 사용자 파이프를 찾을 수 없는 경우에 시도한다.
+  여러 앱이 동시에 기동하면 최종 소유권은 Society의 기존 브로커 잠금 정책으로 결정된다.
+- 데몬을 시작한 뒤 최대 5초 동안 연결을 재시도한다. 네이티브 `ResidentWait`의 더 이른
+  기한과 취소를 유지한다. Qt의 `disconnectFromDaemon()`은 대기를 중단한다.
+  Python의 `timeout`은 초 단위로 0보다 크고 5 이하이다.
+- 사설 디렉터리와 소켓의 소유권·권한, 연결 상대의 사용자 신원을 검증한다.
+  손상된 경로나 권한 오류를 자동 복구하지 않는다. 프로세스 생성만으로 연결이나
+  계정·제품 권한을 인정하지 않는다. 기존 요청과 생성 작업은 자동 재전송하지 않는다.
+- macOS와 Linux는 `--license-broker`, Windows는 `--sync`로 창 없이 시작한다.
+  macOS는 사용자와 시스템 Applications 순으로 Society 제품 폴더 및 단독 앱의
+  `iisacc Society.app` 또는 `Society.app` 안에 있는 `Contents/MacOS/SocietyDaemon`을 찾는다.
+  Linux는 `/usr/local/bin/SocietyDaemon`, `/usr/bin/SocietyDaemon`,
+  `/opt/iisacc/Society/Daemon/bin/Daemon`을 확인한다. Windows는 Program Files 아래
+  `iisacc/Society`의 `Society.exe/bin/SocietyDaemon.exe`, `Daemon.exe/bin/Daemon.exe`,
+  `SocietyDaemon.exe` 순으로 확인한다.
+- 별도 설치 위치는 앱이 신뢰하는 실행 파일의 절대 경로를 `SOCIETY_DAEMON_EXECUTABLE`에 지정한다.
+  잘못된 경로가 지정되면 다른 후보를 실행하지 않는다. 로그인 항목 등록이나 Society 창 실행은 하지 않는다.
+  모바일과 웹에서는 데스크톱 데몬을 기동하지 않는다.
+- 브로커 디렉터리를 인자로 지정하거나 `SOCIETY_LOCAL_BROKER_DIR`를 설정하면 설치본을 자동 실행하지 않는다.
+  앱에서 직접 기동을 제어할 때는 `connectOnDemand(directory, wait, startDaemon)`,
+  `connectToDaemonOnDemand(startDaemon)`, Python `connect(start_daemon=callable)`을 사용한다.
+  호출 스레드에서 즉시 반환하는 기동 함수를 전달한다. C++은 `std::expected<void, std::string>`으로
+  결과를 반환하고 Python은 실패 시 예외를 발생시킨다. 기동 없이 연결만 시험할 때는 C++에서 빈 함수
+  `{}`를 전달하거나 Python에서 `start_daemon=False`를 지정한다.
+- 대기열 저장, 로컬 파일 조회, 창에서 제공하는 별도 `helper.sock` 연결은 이 기동 조건에 포함되지 않는다.
+  클라이언트를 종료해도 공유 데몬은 종료하지 않는다. 변경된 SDK를 사용하는 앱에 적용된다.
+
 ---
 수정: Codex (GPT-6) · 2026-12-18 16:04 KST · 독립 클라이언트의 첫 목록 재시도와 자동 검증을 기록한다.
+수정: Codex (GPT-6) · 2026-12-31 10:15 KST · 기본 백엔드의 주문형 기동과 앱별 기동 제어를 설명한다.
 
 ## 작성·변경 기록
 
 - 변경: Codex | 2026-12-18T16:04:30+09:00 | 같은 계정의 첫 페이지 재시도, 고정 버전 보호와 SDK 검증 범위를 명시한다.
+- 변경: Codex | 2026-12-31T10:15:43+09:00 | 네이티브·Qt·Python 클라이언트의 기동 조건, 신원 검증, 연결 대기와 별도 경로 계약을 기록한다.

@@ -3,6 +3,7 @@
 #include <QCoreApplication>
 #include <QPointer>
 #include <QTimer>
+#include <QThread>
 #ifdef IISOCIETYHELPER_BLE
 #include <QBluetoothDeviceDiscoveryAgent>
 #include <QBluetoothPermission>
@@ -144,7 +145,11 @@ BleDiscovery::BleDiscovery(QObject *parent) : QObject(parent), d(std::make_uniqu
 BleDiscovery::~BleDiscovery() { stop(); }
 bool BleDiscovery::supported() {
 #ifdef IISOCIETYHELPER_BLE
+#ifdef Q_OS_WIN
+    return QThread::isMainThread();
+#else
     return true;
+#endif
 #else
     return false;
 #endif
@@ -153,6 +158,15 @@ QString BleDiscovery::status() const { return d->state; }
 void BleDiscovery::start(const QJsonObject &record, quint16 port) {
     stop(); d->identity = record; d->invitationPort = port; d->requested = true;
     if (qEnvironmentVariableIntValue("IISOCIETYSYNC_DISABLE_BLE") == 1) { d->setState("disabled"); return; }
+#ifdef Q_OS_WIN
+    // The Windows daemon owns discovery on a worker. Do not create a WinRT
+    // watcher there: callbacks can outlive stop/rebind on this Qt backend.
+    // HybridDiscoveryService independently keeps DNS-SD and LAN beacons live.
+    if (!QThread::isMainThread()) {
+        d->setState("unavailable: Windows worker uses LAN discovery");
+        return;
+    }
+#endif
     d->bootstrap = NearbyBootstrap{record, NearbyBootstrap::localAddresses(), port}.encode();
     if (d->bootstrap.isEmpty()) {
         d->setState("unavailable: no LAN bootstrap endpoint");

@@ -38,9 +38,17 @@ public:
     ~ResidentNative();
     ResidentNative(const ResidentNative &) = delete;
     ResidentNative &operator=(const ResidentNative &) = delete;
+    /// The default desktop broker can start the installed daemon on absence.
+    /// Explicit directories and SOCIETY_LOCAL_BROKER_DIR remain passive.
     std::expected<void,std::string> connect(std::filesystem::path brokerDirectory = {});
     /// Connect to the same-user broker with a caller-controlled wait budget.
     std::expected<void,std::string> connect(std::filesystem::path brokerDirectory, const ResidentWait &);
+    /// Invoke a caller-owned, prompt launcher at most once on this thread,
+    /// only for a missing or refusing endpoint. An empty launcher probes only.
+    /// The original deadline and cancellation also cover startup (at most 5 s).
+    /// No application frame is sent, retried or consumed by this operation.
+    std::expected<void,std::string> connectOnDemand(std::filesystem::path brokerDirectory,
+        const ResidentWait &wait, const std::function<std::expected<void,std::string>()> &startDaemon);
     std::expected<void,std::string> subscribe();
     std::expected<std::string,std::string> generate(const std::vector<ResidentMessage> &messages);
     std::expected<void,std::string> cancel(std::string_view requestId);

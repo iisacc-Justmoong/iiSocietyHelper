@@ -111,6 +111,7 @@ public:
     static constexpr qint64 ChunkBytes = 256 * 1024;
 private:
     friend class Synchronizer;
+    QJsonArray missingDesktopFiles() const;
     friend class SyncWorker;
     // The worker retains this lease for the synchronous call only. Check it
     // again after lock acquisition, before recovery, indexing or publication.

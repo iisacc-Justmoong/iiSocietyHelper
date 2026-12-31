@@ -7,6 +7,8 @@
 #include <QJsonDocument>
 #include <QCryptographicHash>
 #include <QScopeGuard>
+#include <QThread>
+#include <memory>
 using namespace iiSocietyHelper::Sync;
 class BootstrapTests {
     NearbyBootstrap record() const {
@@ -63,6 +65,25 @@ int main(int argc, char** argv)
     const bool offline = argc == 2;
     helper_ctest::CTestRunner runner;
     BootstrapTests tests;
+#ifdef Q_OS_WIN
+    runner.run("windows.workerDiscoveryAvoidsWinRt", [] {
+        const auto previous=qgetenv("IISOCIETYSYNC_DISABLE_BLE");
+        const auto restore=qScopeGuard([&] {
+            if(previous.isNull())qunsetenv("IISOCIETYSYNC_DISABLE_BLE");else qputenv("IISOCIETYSYNC_DISABLE_BLE",previous);
+        });
+        qputenv("IISOCIETYSYNC_DISABLE_BLE","0");
+        QString status;
+        std::unique_ptr<QThread> worker(QThread::create([&] {
+            BleDiscovery discovery;
+            for(int i=0;i<100;++i) {
+                discovery.start({{"id","desktop"},{"scope",QString(64,'a')}},12345);
+                status=discovery.status(); discovery.stop();
+            }
+        }));
+        worker->start(); worker->wait();
+        CTEST_COMPARE(status,"unavailable: Windows worker uses LAN discovery");
+    });
+#endif
     runner.run("pagesRoundTripAndDetectMixedRefresh", [&] { tests.pagesRoundTripAndDetectMixedRefresh(); });
     runner.run("rejectsCredentialsFilesAndPublicEndpoints", [&] { tests.rejectsCredentialsFilesAndPublicEndpoints(); });
     runner.run("digestDoesNotAuthorizeUntrustedMetadata", [&] { tests.digestDoesNotAuthorizeUntrustedMetadata(); });

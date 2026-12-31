@@ -32,6 +32,9 @@
 #include <unistd.h>
 #endif
 
+#include "DaemonActivation_p.h"
+#include <thread>
+
 namespace iiSocietyHelper {
 namespace {
 constexpr std::size_t maxFrame=512*1024;
@@ -182,11 +185,6 @@ std::expected<DWORD,std::string> pipeTransfer(Pipe &pipe, char *readBuffer,
     }
 }
 #elif defined(IISOCIETYHELPER_HAS_UNIX_RESIDENT_SOCKET)
-bool trusted(const std::filesystem::path &dir,const std::filesystem::path &path) {
-    struct stat a{},b{};
-    return !::lstat(dir.c_str(),&a) && S_ISDIR(a.st_mode) && a.st_uid==::geteuid() && !(a.st_mode&0077)
-        && !::lstat(path.c_str(),&b) && S_ISSOCK(b.st_mode) && b.st_uid==::geteuid() && !(b.st_mode&0077);
-}
 bool sameUnixUser(int socket) {
 #if defined(__APPLE__) || defined(__FreeBSD__)
     uid_t uid{}; gid_t gid{}; return ::getpeereid(socket,&uid,&gid)==0 && uid==::geteuid();
@@ -223,6 +221,8 @@ public:
     std::atomic<int> socket{-1};
 #endif
     std::mutex writeMutex,readMutex;
+    /// Single transport attempt without launching or replaying any request.
+    std::expected<void,std::string> tryConnect(const std::filesystem::path &, const ResidentWait &, bool &missing);
 #if defined(IISOCIETYHELPER_HAS_UNIX_RESIDENT_SOCKET)
     std::mutex socketMutex;
     int duplicateSocket() {
@@ -238,25 +238,63 @@ std::expected<void,std::string> ResidentNative::connect(std::filesystem::path di
     return connect(std::move(directory), {});
 }
 std::expected<void,std::string> ResidentNative::connect(std::filesystem::path directory, const ResidentWait &wait) {
+    if (directory.empty() && activation::defaultBroker())
+        return connectOnDemand({}, wait, activation::start);
+    return connectOnDemand(std::move(directory), wait, {});
+}
+
+/// A retry is only allowed before a session exists. Preserve the caller's
+/// absolute budget across startup and never renew it on a failed attempt.
+std::expected<void,std::string> ResidentNative::connectOnDemand(std::filesystem::path directory,
+    const ResidentWait &wait, const std::function<std::expected<void,std::string>()> &startDaemon) {
+    using namespace std::chrono;
     if (auto stopped = interruption(wait); !stopped.empty()) return std::unexpected(std::move(stopped));
     close();
     if (directory.empty()) directory=defaultDirectory();
     if (directory.empty() || !directory.is_absolute()) return std::unexpected("The Society broker directory must be absolute.");
+    bool missing=false;
+    auto result=d->tryConnect(directory,wait,missing);
+    if (result || !missing || !startDaemon) return result;
+    ResidentWait startup{std::min(wait.deadline,steady_clock::now()+seconds(5)),wait.canceled};
+    if (auto stopped=interruption(startup); !stopped.empty()) return std::unexpected(std::move(stopped));
+    try {
+        if (auto started=startDaemon(); !started) return started;
+    } catch (...) { return std::unexpected("Could not start the Society daemon."); }
+    for (;;) {
+        if (auto stopped=interruption(startup); !stopped.empty()) return std::unexpected(std::move(stopped));
+        missing=false;
+        result=d->tryConnect(directory,startup,missing);
+        if (result || !missing) return result;
+        std::this_thread::sleep_until(std::min(startup.deadline,steady_clock::now()+milliseconds(50)));
+    }
+}
+
+/// Report only OS-confirmed absence separately from identity or I/O errors.
+/// A successful connection transfers the descriptor to this client.
+std::expected<void,std::string> ResidentNative::Impl::tryConnect(
+    const std::filesystem::path &directory, const ResidentWait &wait, bool &missing) {
 #if defined(_WIN32)
     const auto name=pipeName(directory); if (!name) return std::unexpected(name.error());
     const auto handle=CreateFileW(name->c_str(),GENERIC_READ|GENERIC_WRITE,0,nullptr,OPEN_EXISTING,FILE_FLAG_OVERLAPPED,nullptr);
-    if (handle==INVALID_HANDLE_VALUE) return std::unexpected("The Society daemon pipe is unavailable.");
+    if (handle==INVALID_HANDLE_VALUE) {
+        missing = GetLastError()==ERROR_FILE_NOT_FOUND;
+        return std::unexpected("The Society daemon pipe is unavailable.");
+    }
     struct Handle { HANDLE value; ~Handle() { if (value!=INVALID_HANDLE_VALUE) CloseHandle(value); } } guard{handle};
     if (!sameWindowsUser(handle)) return std::unexpected("The Society daemon peer is untrusted.");
     auto pipe=std::make_shared<Pipe>(handle);
     guard.value=INVALID_HANDLE_VALUE;
-    detail::storeAtomicLease(d->socket,std::move(pipe));
+    detail::storeAtomicLease(this->socket,std::move(pipe));
     return {};
 #elif defined(IISOCIETYHELPER_HAS_UNIX_RESIDENT_SOCKET)
     const auto path=directory/"backend.sock"; const auto native=path.string();
-    if (!trusted(directory,path)) return std::unexpected("The Society daemon endpoint is unavailable or untrusted.");
     sockaddr_un address{}; address.sun_family=AF_UNIX;
     if (native.size()>=sizeof(address.sun_path)) return std::unexpected("The Society daemon socket path is too long.");
+    const auto endpoint = activation::inspect(path);
+    if (endpoint != activation::Endpoint::trusted) {
+        missing = endpoint == activation::Endpoint::absent;
+        return std::unexpected("The Society daemon endpoint is unavailable or untrusted.");
+    }
     std::memcpy(address.sun_path,native.c_str(),native.size()+1);
     struct Socket { int fd; ~Socket() { if (fd >= 0) ::close(fd); } } opened{::socket(AF_UNIX,SOCK_STREAM,0)};
     const int socket=opened.fd;
@@ -270,16 +308,22 @@ std::expected<void,std::string> ResidentNative::connect(std::filesystem::path di
     return std::unexpected("This platform cannot suppress SIGPIPE on the Society daemon socket.");
 #endif
     if (::connect(socket,reinterpret_cast<sockaddr *>(&address),sizeof(address))) {
-        if (errno!=EINPROGRESS && errno!=EINTR)
+        int status=errno;
+        if (status==EINPROGRESS || status==EINTR) {
+            if (auto ready=waitSocket(socket,POLLOUT,wait); !ready) return ready;
+            socklen_t length=sizeof(status);
+            if (::getsockopt(socket,SOL_SOCKET,SO_ERROR,&status,&length))
+                return std::unexpected("Cannot inspect the Society daemon connection.");
+        }
+        if (status) {
+            missing = (status==ECONNREFUSED || status==ENOENT)
+                && activation::inspect(path)!=activation::Endpoint::unsafe;
             return std::unexpected("The Society daemon connection failed.");
-        if (auto ready=waitSocket(socket,POLLOUT,wait); !ready) return ready;
-        int status=0; socklen_t length=sizeof(status);
-        if (::getsockopt(socket,SOL_SOCKET,SO_ERROR,&status,&length) || status)
-            return std::unexpected("The Society daemon connection failed.");
+        }
     }
-    if (!trusted(directory,path) || !sameUnixUser(socket))
+    if (activation::inspect(path)!=activation::Endpoint::trusted || !sameUnixUser(socket))
         return std::unexpected("The Society daemon peer could not be verified.");
-    { std::lock_guard lock(d->socketMutex); d->socket.store(std::exchange(opened.fd,-1)); }
+    { std::lock_guard lock(socketMutex); this->socket.store(std::exchange(opened.fd,-1)); }
     return {};
 #else
     return std::unexpected("The local Society daemon transport is unavailable on this platform.");

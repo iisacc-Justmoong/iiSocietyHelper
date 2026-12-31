@@ -12,6 +12,35 @@
 using namespace iiSocietyHelper;
 class ResidentClientTests final : public QObject {
 public:
+    /// No real service is launched. The event loop provides a delayed peer.
+    void startsOnceAndStopsWaitingOnDisconnect() {
+        QTemporaryDir dir(QDir::current().filePath("resident-start-XXXXXX"));
+        CTEST_CHECK(dir.isValid());
+        ResidentClient client(dir.path());
+        QLocalServer server;
+        server.setSocketOptions(QLocalServer::UserAccessOption);
+        int launches=0;
+        auto launch=[&]() -> std::expected<void,std::string> { ++launches; return {}; };
+        helper_ctest::SignalRecorder failures(&client, &ResidentClient::requestFailed);
+        client.connectToDaemonOnDemand(launch);
+        client.connectToDaemonOnDemand(launch);
+        CTEST_WAIT_COMPARE(launches,1);
+        client.disconnectFromDaemon();
+        CTEST_CHECK(server.listen(ResidentClient::serverAddress(dir.path())));
+        client.connectToDaemonOnDemand(launch);
+        CTEST_WAIT_DEFAULT(client.connected());
+        CTEST_COMPARE(launches,1);
+        CTEST_CHECK(failures.isEmpty());
+        client.disconnectFromDaemon();
+        server.close();
+        client.connectToDaemonOnDemand(launch);
+        CTEST_WAIT_COMPARE(launches,2);
+        CTEST_CHECK(server.listen(ResidentClient::serverAddress(dir.path())));
+        CTEST_WAIT_DEFAULT(client.connected());
+        CTEST_COMPARE(launches,2);
+        CTEST_CHECK(failures.isEmpty());
+    }
+
     void routesOnlyOwnedEventsAndCancels() {
         QTemporaryDir dir(QDir::current().filePath("resident-client-XXXXXX"));
         CTEST_CHECK(dir.isValid());
@@ -63,6 +92,7 @@ int main(int argc, char** argv)
     QCoreApplication application(argc, argv);
     helper_ctest::CTestRunner runner;
     ResidentClientTests tests;
+    runner.run("startsOnceAndStopsWaitingOnDisconnect", [&] { tests.startsOnceAndStopsWaitingOnDisconnect(); });
     runner.run("routesOnlyOwnedEventsAndCancels", [&] { tests.routesOnlyOwnedEventsAndCancels(); });
     return runner.result();
 }

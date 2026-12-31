@@ -4,6 +4,8 @@
 #endif
 #include <cassert>
 #include <cstring>
+#include <cstdlib>
+#include <poll.h>
 #include <filesystem>
 #include <future>
 #include <string>
@@ -25,7 +27,33 @@ static void sendFrame(int fd,const std::string &body) {
         static_cast<unsigned char>(n>>8),static_cast<unsigned char>(n)};
     assert(::send(fd,h,4,0)==4); assert(::send(fd,body.data(),body.size(),0)==ssize_t(body.size()));
 }
-int main() {
+/// The only process this fixture can launch is this test binary. It has no
+/// Society credentials or production paths and accepts one bounded connection.
+static int fakeBroker() {
+    const auto home=std::filesystem::path(std::getenv("HOME"));
+    assert(home.parent_path()==RESIDENT_TEST_DIRECTORY && home.filename().string().starts_with("resident-"));
+    const auto root=home/".iisacc-society-ipc-v1";
+    assert(::mkdir(root.c_str(),0700)==0);
+    const auto path=root/"backend.sock";
+    sockaddr_un address{};
+    address.sun_family=AF_UNIX;
+    assert(path.string().size()<sizeof(address.sun_path));
+    std::strcpy(address.sun_path,path.c_str());
+    const int server=::socket(AF_UNIX,SOCK_STREAM,0);
+    assert(server>=0 && ::bind(server,reinterpret_cast<sockaddr *>(&address),sizeof(address))==0);
+    assert(::chmod(path.c_str(),0600)==0 && ::listen(server,1)==0);
+    pollfd ready{server,POLLIN,0};
+    assert(::poll(&ready,1,6000)>0);
+    const int peer=::accept(server,nullptr,nullptr);
+    assert(peer>=0);
+    sendFrame(peer,"fixture");
+    ::close(peer);
+    ::close(server);
+    return 0;
+}
+
+int main(int argc, char **argv) {
+    if (argc==2 && std::string_view(argv[1])=="--license-broker") return fakeBroker();
     namespace fs=std::filesystem;
     const auto root=fs::path(RESIDENT_TEST_DIRECTORY)/("resident-"+std::to_string(::getpid()));
     assert(fs::create_directory(root)); ::chmod(root.c_str(),0700);
@@ -103,5 +131,64 @@ int main() {
     departing.join();
     assert(!bounded.subscribe());
     bounded.close();
-    ::close(server); fs::remove(path); fs::remove(root);
+    ::close(server);
+    // A stale private socket may survive a crash. Only the injected owner
+    // removes it. The client must not report success until the peer is live.
+    int starts=0;
+    int replacement=-1;
+    auto start=[&]() -> std::expected<void,std::string> {
+        ++starts;
+        assert(fs::remove(path));
+        replacement=::socket(AF_UNIX,SOCK_STREAM,0);
+        assert(::bind(replacement,reinterpret_cast<sockaddr *>(&address),sizeof(address))==0);
+        assert(::chmod(path.c_str(),0600)==0 && ::listen(replacement,2)==0);
+        return {};
+    };
+    assert(bounded.connectOnDemand(root,{},start));
+    assert(starts==1);
+    bounded.close();
+    assert(bounded.connectOnDemand(root,{},start));
+    bounded.close();
+    assert(starts==1);
+    ::close(replacement);
+    fs::remove(path);
+    assert(!bounded.connect(root));
+    assert(!bounded.connectOnDemand(root,canceled,start));
+    assert(::chmod(root.c_str(),0755)==0);
+    assert(!bounded.connectOnDemand(root,{},start));
+    assert(::chmod(root.c_str(),0700)==0);
+    assert(::symlink("missing",path.c_str())==0);
+    assert(!bounded.connectOnDemand(root,{},start));
+    fs::remove(path);
+    assert(starts==1);
+    auto refused=bounded.connectOnDemand(root,{},[]() -> std::expected<void,std::string> {
+        return std::unexpected("launch rejected");
+    });
+    assert(!refused && refused.error()=="launch rejected");
+    const auto expiry=std::chrono::steady_clock::now()+90ms;
+    auto late=bounded.connectOnDemand(root,{.deadline=expiry},[&]() -> std::expected<void,std::string> {
+        ++starts; return {};
+    });
+    assert(!late && late.error().find("timed out")!=std::string::npos && starts==2);
+    assert(std::chrono::steady_clock::now()>=expiry);
+    // A caller that did not supply a broker uses the installed-launch path.
+    // A bad override must fail closed, without searching the real installation.
+#if defined(__APPLE__) || defined(__linux__)
+    assert(::setenv("HOME",root.c_str(),1)==0);
+    assert(::unsetenv("SOCIETY_LOCAL_BROKER_DIR")==0);
+    assert(::setenv("SOCIETY_DAEMON_EXECUTABLE","relative",1)==0);
+    auto invalid=bounded.connect();
+    assert(!invalid && invalid.error().find("locate")!=std::string::npos);
+    assert(::setenv("SOCIETY_DAEMON_EXECUTABLE",fs::canonical(argv[0]).c_str(),1)==0);
+    assert(::setenv("SOCIETY_LOCAL_BROKER_DIR",root.c_str(),1)==0);
+    assert(!bounded.connect());
+    assert(::unsetenv("SOCIETY_LOCAL_BROKER_DIR")==0);
+    assert(bounded.connect());
+    auto response=bounded.receiveJson({.deadline=std::chrono::steady_clock::now()+2s});
+    assert(response && *response=="fixture");
+    bounded.close();
+    fs::remove(root/".iisacc-society-ipc-v1/backend.sock");
+    fs::remove(root/".iisacc-society-ipc-v1");
+#endif
+    fs::remove(root);
 }

@@ -1,5 +1,7 @@
 #include "ResidentClient.h"
 #include "LocalFrame.h"
+#include "DaemonActivation_p.h"
+#include <QDeadlineTimer>
 #include <QCryptographicHash>
 #include <QDir>
 #include <QFile>
@@ -27,17 +29,14 @@ QString directoryOrDefault(QString directory) {
     if (directory.isEmpty()) directory=qEnvironmentVariable("SOCIETY_LOCAL_BROKER_DIR");
     return directory.isEmpty()?QDir::homePath()+"/.iisacc-society-ipc-v1":directory;
 }
-bool trustedPath(const QString &path) {
-#if defined(Q_OS_UNIX)
-    if (!QDir::isAbsolutePath(path)) return false;
-    struct stat parent{}, endpoint{};
-    const auto dir=QFile::encodeName(QFileInfo(path).absolutePath()), name=QFile::encodeName(path);
-    return !::lstat(dir.constData(),&parent) && S_ISDIR(parent.st_mode) && parent.st_uid==::geteuid() && !(parent.st_mode&0077)
-        && !::lstat(name.constData(),&endpoint) && S_ISSOCK(endpoint.st_mode) && endpoint.st_uid==::geteuid() && !(endpoint.st_mode&0077);
+/// Keep absence distinct from an unverifiable endpoint even before Qt I/O.
+activation::Endpoint inspectAddress(const QString &path) {
+#if defined(Q_OS_UNIX) && !defined(__EMSCRIPTEN__)
+    return activation::inspect(QFile::encodeName(path).toStdString());
 #elif defined(Q_OS_WIN)
-    Q_UNUSED(path); return true; // The named-pipe server token is verified after connection.
+    Q_UNUSED(path); return activation::Endpoint::trusted; // Check the connected pipe's SID.
 #else
-    Q_UNUSED(path); return false;
+    Q_UNUSED(path); return activation::Endpoint::unsafe;
 #endif
 }
 bool sameUser(QLocalSocket &socket) {
@@ -83,22 +82,35 @@ QString ResidentClient::serverAddress(const QString &directory)
 
 class ResidentClient::Private {
 public:
-    explicit Private(ResidentClient *owner, QString directory) : q(owner), address(serverAddress(directory)) {
+    explicit Private(ResidentClient *owner, QString directory) : q(owner), address(serverAddress(directory)),
+        automatic(directory.isEmpty() && activation::defaultBroker()) {
+        retry.setSingleShot(true);
+        retry.setTimerType(Qt::PreciseTimer);
+        QObject::connect(&retry,&QTimer::timeout,q,[this] { attempt(); });
         socket.setReadBufferSize(2*(LocalFrame::MaximumBody+4));
         frameDeadline.setSingleShot(true); frameDeadline.setInterval(10000);
         QObject::connect(&frameDeadline,&QTimer::timeout,q,[this] { socket.abort(); });
         QObject::connect(&socket,&QLocalSocket::connected,q,[this] {
-            if (!sameUser(socket) || !trustedPath(address)) { socket.abort(); return; }
+            stopStarting();
+            if (!sameUser(socket) || inspectAddress(address)!=activation::Endpoint::trusted) {
+                socket.abort();
+                emit q->requestFailed({},QStringLiteral("The Society daemon peer is untrusted."));
+                return;
+            }
             online=true; QPointer<ResidentClient> guard(q); emit q->connectionChanged(true);
             if (!guard) return;
             send({{"id",subscription},{"op","iisaccsonSubscribe"}});
         });
         QObject::connect(&socket,&QLocalSocket::disconnected,q,[this] { disconnected(); });
-        QObject::connect(&socket,&QLocalSocket::errorOccurred,q,[this](QLocalSocket::LocalSocketError) {
-            if (socket.state()==QLocalSocket::UnconnectedState) {
-                if (!online) { QPointer<ResidentClient> guard(q); emit q->requestFailed({},socket.errorString()); if (!guard) return; }
-                disconnected();
+        QObject::connect(&socket,&QLocalSocket::errorOccurred,q,[this](QLocalSocket::LocalSocketError error) {
+            if (!online && (error==QLocalSocket::ServerNotFoundError || error==QLocalSocket::ConnectionRefusedError)
+                && inspectAddress(address)!=activation::Endpoint::unsafe && (launch || starting)) {
+                awaitStartup();
+                return;
             }
+            stopStarting();
+            if (!online) { emit q->requestFailed({},socket.errorString()); return; }
+            if (socket.state()==QLocalSocket::UnconnectedState) disconnected();
         });
         QObject::connect(&socket,&QLocalSocket::readyRead,q,[this] {
             QPointer<ResidentClient> guard(q);
@@ -124,6 +136,61 @@ public:
     QTimer frameDeadline;
     QSet<QString> generations, operations;
     bool online=false;
+    const bool automatic;
+    QTimer retry;
+    QDeadlineTimer deadline;
+    bool starting=false;
+    std::function<std::expected<void,std::string>()> launch;
+
+    /// No request is active while the event loop waits for the first peer.
+    void stopStarting() {
+        retry.stop();
+        starting=false;
+        launch={};
+    }
+
+    /// Consume the launcher before running host code. A callback may cancel or
+    /// destroy the client. Subsequent attempts only probe the same endpoint.
+    void awaitStartup() {
+        if (!starting) {
+            starting=true;
+            deadline.setRemainingTime(5000);
+            auto start=std::exchange(launch,{});
+            const QPointer<ResidentClient> guard(q);
+            std::expected<void,std::string> result;
+            try { result=start(); }
+            catch (...) { result=std::unexpected("Cannot start the Society daemon."); }
+            if (!guard || !starting) return;
+            if (!result) {
+                stopStarting();
+                emit q->requestFailed({},QString::fromStdString(result.error()));
+                return;
+            }
+        }
+        retry.start(int(qMin<qint64>(50,deadline.remainingTime())));
+    }
+
+    /// Only missing sockets are retried. Failed identity checks are terminal.
+    void attempt() {
+        if (starting && deadline.hasExpired()) {
+            stopStarting();
+            socket.abort();
+            emit q->requestFailed({},QStringLiteral("Society daemon startup timed out."));
+            return;
+        }
+        const auto state=inspectAddress(address);
+        if (state==activation::Endpoint::absent && (launch || starting)) { awaitStartup(); return; }
+        if (state!=activation::Endpoint::trusted) {
+            stopStarting();
+            emit q->requestFailed({},QStringLiteral("The Society daemon endpoint is unavailable or untrusted."));
+            return;
+        }
+        // A pending asynchronous connect must not outlive startup. Success
+        // disarms this timer, and a retriable socket error reschedules it.
+        if (starting) retry.start(int(deadline.remainingTime()));
+        input=LocalFrame{};
+        socket.connectToServer(address);
+    }
     bool send(const QJsonObject &message) {
         const auto bytes=LocalFrame::encode(message);
         if (!online || bytes.isEmpty()) return false;
@@ -168,11 +235,19 @@ public:
 ResidentClient::ResidentClient(QString directory,QObject *parent) : QObject(parent),d(std::make_unique<Private>(this,std::move(directory))) {}
 ResidentClient::~ResidentClient() = default;
 void ResidentClient::connectToDaemon() {
-    if (d->socket.state()!=QLocalSocket::UnconnectedState) return;
-    if (!trustedPath(d->address)) { emit requestFailed({},QStringLiteral("The Society daemon endpoint is unavailable or untrusted.")); return; }
-    d->input=LocalFrame{}; d->socket.connectToServer(d->address);
+    connectToDaemonOnDemand(d->automatic ? activation::start : nullptr);
 }
-void ResidentClient::disconnectFromDaemon() { QPointer<ResidentClient> guard(this); d->socket.abort(); if (guard) d->disconnected(); }
+void ResidentClient::connectToDaemonOnDemand(std::function<std::expected<void,std::string>()> startDaemon) {
+    if (d->starting || d->socket.state()!=QLocalSocket::UnconnectedState) return;
+    d->launch=std::move(startDaemon);
+    d->attempt();
+}
+void ResidentClient::disconnectFromDaemon() {
+    d->stopStarting();
+    QPointer<ResidentClient> guard(this);
+    d->socket.abort();
+    if (guard) d->disconnected();
+}
 bool ResidentClient::connected() const { return d->online; }
 QString ResidentClient::generate(const QJsonArray &messages,const QJsonObject &options) {
     const auto id=QUuid::createUuid().toString(QUuid::WithoutBraces);

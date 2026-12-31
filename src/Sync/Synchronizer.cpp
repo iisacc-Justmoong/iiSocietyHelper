@@ -54,7 +54,7 @@ public:
     ContentPolicy policy = ContentPolicy::FullReplica;
     bool mergeInitialLocalFiles = false;
     QStringList requested, photoIdentities;
-    QSet<QString> hydratedPhotoIdentities;
+    QSet<QString> hydratedPhotoIdentities, desktopBatch;
     bool classificationBinding = false, classificationEdits = false;
     QStringList classificationCandidates;
     qsizetype classificationIndex = 0;
@@ -341,7 +341,7 @@ public:
     void prepareClassifications() {
         classificationCandidates.clear(); classificationIndex = 0; selectedClassifications.clear(); classificationProofs.clear();
         classificationAttempts.clear(); reboundClassifications.clear();
-        if (classificationBinding && policy == ContentPolicy::MetadataFirst) {
+        if (classificationBinding && policy != ContentPolicy::FullReplica) {
             for (const auto &path : requested) {
                 if (path.endsWith(".iisacc.json")) continue;
                 const auto asset = store->objectMetadata(path), document = store->objectMetadata(path + ".iisacc.json");
@@ -389,7 +389,7 @@ public:
             }
             requested = store->requestedPaths();
             photoIdentities.clear();
-            if (policy == ContentPolicy::MetadataFirst) {
+            if (policy != ContentPolicy::FullReplica) {
                 for (const auto &path : requested) {
                     if (store->resident(path)) continue;
                     if (std::any_of(entries.cbegin(), entries.cend(), [&](const auto &e) { return e.value("path") == path; })) continue;
@@ -399,6 +399,20 @@ public:
             }
             const auto initial = bootstrapState();
             if (!initial) return;
+            desktopBatch.clear();
+            // Share at the verified namespace checkpoint. Ordinary payloads
+            // resume from durable remote stamps only after that checkpoint.
+            if (policy == ContentPolicy::DesktopReplica && !*initial) {
+                for (const auto &value : store->missingDesktopFiles()) {
+                    const auto entry = value.toObject();
+                    const auto path = entry.value("path").toString();
+                    const auto same = std::find_if(entries.cbegin(), entries.cend(),
+                        [&](const auto &e) { return e.value("path") == path; });
+                    if (same != entries.cend() && same->value("revision") != entry.value("revision")) continue;
+                    desktopBatch.insert(path);
+                    if (same == entries.cend()) entries.append(entry);
+                }
+            }
             if (policy == ContentPolicy::MetadataFirst && !*initial) {
                 for (const auto &value : store->missingPhotoIdentities()) {
                     const auto entry = value.toObject(); const auto path = entry.value("path").toString();
@@ -413,13 +427,13 @@ public:
         });
     }
     bool metadataOnly(const QJsonObject &entry) const {
-        if (policy != ContentPolicy::MetadataFirst || entry.value("kind") != "file") return false;
+        if (policy == ContentPolicy::FullReplica || entry.value("kind") != "file") return false;
         const auto path = entry.value("path").toString();
         const auto local = store->record(path);
         const auto bytes = entry.value("size").toString().toLongLong();
         // A large gallery must not gate first connection. Its small identities
         // hydrate in bounded later rounds; model indexes remain immediately usable.
-        const bool identity = photoIdentities.contains(path)
+        const bool identity = desktopBatch.contains(path) || photoIdentities.contains(path)
             || (path.startsWith("models/") && path.endsWith("/model_index.json") && bytes <= 1024 * 1024);
         const bool pending = !local.isEmpty() && !local.contains("revision");
         // A previously selected resident file remains usable until the new
@@ -440,13 +454,16 @@ public:
     }
     void orderDownloads() {
         order(entries); metadataPublished = false;
-        if (policy != ContentPolicy::MetadataFirst) return;
+        if (policy == ContentPolicy::FullReplica) return;
         QHash<QString, int> priorities;
         for (const auto &entry : entries) {
             const auto kind = entry.value("kind").toString(), path = entry.value("path").toString();
             priorities.insert(path, kind == "directory" ? 0 : kind != "file" ? 1
+                : policy == ContentPolicy::DesktopReplica && path.endsWith(".iisacc.json", Qt::CaseInsensitive)
+                    && !selectedClassifications.contains(path) && !requested.contains(path) ? 8
                 : metadataOnly(entry) ? 2 : hasLocalPayload(entry) ? 3
-                : selectedClassifications.contains(path) ? 4 : requested.contains(path) ? 5 : 6);
+                : selectedClassifications.contains(path) ? 4 : requested.contains(path) ? 5
+                : desktopBatch.contains(path) && !path.endsWith(".iisacc.json", Qt::CaseInsensitive) ? 6 : 7);
         }
         // Keep structural ordering, then expose remote-only objects before
         // fetching identities or reconciling older local edits. Explicit pulls
@@ -456,26 +473,31 @@ public:
         });
     }
     bool publishMetadata() {
-        if (policy != ContentPolicy::MetadataFirst || metadataPublished) return true;
+        if (policy == ContentPolicy::FullReplica || metadataPublished) return true;
         if (!store->publishStorageMap()) { finish(false, store->errorString()); return false; }
         metadataPublished = true; return true;
     }
     bool completeSelected() {
-        if (policy != ContentPolicy::MetadataFirst || !requested.contains(current.value("path").toString())) return true;
+        if (policy == ContentPolicy::FullReplica || !requested.contains(current.value("path").toString())) return true;
         if (!store->publishStorageMap()) { finish(false, store->errorString()); return false; }
         // The requested original has already passed commit's size/hash check.
         // Its consumer need not wait for unrelated uploads or conflict copies.
         store->completeRequests(); return true;
     }
     bool beginNewUploads() {
-        if (policy != ContentPolicy::MetadataFirst) return false;
+        if (policy == ContentPolicy::FullReplica) return false;
         const auto initial = bootstrapState();
         if (!initial) return true;
         if (*initial) return false;
         QList<QJsonObject> fresh;
         for (const auto &entry : outgoing) {
             const auto kind = entry.value("kind").toString();
-            if ((kind == "directory" || kind == "file") && store->objectMetadata(entry.value("path").toString()).isEmpty())
+            const auto path = entry.value("path").toString();
+            // A changing classification document must not repeatedly preempt
+            // unrelated user files. It remains in the normal manifest/commit
+            // pass; never advance the upload cursor for this early subset.
+            if (policy == ContentPolicy::DesktopReplica && path.endsWith(".iisacc.json", Qt::CaseInsensitive)) continue;
+            if ((kind == "directory" || kind == "file") && store->objectMetadata(path).isEmpty())
                 fresh.append(entry);
         }
         if (fresh.isEmpty()) return false;
@@ -664,7 +686,7 @@ public:
             if (!store->acceptMetadata(peer, current)) { finish(false, store->errorString()); return; }
             ++index; schedule([this] { pullNext(); }); return;
         }
-        const bool localPayload = policy == ContentPolicy::MetadataFirst && hasLocalPayload(current);
+        const bool localPayload = policy != ContentPolicy::FullReplica && hasLocalPayload(current);
         if (current.value("kind") == "file" && !localPayload) {
             if (!publishMetadata()) return;
             if (!requested.contains(current.value("path").toString())
@@ -707,7 +729,7 @@ public:
     void pullChunk() {
         const auto path = current.value("path").toString();
         const auto selectedAsset = selectedClassifications.contains(path) ? path.left(path.size() - qsizetype(sizeof(".iisacc.json") - 1)) : path;
-        if (policy == ContentPolicy::MetadataFirst && requested.contains(selectedAsset)
+        if (policy != ContentPolicy::FullReplica && requested.contains(selectedAsset)
             && !store->requestedPaths().contains(selectedAsset)) {
             // Cancellation takes effect after the current bounded window. A
             // completed private part must not become an original after cancel.

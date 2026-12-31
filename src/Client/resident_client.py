@@ -13,7 +13,10 @@ from pathlib import Path
 import socket
 import stat
 import struct
+import subprocess
+import sys
 import threading
+import time
 import uuid
 
 _LIMIT = 512 * 1024
@@ -24,16 +27,50 @@ def _directory(value):
                 (Path.home() / ".iisacc-society-ipc-v1"))
 
 
-def _unix_trusted(path):
-    if not path.is_absolute():
-        return False
-    try:
-        parent, endpoint = os.lstat(path.parent), os.lstat(path)
-        uid = os.geteuid()
-        return (stat.S_ISDIR(parent.st_mode) and parent.st_uid == uid and not parent.st_mode & 0o077
-                and stat.S_ISSOCK(endpoint.st_mode) and endpoint.st_uid == uid and not endpoint.st_mode & 0o077)
-    except OSError:
-        return False
+def _check_endpoint(path):
+    """Distinguish missing private IPC from an untrusted parent or leaf."""
+    parent = os.lstat(path.parent)
+    uid = os.geteuid()
+    if not stat.S_ISDIR(parent.st_mode) or parent.st_uid != uid or parent.st_mode & 0o077:
+        raise PermissionError("The Society daemon directory is untrusted")
+    endpoint = os.lstat(path)
+    if not stat.S_ISSOCK(endpoint.st_mode) or endpoint.st_uid != uid or endpoint.st_mode & 0o077:
+        raise PermissionError("The Society daemon endpoint is untrusted")
+
+
+def _installed_daemon():
+    """Match the native desktop layouts without a shell or PATH lookup."""
+    if sys.platform not in ("darwin", "linux", "win32") or hasattr(sys, "getandroidapilevel"):
+        raise OSError("Desktop daemon startup is unavailable")
+    configured = os.environ.get("SOCIETY_DAEMON_EXECUTABLE")
+    if configured:
+        candidates = [Path(configured)]
+    elif sys.platform == "darwin":
+        candidates = [base / bundle / "Contents/MacOS/SocietyDaemon"
+                      for base in (Path.home() / "Applications", Path("/Applications"))
+                      for bundle in ("Society/iisacc Society.app", "Society/Society.app",
+                                     "iisacc Society.app", "Society.app")]
+    elif os.name == "nt":
+        root = Path(os.environ.get("ProgramFiles", "")) / "iisacc/Society"
+        candidates = [root / name for name in ("Society.exe/bin/SocietyDaemon.exe",
+                                               "Daemon.exe/bin/Daemon.exe", "SocietyDaemon.exe")]
+    else:
+        candidates = [Path(name) for name in ("/usr/local/bin/SocietyDaemon", "/usr/bin/SocietyDaemon",
+                                               "/opt/iisacc/Society/Daemon/bin/Daemon")]
+    for path in candidates:
+        if path.is_absolute() and path.is_file() and os.access(path, os.X_OK):
+            return path
+    raise FileNotFoundError("Cannot locate the installed Society daemon")
+
+
+def _start_installed():
+    """Reap only our child. Client shutdown must not stop the shared service."""
+    program = _installed_daemon()
+    child = subprocess.Popen([str(program), "--sync" if os.name == "nt" else "--license-broker"],
+                             stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                             start_new_session=os.name != "nt",
+                             creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0)
+    threading.Thread(target=child.wait, daemon=True).start()
 
 
 def _unix_peer(sock):
@@ -129,30 +166,64 @@ class _WindowsPipe:
 class ResidentClient:
     def __init__(self, broker_directory=None):
         self.directory = _directory(broker_directory)
+        self._automatic = not broker_directory and not os.environ.get("SOCIETY_LOCAL_BROKER_DIR")
         self._connection = None
         self._active = set()
         self._send_lock = threading.Lock()
         self._state_lock = threading.Lock()
 
-    def connect(self):
+    def _open(self, remaining):
+        """Connect and verify the peer before publishing the transport."""
+        if os.name == "nt":
+            return _WindowsPipe(self.directory)
+        path = self.directory / "backend.sock"
+        _check_endpoint(path)
+        connection = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        try:
+            connection.settimeout(remaining)
+            connection.connect(str(path))
+            connection.settimeout(None)
+            try:
+                _check_endpoint(path)
+            except OSError as error:
+                raise PermissionError("The Society daemon endpoint changed") from error
+            if not _unix_peer(connection):
+                raise PermissionError("The Society daemon peer is untrusted")
+            return connection
+        except BaseException:
+            connection.close()
+            raise
+
+    def connect(self, *, start_daemon=None, timeout=5.0):
+        """Start once on absence. Pass False for a passive probe or a prompt
+        callable for a custom service. The callable raises on launch failure.
+        No subscription or later application request is ever retried.
+        """
         if self._connection is not None:
             return
         if not self.directory.is_absolute():
             raise ValueError("The broker directory must be absolute")
-        if os.name == "nt":
-            connection = _WindowsPipe(self.directory)
-        else:
-            path = self.directory / "backend.sock"
-            if not _unix_trusted(path):
-                raise PermissionError("The Society daemon endpoint is unavailable or untrusted")
-            connection = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        if not 0 < timeout <= 5.0:
+            raise ValueError("Startup timeout must be positive and at most five seconds")
+        if start_daemon is None and self._automatic:
+            start_daemon = _start_installed
+        deadline = time.monotonic() + timeout
+        started = False
+        while True:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise TimeoutError("Society daemon startup timed out")
             try:
-                connection.connect(str(path))
-                if not _unix_trusted(path) or not _unix_peer(connection):
-                    raise PermissionError("The Society daemon peer is untrusted")
-            except BaseException:
-                connection.close()
-                raise
+                connection = self._open(remaining)
+                break
+            except (FileNotFoundError, ConnectionRefusedError):
+                if not start_daemon:
+                    raise
+                if not started:
+                    started = True
+                    start_daemon()
+                else:
+                    time.sleep(min(0.05, max(0, deadline - time.monotonic())))
         self._connection = connection
         try:
             self._send({"id": uuid.uuid4().hex, "op": "iisaccsonSubscribe"})

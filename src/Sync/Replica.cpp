@@ -1522,6 +1522,12 @@ bool Replica::scan() {
     if(!d->ready() || !d->recoverHostClassificationEdits())return false;
     struct Work { QString path; detail::FileState state; QString hash; };
     QList<Work> work, pending;
+    // A metadata writer may atomically replace a small document during
+    // enumeration. Retry only that document, preserving all identity checks.
+    const auto retryDocument = [](const Work &item) {
+        return item.state.kind == "file" && item.state.size <= 256 * 1024
+            && item.path.endsWith(".iisacc.json", Qt::CaseInsensitive);
+    };
     QSet<QString> seen; bool ok = true;
     QHash<QString, QSet<QString>> walkedChildren;
     std::function<void(QString, QString)> visit = [&](const QString &native, const QString &key) {
@@ -1571,6 +1577,10 @@ bool Replica::scan() {
                 sameDirectory = listed && visible == walkedChildren.value(item.path);
             }
             if (current.kind != item.state.kind || (current.stamp != item.state.stamp && !sameDirectory)) {
+                if (retryDocument(item) && current.kind == "file" && current.size <= 256 * 1024) {
+                    if (!d->observed(item.path, current)) { d->db.rollback(); return false; }
+                    continue;
+                }
                 d->db.rollback(); return d->fail("file_changed_during_scan");
             }
             if (!d->observed(item.path, current, item.hash)) { d->db.rollback(); return false; }
@@ -1586,6 +1596,11 @@ bool Replica::scan() {
         if (item.state.kind == "file") {
             if (item.state.size > 1024 * 1024 && !flush()) return false;
             item.hash = d->files.hash(physical(item.path), item.state.stamp);
+            if (item.hash.isEmpty() && retryDocument(item) && d->files.error == "file_changed") {
+                if (!d->files.state(physical(item.path), &item.state) || !retryDocument(item))
+                    return d->fail("file_changed_during_scan");
+                item.hash = d->files.hash(physical(item.path), item.state.stamp);
+            }
             if (item.hash.isEmpty()) return d->fail(d->files.error);
         }
         pending.append(item);
@@ -1709,6 +1724,23 @@ void Replica::completeRequests() {
         }
         if (ready) map.finishRequest(request.value("id").toString());
     }
+}
+QJsonArray Replica::missingDesktopFiles() const {
+    QJsonArray result;
+    if (!isOpen() || !d->journalIntact()) return result;
+    QSqlQuery q(d->db);
+    if (!q.exec("SELECT data FROM entries WHERE stamp='remote' ORDER BY path")) return result;
+    while (q.next() && result.size() < 16) {
+        const auto item = QJsonDocument::fromJson(q.value(0).toByteArray()).object();
+        const auto path = item.value("path").toString();
+        if (item.value("kind") != "file" || physical(path).isEmpty()) continue;
+        if (path.startsWith("models/") && item.value("size").toString().toLongLong() > 1024 * 1024) continue;
+        auto current = objectMetadata(path);
+        if (current.value("revision") != item.value("revision") || current.value("kind") != "file") continue;
+        current.remove("locations");
+        result.append(current);
+    }
+    return result;
 }
 QJsonArray Replica::missingPhotoIdentities() const {
     QJsonArray result;

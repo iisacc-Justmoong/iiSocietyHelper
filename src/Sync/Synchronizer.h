@@ -21,7 +21,9 @@ public:
     Status &status();
     // FullReplica remains available for explicit backup/replica consumers.
     // Society interactive clients use MetadataFirst.
-    enum class ContentPolicy { FullReplica, MetadataFirst };
+    // DesktopReplica admits sharing after the verified namespace snapshot,
+    // hydrates ordinary files in batches and leaves large model weights remote.
+    enum class ContentPolicy { FullReplica, MetadataFirst, DesktopReplica };
     bool setContentPolicy(ContentPolicy policy);
     // Applies only to the first join of an explicitly authenticated account
     // host. Existing host replacements retain the established recovery policy.

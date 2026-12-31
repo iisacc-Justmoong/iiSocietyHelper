@@ -73,6 +73,64 @@ public:
         CTEST_CHECK(sync.start("host")); CTEST_WAIT_COMPARE(done.size(), 1);
         CTEST_CHECK(!done.first()[1].toBool()); CTEST_CHECK(validated.isEmpty());
     }
+    void desktopSharesBeforeBulkAndFetchesSelectedWeights() {
+        const auto root = society_test::root(QString::fromUtf8(SYNC_TEST_DIRECTORY));
+        QTemporaryDir a(root+"/desktop-client-XXXXXX.societycontainer"), b(root+"/desktop-host-XXXXXX.societycontainer");
+        CTEST_CHECK(iiSocietyContainer::SocietyDrive::create(a.path()));
+        CTEST_CHECK(iiSocietyContainer::SocietyDrive::create(b.path()));
+        const QByteArray weights(1024*1024+1, 'w');
+        put(b.filePath("Models/A/weights.bin"), weights);
+        put(b.filePath("Models/B/weights.bin"), weights);
+        put(b.filePath("Models/A/model_index.json"), "{}");
+        put(b.filePath("Files/incoming.bin"), QByteArray(700123,'i'));
+        put(a.filePath("Files/outgoing.bin"), QByteArray(700123,'o'));
+        Replica client, host;
+        CTEST_CHECK(client.open(a.path(),QString(64,'a')) && host.open(b.path(),QString(64,'a')));
+        QStringList reads;
+        bool sharedBeforePayload = false;
+        QStringList proposals;
+        const auto run = [&] {
+            Synchronizer sync(&client);
+            CTEST_CHECK(sync.setContentPolicy(Synchronizer::ContentPolicy::DesktopReplica));
+            CTEST_CHECK(sync.setMergeInitialLocalFiles(true));
+            sync.setExpectedHost("host",host.containerId());
+            helper_ctest::SignalRecorder done(&sync,&Synchronizer::finished);
+            connect(&sync,&Synchronizer::requestReady,&sync,[&](auto id,auto,auto wire) {
+                const auto request=wire.value("message").toObject();
+                if(request.value("action")=="begin" || request.contains("inlineData")) proposals.append(request.value("entry").toObject().value("path").toString());
+                if(request.value("action")=="read") {
+                    const auto path=request.value("entry").toObject().value("path").toString();
+                    if(path=="files/incoming.bin" && !reads.contains(path))
+                        sharedBeforePayload = !client.bootstrapping() && host.resident("files/outgoing.bin")
+                            && !client.resident(path);
+                    reads.append(path);
+                }
+                sync.receive(id,{{"ok",true},{"result",host.handle("desktop",request)}});
+            });
+            CTEST_CHECK(sync.start("host")); CTEST_WAIT_COMPARE_TIMEOUT(done.size(),1,90000);
+            CTEST_CHECK_MESSAGE(done[0][1].toBool(),qPrintable(done[0][2].toString()));
+        };
+        run();
+        auto drive=iiSocietyContainer::SocietyDrive::open(a.path());
+        CTEST_CHECK(drive && drive->isReady() && !client.bootstrapping());
+        CTEST_CHECK(host.resident("files/outgoing.bin"));
+        CTEST_CHECK(sharedBeforePayload || !client.resident("files/incoming.bin"));
+        CTEST_CHECK(!reads.contains("models/A/weights.bin") && !reads.contains("models/B/weights.bin"));
+        iiSocietyContainer::StorageMap map(*drive);
+        CTEST_COMPARE(map.object("models/A/weights.bin").value("kind"),"file");
+        put(a.filePath("Files/new.bin"), QByteArray(700123, 'u'));
+        put(a.filePath("Files/backlog.iisacc.json"), QByteArray(1024, 'j'));
+        const auto request=map.request({"models/A/weights.bin"}); CTEST_CHECK(!request.isEmpty());
+        run();
+        CTEST_CHECK(sharedBeforePayload && client.resident("files/incoming.bin"));
+        CTEST_CHECK(proposals.contains("files/new.bin"));
+        CTEST_CHECK(proposals.indexOf("files/new.bin") < proposals.indexOf("files/backlog.iisacc.json"));
+        CTEST_CHECK(client.resident("models/A/model_index.json"));
+        CTEST_CHECK(map.available({"models/A/weights.bin"}));
+        CTEST_CHECK(!client.resident("models/B/weights.bin") && !reads.contains("models/B/weights.bin"));
+        QFile f(a.filePath("Models/A/weights.bin")); CTEST_CHECK(f.open(QIODevice::ReadOnly));
+        CTEST_COMPARE(f.readAll(),weights);
+    }
     void firstConnectionDoesNotWaitForThePhotoLibrary() {
         QTemporaryDir a((society_test::root(QString::fromUtf8(SYNC_TEST_DIRECTORY)) + QStringLiteral("/first-gallery-a-XXXXXX.societycontainer"))), b((society_test::root(QString::fromUtf8(SYNC_TEST_DIRECTORY)) + QStringLiteral("/first-gallery-b-XXXXXX.societycontainer")));
         CTEST_CHECK(iiSocietyContainer::SocietyDrive::create(a.path())); CTEST_CHECK(iiSocietyContainer::SocietyDrive::create(b.path()));
@@ -293,6 +351,7 @@ int main(int argc, char** argv)
     };
     runner.run("targetedTransferCannotPublishAfterTheMirroredVersionChanges", [&] { FlushDeferredDeletes cleanup; tests.targetedTransferCannotPublishAfterTheMirroredVersionChanges(); });
     runner.run("validatedHostDoesNotWaitForPendingUploads", [&] { FlushDeferredDeletes cleanup; tests.validatedHostDoesNotWaitForPendingUploads(); });
+    runner.run("desktopSharesBeforeBulkAndFetchesSelectedWeights", [&] { FlushDeferredDeletes cleanup; tests.desktopSharesBeforeBulkAndFetchesSelectedWeights(); });
     runner.run("firstConnectionDoesNotWaitForThePhotoLibrary", [&] { FlushDeferredDeletes cleanup; tests.firstConnectionDoesNotWaitForThePhotoLibrary(); });
     runner.run("metadataIsVisibleWhileAnUnrelatedConflictWaitsForBytes", [&] { FlushDeferredDeletes cleanup; tests.metadataIsVisibleWhileAnUnrelatedConflictWaitsForBytes(); });
     runner.run("selectedDownloadFinishesBeforeUnrelatedConflictReconciliation", [&] { FlushDeferredDeletes cleanup; tests.selectedDownloadFinishesBeforeUnrelatedConflictReconciliation(); });
