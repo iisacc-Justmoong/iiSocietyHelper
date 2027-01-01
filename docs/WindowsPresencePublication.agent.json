@@ -10,9 +10,9 @@
   },
   "source": {
     "path": "docs/WindowsPresencePublication.md",
-    "sha256": "49f56fe280e31bf0fd8a7acd3b08f2542ef37e42d8280a952de331865abb204f",
-    "bytes": 2042,
-    "line_count": 23,
+    "sha256": "6483e820ed2546be3f6778643632076ac2e92b2379852c7ad623ca600c674e72",
+    "bytes": 5357,
+    "line_count": 40,
     "encoding": "utf-8",
     "language": "ko"
   },
@@ -72,6 +72,131 @@
       "start_line": 22,
       "end_line": 23,
       "raw": "프로세스 관찰 검사의 원문은 `build/process-observation-qt.txt`에도 보존한다. POSIX\nsuspend·resume 조건 제외와 Windows에서도 실행하는 crash·restart 검사를 구분한다.\n"
+    },
+    {
+      "id": "b000008",
+      "kind": "blank",
+      "start_line": 24,
+      "end_line": 24,
+      "raw": "\n"
+    },
+    {
+      "kind": "heading",
+      "start_line": 25,
+      "end_line": 25,
+      "raw": "## 유휴 상태의 관찰과 메시지 전달\n",
+      "level": 2,
+      "title": "유휴 상태의 관찰과 메시지 전달",
+      "id": "b000009"
+    },
+    {
+      "id": "b000010",
+      "kind": "blank",
+      "start_line": 26,
+      "end_line": 26,
+      "raw": "\n"
+    },
+    {
+      "kind": "list",
+      "start_line": 27,
+      "end_line": 33,
+      "raw": "- 자신의 UUID에 해당하는 상태 파일은 열지 않는다. 다른 프로세스가 게시한 레코드는 기존과 같이 검증하며 유효한 순번 증가만 관찰 시각을 갱신한다.\n- Windows에서 게시 간격이 1초 이하이면 관찰 작업이 이미 진행 중이거나 직전 확인 후 게시 간격의 절반이 지나지 않은 동안 겹치는 디렉터리 변경 신호를 무시한다. 주기적인 게시와 피어 확인은 계속한다. 긴 게시 주기에서는 감시 신호로 조기에 발견할 수 있게 한다.\n- `DeliveryStore`는 Windows에서 정규화된 전달 디렉터리 경로의 해시와 발신·수신 방향을 구분하여 세션 로컬 자동 재설정 이벤트를 연다. `takeOutboxChangeHint`와 `takeInboxChangeHint`를 실제 조회 전에 호출한다. 최초 호출, 알림 등록 실패, 알림을 지원하지 않는 플랫폼은 조회가 필요하다고 반환한다. 닫거나 다른 디렉터리로 다시 연결하면 이전 감시 핸들을 버린다.\n- `enqueue`는 발신 행이 저장된 뒤, `receivePending`은 비어 있지 않은 배치를 커밋한 뒤 반대편에 알린다. 롤백한 작업은 알리지 않는다. 알림 전송 실패가 커밋 결과를 바꾸지 않는다. 알림은 병합되거나 유실될 수 있으므로 소비자는 첫 조회, 오류 복구, 후속 페이지, 종료 처리와 주기적 확인을 독립적으로 예약한다. 알림에 데이터나 접근 권한을 위임하지 않는다.\n- `DeliveryStore::open`은 초기화 잠금을 기다린 뒤 디렉터리의 실제 경로와 링크를 다시 확인한다. 그동안 다른 프로세스가 커밋한 버전 1의 WAL 저장소는 잠금 해제가 늦어져도 열 수 있다. 초기화 잠금 없이는 데이터베이스를 생성하거나 저널 모드를 변경하지 않는다. 지원하지 않는 스키마는 거부한다.\n- 빈 발신함을 확인할 때는 쓰기 잠금을 획득하지 않는다. 행이 있으면 쓰기 트랜잭션 안에서 순서대로 다시 읽고 이동한다. `readInboxPage`는 경로와 읽기 범위를 검증한 뒤 메시지와 데몬 상태를 한 읽기 트랜잭션에서 반환한다. 상태 조회나 커밋이 실패하면 두 결과를 모두 버리고 `errorString`으로 오류를 전달한다. 명시적인 조회와 수신 확인 API는 별도로 검증한다.\n- `iiSocietyHelper.observation`, `iiSocietyHelper.delivery`, `iiSocietyHelper.delivery_native_database`는 중복 관찰 억제, 실행 중 경로 손상, 빈 발신함과 다른 쓰기 작업의 공존, 페이지 오류와 배치 롤백을 검사한다. `iiSocietyHelper.delivery_ready_lock`과 `iiSocietyHelper.delivery_new_lock`은 대기 중 초기화가 끝나는 경우와 새 저장소가 계속 잠겨 있는 경우를 구분한다. Windows 전용 검사는 알림의 디렉터리별 분리와 커밋 전후, 재연결을 확인한다.\n",
+      "items": [
+        {
+          "marker": "-",
+          "text": "자신의 UUID에 해당하는 상태 파일은 열지 않는다. 다른 프로세스가 게시한 레코드는 기존과 같이 검증하며 유효한 순번 증가만 관찰 시각을 갱신한다.",
+          "checked": null
+        },
+        {
+          "marker": "-",
+          "text": "Windows에서 게시 간격이 1초 이하이면 관찰 작업이 이미 진행 중이거나 직전 확인 후 게시 간격의 절반이 지나지 않은 동안 겹치는 디렉터리 변경 신호를 무시한다. 주기적인 게시와 피어 확인은 계속한다. 긴 게시 주기에서는 감시 신호로 조기에 발견할 수 있게 한다.",
+          "checked": null
+        },
+        {
+          "marker": "-",
+          "text": "`DeliveryStore`는 Windows에서 정규화된 전달 디렉터리 경로의 해시와 발신·수신 방향을 구분하여 세션 로컬 자동 재설정 이벤트를 연다. `takeOutboxChangeHint`와 `takeInboxChangeHint`를 실제 조회 전에 호출한다. 최초 호출, 알림 등록 실패, 알림을 지원하지 않는 플랫폼은 조회가 필요하다고 반환한다. 닫거나 다른 디렉터리로 다시 연결하면 이전 감시 핸들을 버린다.",
+          "checked": null
+        },
+        {
+          "marker": "-",
+          "text": "`enqueue`는 발신 행이 저장된 뒤, `receivePending`은 비어 있지 않은 배치를 커밋한 뒤 반대편에 알린다. 롤백한 작업은 알리지 않는다. 알림 전송 실패가 커밋 결과를 바꾸지 않는다. 알림은 병합되거나 유실될 수 있으므로 소비자는 첫 조회, 오류 복구, 후속 페이지, 종료 처리와 주기적 확인을 독립적으로 예약한다. 알림에 데이터나 접근 권한을 위임하지 않는다.",
+          "checked": null
+        },
+        {
+          "marker": "-",
+          "text": "`DeliveryStore::open`은 초기화 잠금을 기다린 뒤 디렉터리의 실제 경로와 링크를 다시 확인한다. 그동안 다른 프로세스가 커밋한 버전 1의 WAL 저장소는 잠금 해제가 늦어져도 열 수 있다. 초기화 잠금 없이는 데이터베이스를 생성하거나 저널 모드를 변경하지 않는다. 지원하지 않는 스키마는 거부한다.",
+          "checked": null
+        },
+        {
+          "marker": "-",
+          "text": "빈 발신함을 확인할 때는 쓰기 잠금을 획득하지 않는다. 행이 있으면 쓰기 트랜잭션 안에서 순서대로 다시 읽고 이동한다. `readInboxPage`는 경로와 읽기 범위를 검증한 뒤 메시지와 데몬 상태를 한 읽기 트랜잭션에서 반환한다. 상태 조회나 커밋이 실패하면 두 결과를 모두 버리고 `errorString`으로 오류를 전달한다. 명시적인 조회와 수신 확인 API는 별도로 검증한다.",
+          "checked": null
+        },
+        {
+          "marker": "-",
+          "text": "`iiSocietyHelper.observation`, `iiSocietyHelper.delivery`, `iiSocietyHelper.delivery_native_database`는 중복 관찰 억제, 실행 중 경로 손상, 빈 발신함과 다른 쓰기 작업의 공존, 페이지 오류와 배치 롤백을 검사한다. `iiSocietyHelper.delivery_ready_lock`과 `iiSocietyHelper.delivery_new_lock`은 대기 중 초기화가 끝나는 경우와 새 저장소가 계속 잠겨 있는 경우를 구분한다. Windows 전용 검사는 알림의 디렉터리별 분리와 커밋 전후, 재연결을 확인한다.",
+          "checked": null
+        }
+      ],
+      "id": "b000011"
+    },
+    {
+      "id": "b000012",
+      "kind": "blank",
+      "start_line": 34,
+      "end_line": 34,
+      "raw": "\n"
+    },
+    {
+      "kind": "thematic_break",
+      "start_line": 35,
+      "end_line": 35,
+      "raw": "---\n",
+      "id": "b000013"
+    },
+    {
+      "kind": "paragraph",
+      "start_line": 36,
+      "end_line": 36,
+      "raw": "수정: Codex (GPT-6) · 2027-01-01 20:20 KST · 중복 관찰 억제, 전달 알림, 초기화 잠금 경합과 페이지 조회 복구를 기록한다.\n",
+      "id": "b000014"
+    },
+    {
+      "id": "b000015",
+      "kind": "blank",
+      "start_line": 37,
+      "end_line": 37,
+      "raw": "\n"
+    },
+    {
+      "kind": "heading",
+      "start_line": 38,
+      "end_line": 38,
+      "raw": "## 작성·변경 기록\n",
+      "level": 2,
+      "title": "작성·변경 기록",
+      "id": "b000016"
+    },
+    {
+      "id": "b000017",
+      "kind": "blank",
+      "start_line": 39,
+      "end_line": 39,
+      "raw": "\n"
+    },
+    {
+      "kind": "list",
+      "start_line": 40,
+      "end_line": 40,
+      "raw": "- 변경: Codex | 2027-01-01T20:20:51+09:00 | 중복 관찰 억제, 전달 알림, 초기화 잠금 경합과 페이지 조회 복구를 기록한다.\n",
+      "items": [
+        {
+          "marker": "-",
+          "text": "변경: Codex | 2027-01-01T20:20:51+09:00 | 중복 관찰 억제, 전달 알림, 초기화 잠금 경합과 페이지 조회 복구를 기록한다.",
+          "checked": null
+        }
+      ],
+      "id": "b000018"
     }
   ],
   "outline": [
@@ -82,6 +207,22 @@
       "title": "Windows 프로세스 관찰 상태 게시",
       "anchor": "windows-프로세스-관찰-상태-게시",
       "start_line": 1
+    },
+    {
+      "block_id": "b000009",
+      "parent_id": "b000001",
+      "level": 2,
+      "title": "유휴 상태의 관찰과 메시지 전달",
+      "anchor": "유휴-상태의-관찰과-메시지-전달",
+      "start_line": 25
+    },
+    {
+      "block_id": "b000016",
+      "parent_id": "b000001",
+      "level": 2,
+      "title": "작성·변경 기록",
+      "anchor": "작성변경-기록",
+      "start_line": 38
     }
   ],
   "indexes": {
@@ -92,6 +233,34 @@
         "text": "승격하지 않는다. 기존 파일을 잠시 불완전한 JSON으로 바꾸고 복구하는 검사와 실제",
         "basis": "lexical_match",
         "context": "paragraph"
+      },
+      {
+        "block_id": "b000007",
+        "line": 22,
+        "text": "프로세스 관찰 검사의 원문은 `build/process-observation-qt.txt`에도 보존한다. POSIX",
+        "basis": "lexical_match",
+        "context": "paragraph"
+      },
+      {
+        "block_id": "b000011",
+        "line": 30,
+        "text": "- `enqueue`는 발신 행이 저장된 뒤, `receivePending`은 비어 있지 않은 배치를 커밋한 뒤 반대편에 알린다. 롤백한 작업은 알리지 않는다. 알림 전송 실패가 커밋 결과를 바꾸지 않는다. 알림은 병합되거나 유실될 수 있으므로 소비자는 첫 조회, 오류 복구, 후속 페이지, 종료 처리와 주기적 확인을 독립적으로 예약한다. 알림에 데이터나 접근 권한을 위임하지 않는다.",
+        "basis": "lexical_match",
+        "context": "list"
+      },
+      {
+        "block_id": "b000011",
+        "line": 31,
+        "text": "- `DeliveryStore::open`은 초기화 잠금을 기다린 뒤 디렉터리의 실제 경로와 링크를 다시 확인한다. 그동안 다른 프로세스가 커밋한 버전 1의 WAL 저장소는 잠금 해제가 늦어져도 열 수 있다. 초기화 잠금 없이는 데이터베이스를 생성하거나 저널 모드를 변경하지 않는다. 지원하지 않는 스키마는 거부한다.",
+        "basis": "lexical_match",
+        "context": "list"
+      },
+      {
+        "block_id": "b000011",
+        "line": 32,
+        "text": "- 빈 발신함을 확인할 때는 쓰기 잠금을 획득하지 않는다. 행이 있으면 쓰기 트랜잭션 안에서 순서대로 다시 읽고 이동한다. `readInboxPage`는 경로와 읽기 범위를 검증한 뒤 메시지와 데몬 상태를 한 읽기 트랜잭션에서 반환한다. 상태 조회나 커밋이 실패하면 두 결과를 모두 버리고 `errorString`으로 오류를 전달한다. 명시적인 조회와 수신 확인 API는 별도로 검증한다.",
+        "basis": "lexical_match",
+        "context": "list"
       }
     ],
     "commands": [],
@@ -99,7 +268,7 @@
     "tables": []
   },
   "provenance": {
-    "generator": "workspace-docs",
+    "generator": "codex-document-projection",
     "version": "1.0.0",
     "profile": "lossless-blocks-v1",
     "derived": true

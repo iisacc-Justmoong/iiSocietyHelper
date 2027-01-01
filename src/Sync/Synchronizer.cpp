@@ -1,6 +1,7 @@
 #include "../Core/Diagnostic.h"
 #include <QtCore/QSet>
 #include "Synchronizer.h"
+#include "FilePresentation_p.h"
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QCryptographicHash>
@@ -76,19 +77,21 @@ public:
     QHash<QString, std::shared_ptr<Request>> requests;
     int configuredWindow = 4, window = 1, pendingChunks = 0;
     qint64 inlineBytes=0;
-    QMap<qint64, QJsonObject> receivedChunks;
+    QMap<qint64, QByteArray> receivedChunks;
     QMap<qint64, qint64> acknowledgedChunks;
     QList<QJsonObject> entries; qsizetype index = 0;
     qint64 pulled = 0, pushed = 0, through = 0, offset = 0, advertisedHead = 0;
     QJsonObject current;
     bool manifests = false;
     QList<QJsonObject> outgoing;
-    qint64 pushThrough = 0;
+    qint64 pushThrough = 0, pushCursor = 0;
     qsizetype manifestIndex = 0;
     QString manifestId;
     std::function<void()> manifestReady;
     QElapsedTimer transferSlice;
     bool transferredInSlice = false;
+    bool initialFullDownload = false;
+    bool selectionOnly = false;
     // Direct signal receivers may cancel, restart, or destroy the owner. Do
     // not let a previous run continue through such an external callback.
     static bool isCurrentRun(const QPointer<Synchronizer> &owner, quint64 revision) {
@@ -254,7 +257,18 @@ public:
             const auto state = store->peerState(peer);
             if (!store->errorString().isEmpty()) { finish(false, store->errorString()); return; }
             pulled = state.value("pulled").toString().toLongLong(); pushed = state.value("pushed").toString().toLongLong();
-            if (!*initial && !store->scan()) { finish(false, store->errorString()); return; }
+            // An established mirror may have an explicit model request
+            // while a background indexer is replacing unrelated files. Verify
+            // the host and its full journal before serving that request, but
+            // defer the filesystem-wide scan until the pinned transfer ends.
+            selectionOnly = false;
+            if (!*initial && policy != ContentPolicy::FullReplica) {
+                const auto waiting = store->requestedPaths();
+                selectionOnly = std::any_of(waiting.cbegin(), waiting.cend(), [](const auto &path) {
+                    return path.startsWith("models/") && !path.endsWith(".iisacc.json", Qt::CaseInsensitive);
+                });
+            }
+            if (!*initial && !selectionOnly && !store->scan()) { finish(false, store->errorString()); return; }
             page(pulled, 0);
         });
     }
@@ -324,6 +338,11 @@ public:
     // companion, never all classification payloads in the remote namespace.
     void prepareClassificationNext() {
         if (classificationIndex >= classificationCandidates.size()) {
+            // With nothing to pull, a full replica does not consume a plan
+            // here. Its post-scan manifest below still precedes every upload.
+            if (selectionOnly || (policy == ContentPolicy::FullReplica && entries.isEmpty())) {
+                outgoing.clear(); orderDownloads(); index = 0; pullNext(); return;
+            }
             announceLocal([this] { orderDownloads(); index = 0; pullNext(); }); return;
         }
         const auto path = classificationCandidates[classificationIndex++];
@@ -384,11 +403,46 @@ public:
             }
             // A self-consistent entry is not enough: an omitted entry would
             // otherwise be skipped permanently when the receive cursor advances.
-            if (!store->verifyHostChanges(peer, pulled, through, entries)) {
+            QJsonObject saved;
+            if (!store->verifyHostChanges(peer, pulled, through, entries,
+                                          policy == ContentPolicy::FullReplica ? &saved : nullptr)) {
                 finish(false, store->errorString().isEmpty() ? "host_change_verification_failed" : store->errorString()); return;
             }
+            // An empty, already committed range needs neither downloads nor
+            // another cursor write. Still scan for edits made during the pull.
+            if (!saved.isEmpty() && saved.value("container") == remoteContainer
+                && saved.value("replica") == remoteId && saved.value("pushed") == QString::number(pushed)) {
+                rescanAndUpload(); return;
+            }
+            // Preserve the historical change list and verify it in full above.
+            // Older hosts may have recorded a transient Windows preview backup.
+            // Never resurrect its bytes, even on a fresh replica.
+            entries.removeIf([](const QJsonObject &item) {
+                return detail::transientPreview(item.value("path").toString());
+            });
             requested = store->requestedPaths();
             photoIdentities.clear();
+            if (selectionOnly) {
+                // Only hydrate original files already known at this revision.
+                // Never save either peer cursor for this subset. Stale versions,
+                // local edits and unmaterialized parent directories use the
+                // ordinary reconciliation path on the next pass.
+                entries.clear(); outgoing.clear(); desktopBatch.clear();
+                QStringList selected;
+                for (const auto &path : std::as_const(requested)) {
+                    if (!path.startsWith("models/") || path.endsWith(".iisacc.json", Qt::CaseInsensitive)
+                        || store->resident(path)) continue;
+                    const auto local = store->record(path);
+                    auto entry = store->objectMetadata(path);
+                    if (entry.value("kind") != "file" || !local.contains("revision")
+                        || local.value("revision") != entry.value("revision")
+                        || local.value("version") != entry.value("version")) continue;
+                    entry.remove("locations"); entries.append(entry); selected.append(path);
+                }
+                requested = std::move(selected);
+                prepareClassifications();
+                return;
+            }
             if (policy != ContentPolicy::FullReplica) {
                 for (const auto &path : requested) {
                     if (store->resident(path)) continue;
@@ -399,6 +453,7 @@ public:
             }
             const auto initial = bootstrapState();
             if (!initial) return;
+            initialFullDownload = *initial && policy == ContentPolicy::FullReplica;
             desktopBatch.clear();
             // Share at the verified namespace checkpoint. Ordinary payloads
             // resume from durable remote stamps only after that checkpoint.
@@ -406,6 +461,7 @@ public:
                 for (const auto &value : store->missingDesktopFiles()) {
                     const auto entry = value.toObject();
                     const auto path = entry.value("path").toString();
+                    if(detail::transientPreview(path)) continue;
                     const auto same = std::find_if(entries.cbegin(), entries.cend(),
                         [&](const auto &e) { return e.value("path") == path; });
                     if (same != entries.cend() && same->value("revision") != entry.value("revision")) continue;
@@ -513,20 +569,29 @@ public:
         earlyPush = true; entries = std::move(fresh); index = 0; pushNext(); return true;
     }
     void announceLocal(std::function<void()> done) {
-        outgoing.clear(); pushThrough = pushed;
-        // The old independent drive is never advertised during first adoption.
-        const auto initial = bootstrapState();
-        if (!initial) return;
-        if (!*initial) {
-            qint64 cursor = pushed, upper = 0;
+        outgoing.clear(); pushThrough = pushCursor = pushed;
+        QJsonObject base;
+        {
+            qint64 cursor = pushed, upper = 0, firstHeld = 0;
             while (true) {
-                const auto page = store->changes(cursor, upper); if (!accepted(page)) return;
+                const auto page = store->changePage(cursor, upper, &base); if (!accepted(page)) return;
                 upper = page.value("through").toString().toLongLong(); cursor = page.value("next").toString().toLongLong();
-                for (const auto &e : page.value("entries").toArray()) outgoing.append(e.toObject());
+                const auto held=page.value("heldClassifications").toArray();
+                for (const auto &e : page.value("entries").toArray()) {
+                    const auto item=e.toObject();
+                    if(held.contains(item.value("sequence"))) {
+                        if(!firstHeld)firstHeld=item.value("sequence").toString().toLongLong();
+                        continue;
+                    }
+                    outgoing.append(item);
+                }
                 if (outgoing.size() > 250000) { finish(false, "manifest_capacity"); return; }
                 if (!page.value("more").toBool()) break;
             }
             pushThrough = upper;
+            // The manifest may contain newer independent files. Do not claim
+            // a local draft has been acknowledged or skip it on the next run.
+            pushCursor = firstHeld ? firstHeld-1 : upper;
         }
         // After receiving the canonical revisions for a completed upload,
         // keep that receipt instead of replacing it with a redundant empty plan.
@@ -536,8 +601,6 @@ public:
             digest.addData(QJsonDocument(entry).toJson(QJsonDocument::Compact)); digest.addData(QByteArrayView("\n"));
         }
         manifestId = QString::fromLatin1(digest.result().toHex()); manifestIndex = 0; manifestReady = std::move(done);
-        const auto base = store->namespaceState();
-        if (base.isEmpty()) { finish(false, store->errorString()); return; }
         snapshot = {{"schema", 1}, {"id", QUuid::createUuid().toString(QUuid::WithoutBraces)},
             {"capturedAt", QString::number(QDateTime::currentMSecsSinceEpoch())},
             {"baseSequence", base.value("sequence")}, {"baseRevision", base.value("head")}};
@@ -581,7 +644,7 @@ public:
         constexpr auto suffix = ".iisacc.json";
         const auto asset = path.endsWith(suffix) ? path.left(path.size() - qsizetype(sizeof(".iisacc.json") - 1)) : path;
         if (!classificationBinding || current.value("kind") != "file" || asset.endsWith(suffix)
-            || !store->resident(asset) || !store->resident(asset + suffix)) { proceed(); return; }
+            || !store->resident(asset + suffix) || !store->residentOrBindingCandidate(asset, peer)) { proceed(); return; }
         const auto bind = [this, asset, proceed](bool verified) {
             if(verified && reboundClassifications.contains(asset)) {proceed();return;}
             if (verified && !store->bindVerifiedClassification(peer, classificationProofs.value(asset))) {
@@ -622,10 +685,24 @@ public:
             entries.clear();page(pulled,0);
         });
     }
+    void rescanAndUpload() {
+        if (!store->scan()) { finish(false, store->errorString()); return; }
+        submitClassificationDraft([this] {
+            announceLocal([this] { entries = outgoing; through = pushCursor; index = 0; order(entries); pushNext(); });
+        });
+    }
     void pullNext() {
         if (!active) return;
         if (index >= entries.size()) {
             if (!publishMetadata()) return;
+            if (selectionOnly) {
+                selectionOnly = false;
+                entries.clear(); index = 0;
+                transferSlice.invalidate(); transferredInSlice = false;
+                if (!store->scan()) { finish(false, store->errorString()); return; }
+                page(pulled, 0);
+                return;
+            }
             if (beginNewUploads()) return;
             qint64 confirmedHead = 0;
             if (!nonnegative(store->namespaceState().value("sequence"), &confirmedHead)
@@ -654,10 +731,7 @@ public:
                 observe([&] { emit q->hostValidated(peer); });
                 if (!Private::isCurrentRun(guard, revision)) return;
             }
-            if (!store->scan()) { finish(false, store->errorString()); return; }
-            submitClassificationDraft([this] {
-                announceLocal([this] { entries = outgoing; through = pushThrough; index = 0; order(entries); pushNext(); });
-            });return;
+            rescanAndUpload(); return;
         }
         // Metadata-first consumers still need the per-item request and photo
         // notifications. A full replica can retire a group of identical local
@@ -683,8 +757,19 @@ public:
             }
         }
         if (metadataOnly(current)) {
-            if (!store->acceptMetadata(peer, current)) { finish(false, store->errorString()); return; }
-            ++index; schedule([this] { pullNext(); }); return;
+            QList<QJsonObject> batch{current};
+            if (!currentPath.endsWith(suffix, Qt::CaseInsensitive)) {
+                while (batch.size() < Replica::MetadataBatchLimit && index + batch.size() < entries.size()) {
+                    const auto &candidate = entries.at(index + batch.size());
+                    if (candidate.value("path").toString().endsWith(suffix, Qt::CaseInsensitive)
+                        || !metadataOnly(candidate)) break;
+                    batch.append(candidate);
+                }
+            }
+            const bool saved = batch.size() == 1 ? store->acceptMetadata(peer, current)
+                                                 : store->acceptMetadataBatch(peer, batch);
+            if (!saved) { finish(false, store->errorString()); return; }
+            index += batch.size(); schedule([this] { pullNext(); }); return;
         }
         const bool localPayload = policy != ContentPolicy::FullReplica && hasLocalPayload(current);
         if (current.value("kind") == "file" && !localPayload) {
@@ -698,6 +783,7 @@ public:
             if(classificationProofs.contains(asset) && matchesClassification(asset,classificationProofs.value(asset)))
                 begin.insert("classification",classificationProofs.value(asset));
         }
+        if (selectionOnly && requested.contains(currentPath)) begin.insert("expectedVersion", current.value("version"));
         const auto r = store->handle(peer, begin);
         if (!accepted(r)) return;
         if (r.value("complete").toBool()) {
@@ -726,6 +812,21 @@ public:
         page(pulled, 0);
         return true;
     }
+    // First adoption already rechecks the host before publishing readiness.
+    // Finish a short tail of whole files rather than replaying the directory
+    // plan after each slow response. Never defer a partial or bulk transfer.
+    bool boundedInitialTail() const {
+        if (!initialFullDownload || offset != 0 || entries.size() - index > 16) return false;
+        qint64 remaining = Replica::ChunkBytes;
+        for (auto i = index; i < entries.size(); ++i) {
+            const auto &entry = entries.at(i);
+            qint64 bytes = 0;
+            if (entry.value("kind") != "file" || !nonnegative(entry.value("size"), &bytes) || bytes > remaining)
+                return false;
+            remaining -= bytes;
+        }
+        return true;
+    }
     void pullChunk() {
         const auto path = current.value("path").toString();
         const auto selectedAsset = selectedClassifications.contains(path) ? path.left(path.size() - qsizetype(sizeof(".iisacc.json") - 1)) : path;
@@ -744,29 +845,49 @@ public:
                 if(classificationProofs.contains(asset) && matchesClassification(asset,classificationProofs.value(asset)))
                     commit.insert("classification",classificationProofs.value(asset));
             }
+            if (selectionOnly && requested.contains(path)) commit.insert("expectedVersion",current.value("version"));
             const auto result=store->handle(peer,commit);
             if (!accepted(result)) return;
             if(result.value("classificationRebound").toBool() && path.endsWith(suffix))
                 reboundClassifications.insert(path.left(path.size()-qsizetype(sizeof(".iisacc.json")-1)));
             finishPulledEntry(); return;
         }
-        if (refreshBetweenChunks()) return;
+        // The response version, bounded window, cancellation and commit
+        // checks remain mandatory. Do not restart a selected model every second.
+        const bool explicitModel = policy != ContentPolicy::FullReplica
+            && selectedAsset.startsWith("models/") && requested.contains(selectedAsset);
+        // A gallery round already yields after at most 16 identities. Restarting
+        // its namespace for each small, single-window file can starve the batch.
+        const bool boundedIdentity = !offset && size <= qMin<qint64>(512 * 1024, window * Replica::ChunkBytes)
+            && photoIdentities.contains(path);
+        if (!explicitModel && !boundedIdentity && !boundedInitialTail() && refreshBetweenChunks()) return;
         const auto start = offset;
+        const bool joinWindow = explicitModel && path == selectedAsset && !path.endsWith(".iisacc.json", Qt::CaseInsensitive);
         pendingChunks = int(qMin<qint64>(window, (size - start + Replica::ChunkBytes - 1) / Replica::ChunkBytes));
         for (int i = 0; i < pendingChunks; ++i) {
             const auto position = start + i * Replica::ChunkBytes;
-            send({{"action", "read"}, {"entry", current}, {"offset", QString::number(position)}}, [this, size, position](const auto &r) {
+            send({{"action", "read"}, {"entry", current}, {"offset", QString::number(position)}}, [this, size, position, joinWindow](const auto &r) {
                 if (!accepted(r)) return;
                 const auto bytes = QByteArray::fromBase64Encoding(r.value("data").toString().toLatin1(), QByteArray::AbortOnBase64DecodingErrors); qint64 received;
                 if (!bytes || bytes.decoded.size() != qMin(Replica::ChunkBytes, size - position)
                     || !nonnegative(r.value("offset"), &received) || received != position || r.value("version") != current.value("version")) {
                     finish(false, "invalid_download_chunk"); return;
                 }
-                receivedChunks.insert(position, r); --pendingChunks;
+                receivedChunks.insert(position, bytes.decoded); --pendingChunks;
+                // The selected model is restartable at a durable window boundary.
+                // Validate each response above, then append up to four replies in
+                // offset order with one lock, free-space check and disk flush.
+                if (joinWindow && pendingChunks) return;
                 while (active && receivedChunks.contains(offset)) {
-                    const auto chunk = receivedChunks.take(offset);
-                    if (!accepted(store->handle(peer, {{"action", "chunk"}, {"entry", current}, {"offset", QString::number(offset)}, {"data", chunk.value("data")}}))) return;
-                    offset += qMin(Replica::ChunkBytes, size - offset); transferredInSlice = true;
+                    auto chunk = receivedChunks.take(offset);
+                    if (joinWindow) {
+                        while (receivedChunks.contains(offset + chunk.size()))
+                            chunk.append(receivedChunks.take(offset + chunk.size()));
+                        if (!receivedChunks.isEmpty()) { finish(false, "invalid_download_chunk"); return; }
+                    }
+                    const QJsonObject request{{"action", "chunk"}, {"entry", current}, {"offset", QString::number(offset)}};
+                    if (!accepted(store->handleRequest(peer, request, false, nullptr, &chunk))) return;
+                    offset += chunk.size(); transferredInSlice = true;
                     const QPointer<Synchronizer> guard(q); const auto revision = generation;
                     observe([&] { emit q->progress(current.value("path").toString(), offset, size); });
                     if (!Private::isCurrentRun(guard, revision)) return;
@@ -872,7 +993,7 @@ bool Synchronizer::start(const QString &peer) {
     if (d->retiring || d->active || !d->store || !d->store->isOpen() || peer.isEmpty()) return false;
     d->active = true; ++d->generation; d->peer = peer; d->entries.clear();
     d->snapshot = {}; d->snapshotAcknowledged = false; d->status.publish(StatusCode::InProgress);
-    d->transferSlice.invalidate(); d->transferredInSlice = false;
+    d->transferSlice.invalidate(); d->transferredInSlice = false; d->initialFullDownload = false;
     d->previewsDone = false; d->previews = {}; d->previewIndex = 0;
     d->photoIdentities.clear(); d->hydratedPhotoIdentities.clear();
     d->pulled = 0; d->pushed = 0; d->advertisedHead = 0; d->advertisedRevision.clear(); d->describe(); return true;

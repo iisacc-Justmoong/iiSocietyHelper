@@ -3,13 +3,14 @@
 #include "ConfinedFiles.h"
 #include "FilePresentation_p.h"
 #include <TemporaryLease.h>
-#include <QCryptographicHash>
+#include <QScopeGuard>
 #include <QDir>
 #include <QDebug>
 #include <QFileInfo>
 #include <QUuid>
 #include <qt_windows.h>
 #include <winternl.h>
+#include <bcrypt.h>
 #include <array>
 #include <cstring>
 #include <vector>
@@ -54,7 +55,10 @@ bool snapshot(HANDLE file, FileState *state) {
     state->identity = QString("%1:%2").arg(volume).arg(QString::fromLatin1(id.toHex()));
     auto changeToken = QString::number(basic.ChangeTime.QuadPart);
     BY_HANDLE_FILE_INFORMATION nativeInfo{};
+    state->windowsCatalogIdentity.clear();
     if (GetFileInformationByHandle(file, &nativeInfo)) {
+        state->windowsCatalogIdentity = QStringLiteral("%1:%2:%3")
+            .arg(nativeInfo.dwVolumeSerialNumber).arg(nativeInfo.nFileIndexHigh).arg(nativeInfo.nFileIndexLow);
         const auto ticks = basic.ChangeTime.QuadPart;
         changeToken = QString::fromStdString(iiFileProvider::native::Presentation::normalizeChangeTime(
             nativeInfo.dwVolumeSerialNumber, (std::uint64_t(nativeInfo.nFileIndexHigh) << 32) | nativeInfo.nFileIndexLow,
@@ -68,6 +72,10 @@ bool snapshot(HANDLE file, FileState *state) {
     if (after.ChangeTime.QuadPart != basic.ChangeTime.QuadPart
         || after.LastWriteTime.QuadPart != basic.LastWriteTime.QuadPart
         || afterSize.EndOfFile.QuadPart != standard.EndOfFile.QuadPart || afterSize.DeletePending) continue;
+    state->windowsChangeTime = basic.ChangeTime.QuadPart;
+    // FILETIME uses 100 ns intervals since 1601. The wire catalog uses
+    // Unix milliseconds from the same verified handle as the version.
+    state->windowsModifiedMs = basic.LastWriteTime.QuadPart / 10000 - 11644473600000LL;
     state->stamp = QString("%1:%2:%3:%4:%5:%6").arg(volume).arg(QString::fromLatin1(id.toHex()))
         .arg(state->size).arg(basic.CreationTime.QuadPart).arg(basic.LastWriteTime.QuadPart).arg(changeToken);
     return true;
@@ -118,7 +126,20 @@ bool nameOperation(HANDLE source, HANDLE parent, const QString &name, ULONG kind
 // handles; no checked absolute pathname is reopened for an operation.
 struct ConfinedFiles::WinPath {
     std::vector<HANDLE> handles;
-    ~WinPath() { for (auto i = handles.rbegin(); i != handles.rend(); ++i) CloseHandle(*i); }
+    std::shared_ptr<const WinPath> pinned;
+    QString rootPath;
+    ~WinPath() {
+        // When pinned, the first handle belongs to the retained ancestor chain.
+        for (auto i = handles.size(); i > (pinned ? 1u : 0u); --i) CloseHandle(handles[i - 1]);
+    }
+    bool bind(const QString &path, std::shared_ptr<const WinPath> chain) {
+        rootPath = path;
+        if (!chain) return absoluteRoot(path);
+        if (path != chain->rootPath) return false;
+        pinned = std::move(chain);
+        handles.push_back(pinned->get());
+        return true;
+    }
     HANDLE get() const { return handles.empty() ? INVALID_HANDLE_VALUE : handles.back(); }
     bool child(const QString &name, DWORD access, DWORD options, bool create, bool reparse, DWORD share,
                bool exclusive = false) {
@@ -156,7 +177,18 @@ struct ConfinedFiles::WinPath {
     }
 };
 
+std::shared_ptr<const ConfinedFiles::WinPath> ConfinedFiles::pinRoot() {
+    if (const auto scope = m_pinnedRoot.lock()) {
+        if (cancelled && cancelled()) { fail("cancelled"); return {}; }
+        if (root != scope->rootPath) { fail("container_replaced_or_unavailable"); return {}; }
+        return scope;
+    }
+    std::shared_ptr<const WinPath> chain = openPath({}, FILE_LIST_DIRECTORY, FILE_DIRECTORY_FILE);
+    if (chain) m_pinnedRoot = chain;
+    return chain;
+}
 bool ConfinedFiles::open(const QString &path) {
+    if (!m_pinnedRoot.expired()) return fail("container_operation_active");
     root.clear(); error.clear(); m_nativeError = 0; m_fileId.clear();
     const auto clean = QDir::cleanPath(QDir::fromNativeSeparators(path));
     const QFileInfo info(clean);
@@ -188,7 +220,7 @@ std::unique_ptr<ConfinedFiles::WinPath> ConfinedFiles::openPath(const QString &p
     if (cancelled && cancelled()) { fail("cancelled"); return {}; }
     if (root.isEmpty() || (!path.isEmpty() && !relative(path))) { fail("invalid_path"); return {}; }
     auto result = std::make_unique<WinPath>(); quint64 volume = 0; QByteArray id;
-    if (!result->absoluteRoot(root) || !identity(result->get(), &volume, &id) || volume != m_device || id != m_fileId) {
+    if (!result->bind(root, m_pinnedRoot.lock()) || !identity(result->get(), &volume, &id) || volume != m_device || id != m_fileId) {
         // An unavailable root is not a missing child, even for state/remove.
         m_nativeError = ERROR_CANT_ACCESS_FILE; fail("container_replaced_or_unavailable"); return {};
     }
@@ -287,7 +319,11 @@ bool ConfinedFiles::state(const QString &path, FileState *value) {
 QStringList ConfinedFiles::list(const QString &path, bool *ok) {
     *ok = false; auto directory = openPath(path, FILE_LIST_DIRECTORY, FILE_DIRECTORY_FILE); if (!directory) return {};
     QStringList names; alignas(8) std::array<unsigned char, 65536> buffer{};
-    while (GetFileInformationByHandleEx(directory->get(), FileIdBothDirectoryInfo, buffer.data(), DWORD(buffer.size()))) {
+    // A pinned root retains its Windows enumeration cursor. Restart only the
+    // first page of each listing and continue subsequent pages on that handle.
+    auto query = FileIdBothDirectoryRestartInfo;
+    while (GetFileInformationByHandleEx(directory->get(), query, buffer.data(), DWORD(buffer.size()))) {
+        query = FileIdBothDirectoryInfo;
         size_t offset = 0;
         while (true) {
             constexpr size_t header = offsetof(FILE_ID_BOTH_DIR_INFO, FileName);
@@ -323,19 +359,38 @@ QString ConfinedFiles::hash(const QString &path, const QString &expected) {
     error.clear(); auto file = openPath(path, GENERIC_READ, FILE_NON_DIRECTORY_FILE); FileState before, after;
     if (!file || !snapshot(file->get(), &before)) { fail("not_file"); return {}; }
     if (!expected.isEmpty() && expected != before.stamp) { fail("file_changed"); return {}; }
-    QCryptographicHash hash(QCryptographicHash::Sha256);
+    // Use the Windows SHA-256 provider on the same confined file handle.
+    // A chunk fits ULONG even when the model and progress exceed 4 GiB.
+    BCRYPT_ALG_HANDLE algorithm = nullptr;
+    if (BCryptOpenAlgorithmProvider(&algorithm, BCRYPT_SHA256_ALGORITHM, nullptr, 0) < 0) {
+        fail("hash_failed"); return {};
+    }
+    const auto close = qScopeGuard([&] { BCryptCloseAlgorithmProvider(algorithm, 0); });
+    BCRYPT_HASH_HANDLE hash = nullptr;
+    if (BCryptCreateHash(algorithm, &hash, nullptr, 0, nullptr, 0, 0) < 0) {
+        fail("hash_failed"); return {};
+    }
+    const auto release = qScopeGuard([&] { BCryptDestroyHash(hash); });
+    QByteArray bytes(1024 * 1024, Qt::Uninitialized);
     qint64 processed = 0;
     if (hashProgress) hashProgress(path, 0, before.size);
     while (true) {
         if (cancelled && cancelled()) { fail("cancelled"); return {}; }
-        QByteArray bytes(1024 * 1024, Qt::Uninitialized);
+        bytes.resize(1024 * 1024);
         if (!readBytes(file->get(), &bytes)) { fail("read_failed"); return {}; }
-        if (bytes.isEmpty()) break; hash.addData(bytes);
+        if (bytes.isEmpty()) break;
+        if (BCryptHashData(hash, reinterpret_cast<PUCHAR>(bytes.data()), ULONG(bytes.size()), 0) < 0) {
+            fail("hash_failed"); return {};
+        }
         processed += bytes.size();
         if (hashProgress) hashProgress(path, processed, before.size);
     }
-    if (!snapshot(file->get(), &after) || after.stamp != before.stamp) { fail("file_changed"); return {}; }
-    return QString::fromLatin1(hash.result().toHex());
+    if (processed != before.size || !snapshot(file->get(), &after) || after.stamp != before.stamp) {
+        fail("file_changed"); return {};
+    }
+    std::array<UCHAR, 32> digest{};
+    if (BCryptFinishHash(hash, digest.data(), ULONG(digest.size()), 0) < 0) { fail("hash_failed"); return {}; }
+    return QString::fromLatin1(QByteArray(reinterpret_cast<const char *>(digest.data()), digest.size()).toHex());
 }
 bool ConfinedFiles::mkdir(const QString &path) {
     if (!relative(path)) return fail("invalid_path");

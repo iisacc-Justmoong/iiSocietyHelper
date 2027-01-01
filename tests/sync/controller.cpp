@@ -17,11 +17,103 @@
 #include <QUuid>
 #include <QElapsedTimer>
 #include <QThread>
+#include <QTimer>
+#include <cstdio>
 #include <QLockFile>
 
 using namespace iiSocietyHelper::Sync;
 class ControllerTests : public QObject {
 public:
+#ifdef Q_OS_WIN
+    void desktopPollDoesNotReplayWhileBusy() {
+        QTemporaryDir root(society_test::root(QString::fromUtf8(SYNC_TEST_DIRECTORY)) + "/cadence-XXXXXX.societycontainer");
+        CTEST_CHECK(iiSocietyContainer::SocietyDrive::create(root.path()));
+        const auto requests = root.filePath(".society-sync/requests");
+        CTEST_CHECK(QDir().mkpath(requests));
+        int attempts = 0;
+        Controller sync([&](const QString &, const QJsonObject &) { return QString::number(++attempts); });
+        sync.setContentPolicy(Synchronizer::ContentPolicy::DesktopReplica);
+        sync.open(root.path(), QString(64, 'a'));
+        CTEST_WAIT_DEFAULT(sync.available());
+        sync.setPeers({"host"}, {"host"});
+        CTEST_WAIT_DEFAULT(attempts == 1 && sync.busy());
+        // Exceed the one-second poll while the authenticated response is outstanding.
+        helper_ctest::processFor(1350);
+        const QJsonObject failure{{"ok",false},{"error","test_retry"}};
+        sync.receive("1", failure);
+        CTEST_WAIT_DEFAULT(!sync.busy() && !sync.errorString().isEmpty());
+        helper_ctest::processFor(440);
+        CTEST_COMPARE(attempts, 1);
+        CTEST_WAIT_VERIFY(attempts == 2 && sync.busy(), 2500);
+        // An explicit request received during the next operation must still run promptly.
+        sync.synchronizeNow();
+        sync.receive("2", failure);
+        CTEST_WAIT_VERIFY(attempts == 3 && sync.busy(), 800);
+        // A change to Files must also bypass the next periodic poll.
+        QFile file(root.filePath("Files/wake.txt"));
+        CTEST_CHECK(file.open(QIODevice::WriteOnly));
+        CTEST_CHECK(file.write("wake") == 4);
+        file.close();
+        helper_ctest::processFor(180);
+        sync.receive("3", failure);
+        CTEST_WAIT_VERIFY(attempts == 4 && sync.busy(), 800);
+        // A selection from another process lives outside the content roots.
+        // It is only a wakeup here; the fake host never admits a download.
+        QFile selection(QDir(requests).filePath("wake.json"));
+        CTEST_CHECK(selection.open(QIODevice::WriteOnly) && selection.write("{}") == 2);
+        selection.close();
+        helper_ctest::processFor(180);
+        sync.receive("4", failure);
+        CTEST_WAIT_VERIFY(attempts == 5 && sync.busy(), 800);
+        sync.closeAndWait();
+    }
+    void unchangedDesktopMirrorActuallyReachesIdleInterval() {
+        const auto base = society_test::root(QString::fromUtf8(SYNC_TEST_DIRECTORY));
+        QTemporaryDir source(base + "/idle-host-XXXXXX.societycontainer");
+        QTemporaryDir mirror(base + "/idle-mirror-XXXXXX.societycontainer");
+        CTEST_CHECK(iiSocietyContainer::SocietyDrive::create(source.path()));
+        CTEST_CHECK(iiSocietyContainer::SocietyDrive::create(mirror.path()));
+        CTEST_CHECK(QDir().mkpath(mirror.filePath(".society-sync/requests")));
+        const QString scope(64, 'a');
+        Replica host;
+        CTEST_CHECK(host.open(source.path(), scope));
+        int requests = 0, successes = 0;
+        QElapsedTimer afterSuccess;
+        qint64 longestQuietPeriod = 0;
+        Controller sync([&](const QString &, const QJsonObject &wire) {
+            // Only the first request after a successful round counts. Time
+            // spent waiting for the host or committing the last page does not.
+            if (afterSuccess.isValid()) {
+                const auto gap = afterSuccess.elapsed();
+                afterSuccess.invalidate();
+                longestQuietPeriod = qMax(longestQuietPeriod, gap);
+                qInfo() << "desktop_idle_gap_ms=" << gap;
+            }
+            const auto id = QString::number(++requests);
+            const auto reply = host.handle("client", wire.value("message").toObject());
+            QTimer::singleShot(0, &sync, [&, id, reply] {
+                sync.receive(id, {{"ok", true}, {"result", reply}});
+            });
+            return id;
+        });
+        connect(&sync, &Controller::synchronized, &sync, [&] { ++successes; afterSuccess.start(); });
+        sync.setContentPolicy(Synchronizer::ContentPolicy::DesktopReplica);
+        sync.open(mirror.path(), scope);
+        CTEST_WAIT_DEFAULT(sync.available());
+        sync.setPeers({"host"}, {"host"});
+        // Each successful handshake republishes the same mirror binding.
+        // It must not turn an unchanged result into a new transfer.
+        CTEST_WAIT_MESSAGE_TIMEOUT(successes >= 3 && longestQuietPeriod >= 3500 && afterSuccess.isValid(),
+                                   qPrintable(sync.errorString()), 45000);
+        // A real local edit must bypass even the longest quiet interval.
+        const auto beforeEdit = requests;
+        QFile result(mirror.filePath("Files/new-result.txt"));
+        CTEST_CHECK(result.open(QIODevice::WriteOnly) && result.write("new") == 3);
+        result.close();
+        CTEST_WAIT_VERIFY(requests > beforeEdit, 2200);
+        sync.closeAndWait();
+    }
+#endif
     // Faults from injected transports and provider descriptors belong to the
     // request. The owner remains able to open the replica and submit again.
     void failingAdaptersDoNotStopTheController() {
@@ -475,7 +567,17 @@ public:
         QFile file(root.filePath("Models/host.bin")); CTEST_CHECK(file.open(QIODevice::WriteOnly)); file.write(QByteArray(700000, 'h')); file.close();
         QFile local(mobile.filePath("Files/mobile.txt")); CTEST_CHECK(local.open(QIODevice::WriteOnly)); local.write("mobile edit"); local.close();
         iiWebServer::LanPeer host, client;
-        Controller hosting({}), syncing([&](const auto &peer, const auto &message) { return client.request(peer, message); });
+        QElapsedTimer clock;
+        clock.start();
+        const bool trace = qEnvironmentVariableIntValue("SOCIETY_SYNC_TRACE") == 1;
+        const auto mark = [&](const char *event) {
+            if (trace) std::fprintf(stderr, "local_tls elapsed_ms=%lld event=%s\n", static_cast<long long>(clock.elapsed()), event);
+        };
+        Controller hosting({}), syncing([&](const auto &peer, const auto &message) {
+            if (trace) mark(qPrintable(message.value("message").toObject().value("action").toString()));
+            return client.request(peer, message);
+        });
+        connect(&syncing, &Controller::synchronized, &syncing, [&] { mark("synchronized"); });
         ManualStatusExecutor receiver;
         QList<int> hostStates, clientStates;
         auto hostWatch = hosting.status().subscribe(receiver, [&](auto event) { hostStates.append(event.value); });
@@ -510,6 +612,7 @@ public:
         CTEST_COMPARE(iiSocietyContainer::SocietyDrive::open(mobile.path())->identifier(), iiSocietyContainer::SocietyDrive::open(root.path())->identifier());
         CTEST_CHECK(!QFileInfo::exists(root.filePath("Files/mobile.txt")));
         CTEST_CHECK(local.open(QIODevice::WriteOnly)); local.write("mobile edit"); local.close();
+        mark("upload_first");
         completed.clear();
         // A local filesystem edit must propagate without a UI/manual sync call.
         CTEST_WAIT_VERIFY(QFileInfo::exists(root.filePath("Files/mobile.txt")), 5000);
@@ -520,7 +623,9 @@ public:
         // NamespaceTests separately edits during the upload acknowledgement.
         CTEST_WAIT_VERIFY(!completed.isEmpty(), 30000); completed.clear();
         CTEST_CHECK(local.open(QIODevice::WriteOnly | QIODevice::Truncate)); local.write("same file changed"); local.close();
+        mark("update_ready");
         CTEST_WAIT_VERIFY(([&] { QFile f(root.filePath("Files/mobile.txt")); return f.open(QIODevice::ReadOnly) && f.readAll() == "same file changed"; })(), 1800);
+        mark("update_visible");
         CTEST_WAIT_VERIFY(!completed.isEmpty(), 30000); completed.clear();
         QFile hostEdit(root.filePath("Files/host-edit")); CTEST_CHECK(hostEdit.open(QIODevice::WriteOnly)); hostEdit.write("host event"); hostEdit.close();
         CTEST_WAIT_VERIFY(QFileInfo::exists(mobile.filePath("Files/host-edit")), 5000);
@@ -531,6 +636,16 @@ public:
         CTEST_CHECK(!client.hosting());
         CTEST_CHECK(!files("phone", {{"op", "list"}, {"path", "../Models"}}).value("ok").toBool());
         CTEST_CHECK(*allTransportsLocal);
+        // A connected peer is authorized to sync, but an established mirror
+        // cannot serve its local proposal log as the host's change list.
+        const QJsonObject reverse{{"op", "society.sync"}, {"protocol", 2}, {"namespaceVersion", 1},
+            {"scope", QString(64, 'a')}, {"token", QUuid::createUuid().toString(QUuid::WithoutBraces)},
+            {"message", QJsonObject{{"action", "changes"},
+                {"container", iiSocietyContainer::SocietyDrive::open(mobile.path())->identifier()}}}};
+        CTEST_CHECK(syncing.handle("desktop", reverse).value("pending").toBool());
+        QJsonObject refused;
+        CTEST_WAIT_DEFAULT((refused = syncing.handle("desktop", reverse)).contains("result"));
+        CTEST_COMPARE(refused.value("result").toObject().value("error").toString(), QString("mirror_cannot_be_primary_host"));
         syncing.close(); hosting.close(); client.stop(); host.stop();
     }
     void anIdleHostArchivesExternalFilesAfterPublishingItsNamespace() {
@@ -566,6 +681,10 @@ int main(int argc, char** argv)
     struct FlushDeferredDeletes {
         ~FlushDeferredDeletes() { QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete); }
     };
+#ifdef Q_OS_WIN
+    runner.run("desktopPollDoesNotReplayWhileBusy", [&] { FlushDeferredDeletes cleanup; tests.desktopPollDoesNotReplayWhileBusy(); });
+    runner.run("unchangedDesktopMirrorActuallyReachesIdleInterval", [&] { FlushDeferredDeletes cleanup; tests.unchangedDesktopMirrorActuallyReachesIdleInterval(); });
+#endif
     runner.run("failingAdaptersDoNotStopTheController", [&] { FlushDeferredDeletes cleanup; tests.failingAdaptersDoNotStopTheController(); });
     runner.run("transientOperationLockKeepsTheOriginalRequestPending", [&] { FlushDeferredDeletes cleanup; tests.transientOperationLockKeepsTheOriginalRequestPending(); });
     runner.run("hostSelectionRetriesTheLocalOperationLockWithoutBlockingTheCaller", [&] { FlushDeferredDeletes cleanup; tests.hostSelectionRetriesTheLocalOperationLockWithoutBlockingTheCaller(); });

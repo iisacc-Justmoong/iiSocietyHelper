@@ -10,9 +10,9 @@
   },
   "source": {
     "path": "docs/ApplicationStorage.md",
-    "sha256": "76263db827a8bcce58d0281160735d85f9a059a5b37c1cd3925ca6b4908e761f",
-    "bytes": 11678,
-    "line_count": 124,
+    "sha256": "1f06fdaa2faa156125a56321e4282ba1037f84ea8c04b038d2906d22166f07f2",
+    "bytes": 14236,
+    "line_count": 139,
     "encoding": "utf-8",
     "language": "ko"
   },
@@ -83,95 +83,93 @@
     {
       "kind": "paragraph",
       "start_line": 28,
-      "end_line": 32,
-      "raw": "Society가 실행되지 않아도 모델 파일과 생성 이미지를 같은 FileSystem·Alias·\n관리 원본 API로 읽고 쓸 수 있다. 이후 Society는 공유 등록을 인수하여 동일한\n경로·식별자와 기존에 보관된 관리 이력을 사용한다. 새 디렉터리 메타데이터 등록은\n레거시 파일 저널이나 RAW 이력을 새로 만들지 않는다. iOS의 원본은 App Group 안에 유지되며 File\nProvider의 시스템 복제 경로 또는 각 앱의 Documents를 원본으로 삼지 않는다.\n",
+      "end_line": 28,
+      "raw": "`startAsync()`는 시작 기록을 커밋한 뒤 쿼리가 없는 전달 저장소 연결을 소유 스레드로 넘긴다. 현재 시작 요청을 수락한 경우에만 이 연결로 첫 `sendData()`를 처리하고 종료 시 기존 종료 작업자에게 넘긴다. 시작 직후 마지막 연결을 닫고 전송 또는 종료 시 다시 여는 비용을 피한다. 수락 전에 취소되면 준비된 연결을 설치하지 않는다. 이미 게시된 시작 기록이 있으면 기존 보상 절차로 종료를 기록하고 관찰 파일을 제거한다. `iiSocietyHelper.observation`이 시작 전·커밋 직후 취소, 첫 전송과 종료 기록의 순서, 재시작을 검사한다.\n",
       "id": "b000009"
     },
     {
       "id": "b000010",
       "kind": "blank",
-      "start_line": 33,
-      "end_line": 33,
+      "start_line": 29,
+      "end_line": 29,
       "raw": "\n"
     },
     {
-      "id": "b000011",
       "kind": "paragraph",
-      "start_line": 34,
-      "end_line": 39,
-      "raw": "전송처럼 저장소 선택을 오래 유지하는 작업은 시작 시 고정한 경로와 컨테이너\n식별자를 `FileSystem::matchesStorage()`로 함께 검증한다. 호출할 때마다 드라이브가\n여전히 유효한지 확인하므로, 같은 경로의 컨테이너가 교체되거나 Android 공유\n제공자가 끊긴 경우 기존 작업을 계속하지 않는다. 경로·식별자 조회마다 같은\n드라이브를 다시 검사하지 않아도 되지만, 이것은 영구 캐시나 판본 검증의 대체가\n아니다. 내용의 판본과 무결성은 기존 전송 계약에서 별도로 검증한다.\n"
+      "start_line": 30,
+      "end_line": 34,
+      "raw": "Society가 실행되지 않아도 모델 파일과 생성 이미지를 같은 FileSystem·Alias·\n관리 원본 API로 읽고 쓸 수 있다. 이후 Society는 공유 등록을 인수하여 동일한\n경로·식별자와 기존에 보관된 관리 이력을 사용한다. 새 디렉터리 메타데이터 등록은\n레거시 파일 저널이나 RAW 이력을 새로 만들지 않는다. iOS의 원본은 App Group 안에 유지되며 File\nProvider의 시스템 복제 경로 또는 각 앱의 Documents를 원본으로 삼지 않는다.\n",
+      "id": "b000011"
     },
     {
       "id": "b000012",
       "kind": "blank",
-      "start_line": 40,
-      "end_line": 40,
+      "start_line": 35,
+      "end_line": 35,
       "raw": "\n"
     },
     {
       "id": "b000013",
       "kind": "paragraph",
-      "start_line": 41,
-      "end_line": 45,
-      "raw": "논리 디스크가 처음 인증된 호스트의 미러로 전환될 때 기존 앱 파일을 공개 섹션에\n보존한다. 초기 호스트 상태 적용 후 이 파일을 일반 변경 제안으로 제출한다.\n충돌과 실제 바이트 검증은 기존 Replica·Synchronizer가 처리한다. 독립 패키지에\n대한 기존 보관·복구 동작은 유지한다. 호스트 논리 UUID가 바뀌어도 기기 내\n저장소 ID로 연결한 관리 이력은 유지한다.\n"
+      "start_line": 36,
+      "end_line": 41,
+      "raw": "전송처럼 저장소 선택을 오래 유지하는 작업은 시작 시 고정한 경로와 컨테이너\n식별자를 `FileSystem::matchesStorage()`로 함께 검증한다. 호출할 때마다 드라이브가\n여전히 유효한지 확인하므로, 같은 경로의 컨테이너가 교체되거나 Android 공유\n제공자가 끊긴 경우 기존 작업을 계속하지 않는다. 경로·식별자 조회마다 같은\n드라이브를 다시 검사하지 않아도 되지만, 이것은 영구 캐시나 판본 검증의 대체가\n아니다. 내용의 판본과 무결성은 기존 전송 계약에서 별도로 검증한다.\n"
     },
     {
       "id": "b000014",
       "kind": "blank",
-      "start_line": 46,
-      "end_line": 46,
+      "start_line": 42,
+      "end_line": 42,
       "raw": "\n"
     },
     {
       "id": "b000015",
       "kind": "paragraph",
-      "start_line": 47,
-      "end_line": 49,
-      "raw": "Monitoring도 명시적인 논리 디스크 선언과 정상 드라이브 manifest를 확인하여\n같은 소스를 감시한다. 감시 데몬이나 Society 프로세스의 실행 여부가 로컬 파일\n입출력 성공 조건은 아니다.\n"
+      "start_line": 43,
+      "end_line": 47,
+      "raw": "논리 디스크가 처음 인증된 호스트의 미러로 전환될 때 기존 앱 파일을 공개 섹션에\n보존한다. 초기 호스트 상태 적용 후 이 파일을 일반 변경 제안으로 제출한다.\n충돌과 실제 바이트 검증은 기존 Replica·Synchronizer가 처리한다. 독립 패키지에\n대한 기존 보관·복구 동작은 유지한다. 호스트 논리 UUID가 바뀌어도 기기 내\n저장소 ID로 연결한 관리 이력은 유지한다.\n"
     },
     {
       "id": "b000016",
       "kind": "blank",
-      "start_line": 50,
-      "end_line": 50,
+      "start_line": 48,
+      "end_line": 48,
       "raw": "\n"
     },
     {
       "id": "b000017",
       "kind": "paragraph",
-      "start_line": 51,
-      "end_line": 54,
-      "raw": "`tests/application_storage.cpp`는 로컬 모델·생성 이미지 저장과 Society 인수,\n서로 다른 제품의 같은 저장소 재사용, 잘못된 공유 루트의 대체 저장소 생성 거부,\n실제 LAN TLS를 사용한 모델 수신과\n기존 생성 결과의 호스트 이전을 검증한다.\n"
+      "start_line": 49,
+      "end_line": 51,
+      "raw": "Monitoring도 명시적인 논리 디스크 선언과 정상 드라이브 manifest를 확인하여\n같은 소스를 감시한다. 감시 데몬이나 Society 프로세스의 실행 여부가 로컬 파일\n입출력 성공 조건은 아니다.\n"
     },
     {
       "id": "b000018",
       "kind": "blank",
-      "start_line": 55,
-      "end_line": 55,
+      "start_line": 52,
+      "end_line": 52,
       "raw": "\n"
     },
     {
       "id": "b000019",
       "kind": "paragraph",
-      "start_line": 56,
-      "end_line": 59,
-      "raw": "동기화 완료 신호는 해당 스냅샷 라운드의 완료를 나타낸다. 최초 호스트 상태 적용\n후 발견한 앱 원본은 후속 제안 라운드에서 제출될 수 있다. 회귀 테스트는 각 파일의\n수신과 충돌 사본 생성, 바이트 일치까지 기다리며 저장 장치 부하를 제품의 동기화\n지연 제한으로 해석하지 않는다.\n"
+      "start_line": 53,
+      "end_line": 56,
+      "raw": "`tests/application_storage.cpp`는 로컬 모델·생성 이미지 저장과 Society 인수,\n서로 다른 제품의 같은 저장소 재사용, 잘못된 공유 루트의 대체 저장소 생성 거부,\n실제 LAN TLS를 사용한 모델 수신과\n기존 생성 결과의 호스트 이전을 검증한다.\n"
     },
     {
       "id": "b000020",
       "kind": "blank",
-      "start_line": 60,
-      "end_line": 60,
+      "start_line": 57,
+      "end_line": 57,
       "raw": "\n"
     },
     {
-      "kind": "heading",
-      "start_line": 61,
+      "id": "b000021",
+      "kind": "paragraph",
+      "start_line": 58,
       "end_line": 61,
-      "raw": "## 컨테이너 계층과 병렬 읽기\n",
-      "level": 2,
-      "title": "컨테이너 계층과 병렬 읽기",
-      "id": "b000021"
+      "raw": "동기화 완료 신호는 해당 스냅샷 라운드의 완료를 나타낸다. 최초 호스트 상태 적용\n후 발견한 앱 원본은 후속 제안 라운드에서 제출될 수 있다. 회귀 테스트는 각 파일의\n수신과 충돌 사본 생성, 바이트 일치까지 기다리며 저장 장치 부하를 제품의 동기화\n지연 제한으로 해석하지 않는다.\n"
     },
     {
       "id": "b000022",
@@ -181,24 +179,40 @@
       "raw": "\n"
     },
     {
-      "kind": "paragraph",
+      "kind": "heading",
       "start_line": 63,
-      "end_line": 66,
-      "raw": "`Helper::fileSystem()->containerTree()`는 마지막으로 공개한 `ContainerTree` 값을\n반환한다. 소유 스레드에서 복사한 값은 이후 동기화나 원본 객체의 소멸과 무관하게\n읽을 수 있다. 이 조회는 디스크에 접근하지 않는다. `preparedStorage()`도 같은\n값을 보관하며, `adoptStorage()`는 드라이브 신원을 확인하고 재탐색 없이 공개한다.\n",
+      "end_line": 63,
+      "raw": "## 컨테이너 계층과 병렬 읽기\n",
+      "level": 2,
+      "title": "컨테이너 계층과 병렬 읽기",
       "id": "b000023"
     },
     {
       "id": "b000024",
       "kind": "blank",
-      "start_line": 67,
-      "end_line": 67,
+      "start_line": 64,
+      "end_line": 64,
+      "raw": "\n"
+    },
+    {
+      "kind": "paragraph",
+      "start_line": 65,
+      "end_line": 68,
+      "raw": "`Helper::fileSystem()->containerTree()`는 마지막으로 공개한 `ContainerTree` 값을\n반환한다. 소유 스레드에서 복사한 값은 이후 동기화나 원본 객체의 소멸과 무관하게\n읽을 수 있다. 이 조회는 디스크에 접근하지 않는다. `preparedStorage()`도 같은\n값을 보관하며, `adoptStorage()`는 드라이브 신원을 확인하고 재탐색 없이 공개한다.\n",
+      "id": "b000025"
+    },
+    {
+      "id": "b000026",
+      "kind": "blank",
+      "start_line": 69,
+      "end_line": 69,
       "raw": "\n"
     },
     {
       "kind": "list",
-      "start_line": 68,
-      "end_line": 76,
-      "raw": "- `containerId`와 `rootPath`는 선택된 컨테이너의 식별자와 루트이다. 선택 전이나 읽기 실패 시에는 식별자와 섹션 맵이 비어 있다.\n- `sections`는 `allStoreSections()`가 선언한 9개 섹션의 논리 키를 사용한다. 각 `ContainerNode`의 `name`은 표시 이름이고 `children`은 바로 아래 항목을 이름으로 찾는 맵이다.\n- 폴더는 빈 폴더도 보관하며 `alias`가 비어 있다. 파일은 `alias`에 논리 키, 크기, 시각, 버전과 접근 주소 등 해당 저장소가 제공하는 메타데이터를 담는다. 본문은 읽어 보관하지 않는다.\n- 복제본의 카탈로그는 한 번 읽어 섹션별로 나눈다. 같은 경로의 로컬 항목이 우선한다. 로컬 파일 아래에 하위 노드를 붙이지 않는다. 원격 전용 파일과 폴더는 `available == false`로 표시하고 디스크에는 생성하지 않는다.\n- 네이티브 읽기는 호출 스레드를 포함해 최대 4개 스레드가 섹션을 나눠 맡는다. 스레드마다 독립된 결과를 만들며 모든 읽기가 끝난 뒤 드라이브 식별자와 준비 상태를 다시 검사한다. 스레드를 추가할 수 없으면 확보한 스레드로 마친다.\n- 동기 읽기는 `open()`과 `synchronize()`에서 완료된다. `requestSynchronization()`은 백그라운드에서 읽고 이전 선택의 응답을 폐기한다. 디렉터리만 달라져도 `containerTreeChanged`가 발생한다. 저장소 변경 중 읽은 내용은 디스크 트랜잭션을 보장하지 않는다.\n- 기존 `container()->aliases()`는 Files, Published, Generation History의 파일을 합쳐 최대 25,000개까지 제공한다. 로컬 Generation History는 최상위 파일만 이 목록에 넣는다. 하위 폴더는 트리에서 조회할 수 있다.\n- 각 섹션은 파일과 폴더를 각각 최대 25,000개 보관한다. 폴더 깊이 한도는 네이티브 128단계, Android 공유 제공자 64단계이다. 한도 초과, 읽을 수 없는 디렉터리나 카탈로그 검증 오류로 `truncated`가 참이면 누락된 경로를 삭제로 판단하지 않는다. 숨김 항목, 제어 파일, 리디렉션과 허용되지 않는 경로는 읽기 대상에서 제외한다.\n- Android 공유 제공자는 요청 문맥과 `content:` 주소를 보존하며 순차 조회한다. 네이티브 파일 경로로 해석하지 않는다.\n",
+      "start_line": 70,
+      "end_line": 79,
+      "raw": "- `containerId`와 `rootPath`는 선택된 컨테이너의 식별자와 루트이다. 선택 전이나 읽기 실패 시에는 식별자와 섹션 맵이 비어 있다.\n- `sections`는 `allStoreSections()`가 선언한 9개 섹션의 논리 키를 사용한다. 각 `ContainerNode`의 `name`은 표시 이름이고 `children`은 바로 아래 항목을 이름으로 찾는 맵이다.\n- 폴더는 빈 폴더도 보관하며 `alias`가 비어 있다. 파일은 `alias`에 논리 키, 크기, 시각, 버전과 접근 주소 등 해당 저장소가 제공하는 메타데이터를 담는다. 본문은 읽어 보관하지 않는다.\n- 복제본의 카탈로그는 한 번 읽어 섹션별로 나눈다. 같은 경로의 로컬 항목이 우선한다. 로컬 파일 아래에 하위 노드를 붙이지 않는다. 원격 전용 파일과 폴더는 `available == false`로 표시하고 디스크에는 생성하지 않는다.\n- 네이티브 읽기는 호출 스레드를 포함해 최대 4개 스레드가 섹션을 나눠 맡는다. 스레드마다 독립된 결과를 만들며 모든 읽기가 끝난 뒤 드라이브 식별자와 준비 상태를 다시 검사한다. 스레드를 추가할 수 없으면 확보한 스레드로 마친다.\n- 동기 읽기는 `open()`과 `synchronize()`에서 완료된다. `requestSynchronization()`은 백그라운드에서 읽고 이전 선택의 응답을 폐기한다. 디렉터리만 달라져도 `containerTreeChanged`가 발생한다. 저장소 변경 중 읽은 내용은 디스크 트랜잭션을 보장하지 않는다.\n- 병렬 읽기 중에는 파일 크기를 바이트 단위로 수집한다. 모든 작업자가 합류한 뒤 호출 스레드에서 한 번 선택한 로캘로 `metadata1`을 완성한다. 같은 바이트 수의 표시 문자열은 한 스냅샷에서 최대 25,000가지 크기까지 재사용하고 이후 조회에는 넘기지 않는다. 트리의 정렬 순서와 무관하게 수집 단계에서 보관한 위치에 완성된 파일 정보를 넣어 기존 목록 순서를 유지한다. `iiSocietyHelper.filesystem.tree`에서 트리와 목록의 표시 값 및 병렬 읽기를 함께 검사한다.\n- 기존 `container()->aliases()`는 Files, Published, Generation History의 파일을 합쳐 최대 25,000개까지 제공한다. 로컬 Generation History는 최상위 파일만 이 목록에 넣는다. 하위 폴더는 트리에서 조회할 수 있다.\n- 각 섹션은 파일과 폴더를 각각 최대 25,000개 보관한다. 폴더 깊이 한도는 네이티브 128단계, Android 공유 제공자 64단계이다. 한도 초과, 읽을 수 없는 디렉터리나 카탈로그 검증 오류로 `truncated`가 참이면 누락된 경로를 삭제로 판단하지 않는다. 숨김 항목, 제어 파일, 리디렉션과 허용되지 않는 경로는 읽기 대상에서 제외한다.\n- Android 공유 제공자는 요청 문맥과 `content:` 주소를 보존하며 순차 조회한다. 네이티브 파일 경로로 해석하지 않는다.\n",
       "items": [
         {
           "marker": "-",
@@ -232,6 +246,11 @@
         },
         {
           "marker": "-",
+          "text": "병렬 읽기 중에는 파일 크기를 바이트 단위로 수집한다. 모든 작업자가 합류한 뒤 호출 스레드에서 한 번 선택한 로캘로 `metadata1`을 완성한다. 같은 바이트 수의 표시 문자열은 한 스냅샷에서 최대 25,000가지 크기까지 재사용하고 이후 조회에는 넘기지 않는다. 트리의 정렬 순서와 무관하게 수집 단계에서 보관한 위치에 완성된 파일 정보를 넣어 기존 목록 순서를 유지한다. `iiSocietyHelper.filesystem.tree`에서 트리와 목록의 표시 값 및 병렬 읽기를 함께 검사한다.",
+          "checked": null
+        },
+        {
+          "marker": "-",
           "text": "기존 `container()->aliases()`는 Files, Published, Generation History의 파일을 합쳐 최대 25,000개까지 제공한다. 로컬 Generation History는 최상위 파일만 이 목록에 넣는다. 하위 폴더는 트리에서 조회할 수 있다.",
           "checked": null
         },
@@ -246,114 +265,128 @@
           "checked": null
         }
       ],
-      "id": "b000025"
-    },
-    {
-      "id": "b000026",
-      "kind": "blank",
-      "start_line": 77,
-      "end_line": 77,
-      "raw": "\n"
-    },
-    {
-      "kind": "paragraph",
-      "start_line": 78,
-      "end_line": 82,
-      "raw": "선택을 바꾸지 않고 준비된 네이티브 드라이브를 한 번 읽으려면\n`inspectContainerTree(path, &error)`를 호출한다. CLI는\n`ii-society-helper --container-tree <path>`로 같은 구조를 JSON으로 출력한다.\nPython의 `container_tree.read_container_tree(executable, path)`는 이 결과를\n사전으로 반환하며 드라이브를 읽지 못하면 `OSError`를 발생시킨다.\n",
       "id": "b000027"
     },
     {
       "id": "b000028",
       "kind": "blank",
-      "start_line": 83,
-      "end_line": 83,
+      "start_line": 80,
+      "end_line": 80,
       "raw": "\n"
     },
     {
       "kind": "paragraph",
-      "start_line": 84,
-      "end_line": 86,
-      "raw": "`iiSocietyHelper.filesystem.tree`는 두 읽기 작업의 동시 진입, 계층 보존,\n폴더만 바뀐 경우의 알림과 Python·CLI 조회를 확인한다. `iiSocietyHelper.filesystem`은\n비동기 선택 전환, 카탈로그 병합과 저장소 인계도 검사한다.\n",
+      "start_line": 81,
+      "end_line": 85,
+      "raw": "선택을 바꾸지 않고 준비된 네이티브 드라이브를 한 번 읽으려면\n`inspectContainerTree(path, &error)`를 호출한다. CLI는\n`ii-society-helper --container-tree <path>`로 같은 구조를 JSON으로 출력한다.\nPython의 `container_tree.read_container_tree(executable, path)`는 이 결과를\n사전으로 반환하며 드라이브를 읽지 못하면 `OSError`를 발생시킨다.\n",
       "id": "b000029"
     },
     {
       "id": "b000030",
       "kind": "blank",
-      "start_line": 87,
-      "end_line": 87,
+      "start_line": 86,
+      "end_line": 86,
       "raw": "\n"
     },
     {
-      "kind": "heading",
-      "start_line": 88,
-      "end_line": 88,
-      "raw": "## 기존 회귀 기록\n",
-      "level": 2,
-      "title": "기존 회귀 기록",
+      "kind": "paragraph",
+      "start_line": 87,
+      "end_line": 89,
+      "raw": "`iiSocietyHelper.filesystem.tree`는 두 읽기 작업의 동시 진입, 계층 보존,\n폴더만 바뀐 경우의 알림과 Python·CLI 조회를 확인한다. `iiSocietyHelper.filesystem`은\n비동기 선택 전환, 카탈로그 병합과 저장소 인계도 검사한다.\n",
       "id": "b000031"
     },
     {
       "id": "b000032",
       "kind": "blank",
-      "start_line": 89,
-      "end_line": 89,
+      "start_line": 90,
+      "end_line": 90,
       "raw": "\n"
     },
     {
-      "kind": "paragraph",
-      "start_line": 90,
-      "end_line": 94,
-      "raw": "2026-12-16 `application_storage` 전체 실행에서는 생성 이미지 발행 뒤 파일 저널이\n비어 있어 4개 사례 중 1개가 실패했다. 저장된 이미지가 저널에 반드시 나타나야\n한다는 해당 회귀 기대와 현재 메타데이터 저장 계약은 아직 정합되지 않았다.\n[시험 로그](../build/consistency-storage-controller-tests-20261216.log)는 별도의\n`Sync.Controller` 실패도 포함한다. 이 기록을 전체 회귀 통과로 해석하지 않는다.\n",
+      "kind": "heading",
+      "start_line": 91,
+      "end_line": 91,
+      "raw": "## 기존 회귀 기록\n",
+      "level": 2,
+      "title": "기존 회귀 기록",
       "id": "b000033"
     },
     {
       "id": "b000034",
       "kind": "blank",
-      "start_line": 95,
-      "end_line": 95,
+      "start_line": 92,
+      "end_line": 92,
       "raw": "\n"
     },
     {
-      "kind": "thematic_break",
-      "start_line": 96,
-      "end_line": 96,
-      "raw": "---\n",
+      "kind": "paragraph",
+      "start_line": 93,
+      "end_line": 97,
+      "raw": "2026-12-16 `application_storage` 전체 실행에서는 생성 이미지 발행 뒤 파일 저널이\n비어 있어 4개 사례 중 1개가 실패했다. 저장된 이미지가 저널에 반드시 나타나야\n한다는 해당 회귀 기대와 현재 메타데이터 저장 계약은 아직 정합되지 않았다.\n[시험 로그](../build/consistency-storage-controller-tests-20261216.log)는 별도의\n`Sync.Controller` 실패도 포함한다. 이 기록을 전체 회귀 통과로 해석하지 않는다.\n",
       "id": "b000035"
     },
     {
-      "kind": "paragraph",
-      "start_line": 97,
-      "end_line": 97,
-      "raw": "수정: Codex (GPT-6) · 2026-12-16 00:24 KST · 기존 관리 이력과 새 파일 저널의 차이 및 회귀 실패를 명확히 한다.\n",
-      "id": "b000036"
-    },
-    {
-      "id": "b000037",
+      "id": "b000036",
       "kind": "blank",
       "start_line": 98,
       "end_line": 98,
       "raw": "\n"
     },
     {
-      "kind": "heading",
+      "kind": "paragraph",
       "start_line": 99,
-      "end_line": 99,
+      "end_line": 107,
+      "raw": "2027년 1월 1일 같은 시험에서 위 기대와 실제 저장 방식의 차이를 다시 확인했다.\n새 PNG는 [관리 파일 저장 계약](ManagedFiles.md)에 따라 디렉터리 메타데이터 판본을 가진다.\n`modelsAndGeneratedImagesWorkWithoutASocietyProcessAndSurviveAdoption`은\n`fileInformation`으로 읽은 파일 ID와 `fileMetadataHistory`로 읽은 판본이 비어 있지 않은지,\n목록을 다시 읽을 때와 Society가 인수할 때 판본이 늘거나 바뀌지 않는지 확인한다.\n인수 후 파일 ID, 경로, 컨테이너 ID, 모델 ID와 PNG 원본 바이트도 비교한다.\n이 새 저장소에 본문 이력용 `objects.sqlite3`가 생성되면 실패한다.\n`iiSocietyHelper.managed_storage`는 기존 객체 이력이 있는 파일을 교체할 때\n원래 판본과 객체 수가 유지되는지도 별도로 확인한다.\n",
+      "id": "b000037"
+    },
+    {
+      "id": "b000038",
+      "kind": "blank",
+      "start_line": 108,
+      "end_line": 108,
+      "raw": "\n"
+    },
+    {
+      "kind": "thematic_break",
+      "start_line": 109,
+      "end_line": 109,
+      "raw": "---\n",
+      "id": "b000039"
+    },
+    {
+      "kind": "paragraph",
+      "start_line": 110,
+      "end_line": 110,
+      "raw": "수정: Codex (GPT-6) · 2026-12-16 00:24 KST · 기존 관리 이력과 새 파일 저널의 차이 및 회귀 실패를 명확히 한다.\n",
+      "id": "b000040"
+    },
+    {
+      "id": "b000041",
+      "kind": "blank",
+      "start_line": 111,
+      "end_line": 111,
+      "raw": "\n"
+    },
+    {
+      "kind": "heading",
+      "start_line": 112,
+      "end_line": 112,
       "raw": "## 작성·변경 기록\n",
       "level": 2,
       "title": "작성·변경 기록",
-      "id": "b000038"
+      "id": "b000042"
     },
     {
-      "id": "b000039",
+      "id": "b000043",
       "kind": "blank",
-      "start_line": 100,
-      "end_line": 100,
+      "start_line": 113,
+      "end_line": 113,
       "raw": "\n"
     },
     {
       "kind": "list",
-      "start_line": 101,
-      "end_line": 101,
+      "start_line": 114,
+      "end_line": 114,
       "raw": "- 변경: Codex | 2026-12-16T00:24:50+09:00 | 공통 저장소 인수의 이력 범위와 현재 시험 실패를 기록한다.\n",
       "items": [
         {
@@ -362,56 +395,56 @@
           "checked": null
         }
       ],
-      "id": "b000040"
+      "id": "b000044"
     },
     {
-      "id": "b000041",
+      "id": "b000045",
       "kind": "blank",
-      "start_line": 102,
-      "end_line": 102,
+      "start_line": 115,
+      "end_line": 115,
       "raw": "\n"
     },
     {
       "kind": "thematic_break",
-      "start_line": 103,
-      "end_line": 103,
+      "start_line": 116,
+      "end_line": 116,
       "raw": "---\n",
-      "id": "b000042"
+      "id": "b000046"
     },
     {
       "kind": "paragraph",
-      "start_line": 104,
-      "end_line": 104,
+      "start_line": 117,
+      "end_line": 117,
       "raw": "수정: Codex (GPT-6) · 2026-12-28 07:59 KST · 컨테이너 섹션 병렬 읽기와 계층 스냅샷 조회 계약을 추가한다.\n",
-      "id": "b000043"
+      "id": "b000047"
     },
     {
-      "id": "b000044",
+      "id": "b000048",
       "kind": "blank",
-      "start_line": 105,
-      "end_line": 105,
+      "start_line": 118,
+      "end_line": 118,
       "raw": "\n"
     },
     {
       "kind": "heading",
-      "start_line": 106,
-      "end_line": 106,
+      "start_line": 119,
+      "end_line": 119,
       "raw": "## 작성·변경 기록\n",
       "level": 2,
       "title": "작성·변경 기록",
-      "id": "b000045"
+      "id": "b000049"
     },
     {
-      "id": "b000046",
+      "id": "b000050",
       "kind": "blank",
-      "start_line": 107,
-      "end_line": 107,
+      "start_line": 120,
+      "end_line": 120,
       "raw": "\n"
     },
     {
       "kind": "list",
-      "start_line": 108,
-      "end_line": 108,
+      "start_line": 121,
+      "end_line": 121,
       "raw": "- 변경: Codex | 2026-12-28T07:59:45+09:00 | 컨테이너 섹션 병렬 읽기와 계층 스냅샷 조회 계약을 추가한다.\n",
       "items": [
         {
@@ -420,35 +453,35 @@
           "checked": null
         }
       ],
-      "id": "b000047"
+      "id": "b000051"
     },
     {
-      "id": "b000048",
+      "id": "b000052",
       "kind": "blank",
-      "start_line": 109,
-      "end_line": 109,
+      "start_line": 122,
+      "end_line": 122,
       "raw": "\n"
     },
     {
       "kind": "heading",
-      "start_line": 110,
-      "end_line": 110,
+      "start_line": 123,
+      "end_line": 123,
       "raw": "## 네이티브 앱의 컨테이너 참조\n",
       "level": 2,
       "title": "네이티브 앱의 컨테이너 참조",
-      "id": "b000049"
+      "id": "b000053"
     },
     {
-      "id": "b000050",
+      "id": "b000054",
       "kind": "blank",
-      "start_line": 111,
-      "end_line": 111,
+      "start_line": 124,
+      "end_line": 124,
       "raw": "\n"
     },
     {
       "kind": "list",
-      "start_line": 112,
-      "end_line": 117,
+      "start_line": 125,
+      "end_line": 130,
       "raw": "- C++23 앱은 `find_package(iiSocietyHelperMemory CONFIG REQUIRED)`와 `iiSocietyHelper::ContainerMemory`를 사용한다. `<iiSocietyHelper/ContainerMemory.h>`만으로 Qt 없이 사용할 수 있다.\n- `iiSocietyHelper::native::ContainerMemory<Row>`는 저장소 연결별로 메모리에 생성한다. `snapshot()`이 돌려주는 읽기 전용 참조는 갱신 전의 트리도 유지한다. 마지막 참조가 해제되면 해당 데이터가 해제된다. 프로세스 간 주소를 공유하거나 별도 색인 파일을 만들지 않는다.\n- 루트의 `containerId`와 `rootPath`가 선택을 식별한다. `sections`의 키는 섹션 ID이다. 섹션 안의 `directories`는 상대 디렉터리 경로를 해당 폴더에서 읽은 행에 대응시킨다. 빈 경로는 섹션 루트이고, 빈 행 목록은 조회한 빈 폴더이다. 키가 없는 폴더는 조회하지 않은 상태이다.\n- 공급자는 작업 전에 `begin()`으로 순서를 예약하고, 읽기와 검증을 마친 뒤 `publish()`로 해당 섹션을 교체한다. 다른 섹션의 기존 참조는 유지한다. 드라이브가 변경되면 이전 섹션을 합치지 않는다. `clear()`는 진행 중인 요청도 무효화한다.\n- 인증된 데몬과 로컬 공급자는 각자의 접근 검사를 담당한다. `readLocalSection()`은 검증한 로컬 루트에서 한 폴더 또는 하위 트리의 메타데이터를 읽는다. 심볼릭 링크를 따라가지 않으며 읽기 실패나 한도 초과 시 부분 목록을 반환하지 않는다.\n- `FileSystem::containerTree()`의 병렬 섹션 스캔과 네이티브 앱의 요청별 조회는 공통 루트 형식 `BasicContainerTree`를 쓴다. 네이티브 트리의 범위는 공급자가 읽은 섹션과 페이지에 한정된다. 원본 파일의 바이트와 열기 권한은 스냅샷에 저장하지 않는다.\n",
       "items": [
         {
@@ -482,65 +515,70 @@
           "checked": null
         }
       ],
-      "id": "b000051"
+      "id": "b000055"
     },
     {
-      "id": "b000052",
+      "id": "b000056",
       "kind": "blank",
-      "start_line": 118,
-      "end_line": 118,
+      "start_line": 131,
+      "end_line": 131,
       "raw": "\n"
     },
     {
       "kind": "thematic_break",
-      "start_line": 119,
-      "end_line": 119,
+      "start_line": 132,
+      "end_line": 132,
       "raw": "---\n",
-      "id": "b000053"
+      "id": "b000057"
     },
     {
       "kind": "paragraph",
-      "start_line": 120,
-      "end_line": 120,
-      "raw": "수정: Codex (GPT-6) · 2026-12-28 10:56 KST · 네이티브 컨테이너 객체의 소유권과 조회 범위를 명시한다.\n",
-      "id": "b000054"
+      "start_line": 133,
+      "end_line": 134,
+      "raw": "수정: Codex (GPT-6) · 2026-12-28 10:56 KST · 네이티브 컨테이너 객체의 소유권과 조회 범위를 명시한다.\n수정: Codex (GPT-6) · 2027-01-01 20:20 KST · 시작 연결의 인계와 취소, 병렬 파일 탐색 후 크기 표시와 새 PNG의 인수 전후 메타데이터 검사를 기록한다.\n",
+      "id": "b000058"
     },
     {
-      "id": "b000055",
+      "id": "b000059",
       "kind": "blank",
-      "start_line": 121,
-      "end_line": 121,
+      "start_line": 135,
+      "end_line": 135,
       "raw": "\n"
     },
     {
       "kind": "heading",
-      "start_line": 122,
-      "end_line": 122,
+      "start_line": 136,
+      "end_line": 136,
       "raw": "## 작성·변경 기록\n",
       "level": 2,
       "title": "작성·변경 기록",
-      "id": "b000056"
+      "id": "b000060"
     },
     {
-      "id": "b000057",
+      "id": "b000061",
       "kind": "blank",
-      "start_line": 123,
-      "end_line": 123,
+      "start_line": 137,
+      "end_line": 137,
       "raw": "\n"
     },
     {
       "kind": "list",
-      "start_line": 124,
-      "end_line": 124,
-      "raw": "- 변경: Codex | 2026-12-28T10:56:30+09:00 | 네이티브 컨테이너 객체의 소유권과 조회 범위를 명시한다.\n",
+      "start_line": 138,
+      "end_line": 139,
+      "raw": "- 변경: Codex | 2026-12-28T10:56:30+09:00 | 네이티브 컨테이너 객체의 소유권과 조회 범위를 명시한다.\n- 변경: Codex | 2027-01-01T20:20:51+09:00 | 시작 연결의 인계와 취소, 병렬 파일 탐색 후 크기 표시와 새 PNG의 인수 전후 메타데이터 검사를 기록한다.\n",
       "items": [
         {
           "marker": "-",
           "text": "변경: Codex | 2026-12-28T10:56:30+09:00 | 네이티브 컨테이너 객체의 소유권과 조회 범위를 명시한다.",
           "checked": null
+        },
+        {
+          "marker": "-",
+          "text": "변경: Codex | 2027-01-01T20:20:51+09:00 | 시작 연결의 인계와 취소, 병렬 파일 탐색 후 크기 표시와 새 PNG의 인수 전후 메타데이터 검사를 기록한다.",
+          "checked": null
         }
       ],
-      "id": "b000058"
+      "id": "b000062"
     }
   ],
   "outline": [
@@ -553,52 +591,52 @@
       "start_line": 1
     },
     {
-      "block_id": "b000021",
+      "block_id": "b000023",
       "parent_id": "b000001",
       "level": 2,
       "title": "컨테이너 계층과 병렬 읽기",
       "anchor": "컨테이너-계층과-병렬-읽기",
-      "start_line": 61
+      "start_line": 63
     },
     {
-      "block_id": "b000031",
+      "block_id": "b000033",
       "parent_id": "b000001",
       "level": 2,
       "title": "기존 회귀 기록",
       "anchor": "기존-회귀-기록",
-      "start_line": 88
+      "start_line": 91
     },
     {
-      "block_id": "b000038",
+      "block_id": "b000042",
       "parent_id": "b000001",
       "level": 2,
       "title": "작성·변경 기록",
       "anchor": "작성변경-기록-1",
-      "start_line": 99
-    },
-    {
-      "block_id": "b000045",
-      "parent_id": "b000001",
-      "level": 2,
-      "title": "작성·변경 기록",
-      "anchor": "작성변경-기록-1-1",
-      "start_line": 106
+      "start_line": 112
     },
     {
       "block_id": "b000049",
       "parent_id": "b000001",
       "level": 2,
-      "title": "네이티브 앱의 컨테이너 참조",
-      "anchor": "네이티브-앱의-컨테이너-참조",
-      "start_line": 110
+      "title": "작성·변경 기록",
+      "anchor": "작성변경-기록-1-1",
+      "start_line": 119
     },
     {
-      "block_id": "b000056",
+      "block_id": "b000053",
+      "parent_id": "b000001",
+      "level": 2,
+      "title": "네이티브 앱의 컨테이너 참조",
+      "anchor": "네이티브-앱의-컨테이너-참조",
+      "start_line": 123
+    },
+    {
+      "block_id": "b000060",
       "parent_id": "b000001",
       "level": 2,
       "title": "작성·변경 기록",
       "anchor": "작성변경-기록-1-2",
-      "start_line": 122
+      "start_line": 136
     }
   ],
   "indexes": {
@@ -611,120 +649,127 @@
         "context": "paragraph"
       },
       {
-        "block_id": "b000011",
-        "line": 35,
-        "text": "식별자를 `FileSystem::matchesStorage()`로 함께 검증한다. 호출할 때마다 드라이브가",
-        "basis": "lexical_match",
-        "context": "paragraph"
-      },
-      {
-        "block_id": "b000011",
-        "line": 37,
-        "text": "제공자가 끊긴 경우 기존 작업을 계속하지 않는다. 경로·식별자 조회마다 같은",
-        "basis": "lexical_match",
-        "context": "paragraph"
-      },
-      {
-        "block_id": "b000011",
-        "line": 39,
-        "text": "아니다. 내용의 판본과 무결성은 기존 전송 계약에서 별도로 검증한다.",
+        "block_id": "b000009",
+        "line": 28,
+        "text": "`startAsync()`는 시작 기록을 커밋한 뒤 쿼리가 없는 전달 저장소 연결을 소유 스레드로 넘긴다. 현재 시작 요청을 수락한 경우에만 이 연결로 첫 `sendData()`를 처리하고 종료 시 기존 종료 작업자에게 넘긴다. 시작 직후 마지막 연결을 닫고 전송 또는 종료 시 다시 여는 비용을 피한다. 수락 전에 취소되면 준비된 연결을 설치하지 않는다. 이미 게시된 시작 기록이 있으면 기존 보상 절차로 종료를 기록하고 관찰 파일을 제거한다. `iiSocietyHelper.observation`이 시작 전·커밋 직후 취소, 첫 전송과 종료 기록의 순서, 재시작을 검사한다.",
         "basis": "lexical_match",
         "context": "paragraph"
       },
       {
         "block_id": "b000013",
-        "line": 42,
+        "line": 37,
+        "text": "식별자를 `FileSystem::matchesStorage()`로 함께 검증한다. 호출할 때마다 드라이브가",
+        "basis": "lexical_match",
+        "context": "paragraph"
+      },
+      {
+        "block_id": "b000013",
+        "line": 39,
+        "text": "제공자가 끊긴 경우 기존 작업을 계속하지 않는다. 경로·식별자 조회마다 같은",
+        "basis": "lexical_match",
+        "context": "paragraph"
+      },
+      {
+        "block_id": "b000013",
+        "line": 41,
+        "text": "아니다. 내용의 판본과 무결성은 기존 전송 계약에서 별도로 검증한다.",
+        "basis": "lexical_match",
+        "context": "paragraph"
+      },
+      {
+        "block_id": "b000015",
+        "line": 44,
         "text": "보존한다. 초기 호스트 상태 적용 후 이 파일을 일반 변경 제안으로 제출한다.",
         "basis": "lexical_match",
         "context": "paragraph"
       },
       {
-        "block_id": "b000017",
-        "line": 54,
+        "block_id": "b000019",
+        "line": 56,
         "text": "기존 생성 결과의 호스트 이전을 검증한다.",
         "basis": "lexical_match",
         "context": "paragraph"
       },
       {
-        "block_id": "b000019",
-        "line": 59,
+        "block_id": "b000021",
+        "line": 61,
         "text": "지연 제한으로 해석하지 않는다.",
         "basis": "lexical_match",
         "context": "paragraph"
       },
       {
-        "block_id": "b000023",
-        "line": 65,
+        "block_id": "b000025",
+        "line": 67,
         "text": "읽을 수 있다. 이 조회는 디스크에 접근하지 않는다. `preparedStorage()`도 같은",
         "basis": "lexical_match",
         "context": "paragraph"
       },
       {
-        "block_id": "b000025",
-        "line": 70,
+        "block_id": "b000027",
+        "line": 72,
         "text": "- 폴더는 빈 폴더도 보관하며 `alias`가 비어 있다. 파일은 `alias`에 논리 키, 크기, 시각, 버전과 접근 주소 등 해당 저장소가 제공하는 메타데이터를 담는다. 본문은 읽어 보관하지 않는다.",
         "basis": "lexical_match",
         "context": "list"
       },
       {
-        "block_id": "b000025",
-        "line": 71,
+        "block_id": "b000027",
+        "line": 73,
         "text": "- 복제본의 카탈로그는 한 번 읽어 섹션별로 나눈다. 같은 경로의 로컬 항목이 우선한다. 로컬 파일 아래에 하위 노드를 붙이지 않는다. 원격 전용 파일과 폴더는 `available == false`로 표시하고 디스크에는 생성하지 않는다.",
         "basis": "lexical_match",
         "context": "list"
       },
       {
-        "block_id": "b000025",
-        "line": 73,
+        "block_id": "b000027",
+        "line": 75,
         "text": "- 동기 읽기는 `open()`과 `synchronize()`에서 완료된다. `requestSynchronization()`은 백그라운드에서 읽고 이전 선택의 응답을 폐기한다. 디렉터리만 달라져도 `containerTreeChanged`가 발생한다. 저장소 변경 중 읽은 내용은 디스크 트랜잭션을 보장하지 않는다.",
         "basis": "lexical_match",
         "context": "list"
       },
       {
-        "block_id": "b000025",
-        "line": 75,
+        "block_id": "b000027",
+        "line": 78,
         "text": "- 각 섹션은 파일과 폴더를 각각 최대 25,000개 보관한다. 폴더 깊이 한도는 네이티브 128단계, Android 공유 제공자 64단계이다. 한도 초과, 읽을 수 없는 디렉터리나 카탈로그 검증 오류로 `truncated`가 참이면 누락된 경로를 삭제로 판단하지 않는다. 숨김 항목, 제어 파일, 리디렉션과 허용되지 않는 경로는 읽기 대상에서 제외한다.",
         "basis": "lexical_match",
         "context": "list"
       },
       {
-        "block_id": "b000025",
-        "line": 76,
+        "block_id": "b000027",
+        "line": 79,
         "text": "- Android 공유 제공자는 요청 문맥과 `content:` 주소를 보존하며 순차 조회한다. 네이티브 파일 경로로 해석하지 않는다.",
         "basis": "lexical_match",
         "context": "list"
       },
       {
-        "block_id": "b000033",
-        "line": 91,
+        "block_id": "b000035",
+        "line": 94,
         "text": "비어 있어 4개 사례 중 1개가 실패했다. 저장된 이미지가 저널에 반드시 나타나야",
         "basis": "lexical_match",
         "context": "paragraph"
       },
       {
-        "block_id": "b000033",
-        "line": 94,
+        "block_id": "b000035",
+        "line": 97,
         "text": "`Sync.Controller` 실패도 포함한다. 이 기록을 전체 회귀 통과로 해석하지 않는다.",
         "basis": "lexical_match",
         "context": "paragraph"
       },
       {
-        "block_id": "b000051",
-        "line": 112,
+        "block_id": "b000055",
+        "line": 125,
         "text": "- C++23 앱은 `find_package(iiSocietyHelperMemory CONFIG REQUIRED)`와 `iiSocietyHelper::ContainerMemory`를 사용한다. `<iiSocietyHelper/ContainerMemory.h>`만으로 Qt 없이 사용할 수 있다.",
         "basis": "lexical_match",
         "context": "list"
       },
       {
-        "block_id": "b000051",
-        "line": 116,
+        "block_id": "b000055",
+        "line": 129,
         "text": "- 인증된 데몬과 로컬 공급자는 각자의 접근 검사를 담당한다. `readLocalSection()`은 검증한 로컬 루트에서 한 폴더 또는 하위 트리의 메타데이터를 읽는다. 심볼릭 링크를 따라가지 않으며 읽기 실패나 한도 초과 시 부분 목록을 반환하지 않는다.",
         "basis": "lexical_match",
         "context": "list"
       },
       {
-        "block_id": "b000051",
-        "line": 117,
+        "block_id": "b000055",
+        "line": 130,
         "text": "- `FileSystem::containerTree()`의 병렬 섹션 스캔과 네이티브 앱의 요청별 조회는 공통 루트 형식 `BasicContainerTree`를 쓴다. 네이티브 트리의 범위는 공급자가 읽은 섹션과 페이지에 한정된다. 원본 파일의 바이트와 열기 권한은 스냅샷에 저장하지 않는다.",
         "basis": "lexical_match",
         "context": "list"
@@ -733,11 +778,18 @@
     "commands": [],
     "links": [
       {
-        "block_id": "b000033",
+        "block_id": "b000035",
         "label": "시험 로그",
         "target": "../build/consistency-storage-controller-tests-20261216.log",
         "kind": "relative",
-        "line": 93
+        "line": 96
+      },
+      {
+        "block_id": "b000037",
+        "label": "관리 파일 저장 계약",
+        "target": "ManagedFiles.md",
+        "kind": "relative",
+        "line": 100
       }
     ],
     "tables": []

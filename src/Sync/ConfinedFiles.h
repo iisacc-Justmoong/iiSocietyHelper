@@ -11,8 +11,27 @@ namespace iiSocietyHelper::Sync::detail {
 // metadata-only changes. An optional caller-provided contentHash strengthens
 // an installation precondition; state() itself does not compute it. None of
 // these fields authenticates a remote sender.
-struct FileState { QString kind, stamp; qint64 size = 0; QString identity, contentHash; };
+struct FileState {
+    QString kind, stamp;
+    qint64 size = 0;
+    QString identity, contentHash;
+#ifdef Q_OS_WIN
+    // Preserve the FILE_ID_INFO journal format. DirectoryMetadataIndex
+    // uses BY_HANDLE_FILE_INFORMATION, collected on the same pinned handle.
+    QString windowsCatalogIdentity;
+    // Publication uses the unnormalized handle time. A preview can leave
+    // stamp stable while invalidating the last full-file verification.
+    qint64 windowsChangeTime = 0;
+    qint64 windowsModifiedMs = 0;
+    const QString &catalogIdentity() const noexcept { return windowsCatalogIdentity; }
+#else
+    const QString &catalogIdentity() const noexcept { return identity; }
+#endif
+};
 class ConfinedFiles final {
+#ifdef Q_OS_WIN
+    struct WinPath;
+#endif
 public:
     // The optional resolver supplies an already-selected public Files root
     // for each container. Its result is rechecked on every confined access;
@@ -52,6 +71,9 @@ public:
     bool remove(const QString &path, const FileState *expectedTarget = nullptr);
     bool exactPath(const QString &path);
 #ifdef Q_OS_WIN
+    // Scoped strictly to one operation. The last owner releases every
+    // ancestor so replacement is observable at the next admission.
+    [[nodiscard]] std::shared_ptr<const WinPath> pinRoot();
     // A receiver keeps its directory chain and exclusive temporary file open
     // for the entire transfer. Publication links that exact handle into the
     // existing parent without replacing an independently created destination.
@@ -77,7 +99,7 @@ private:
 #ifdef Q_OS_WIN
     QByteArray m_fileId;
     quint32 m_nativeError = 0;
-    struct WinPath;
+    std::weak_ptr<const WinPath> m_pinnedRoot;
     std::unique_ptr<WinPath> openPath(const QString &path, quint32 access, quint32 options = 0,
         bool create = false, bool allowReparse = false, quint32 sharing = 1);
     std::unique_ptr<WinPath> parentPath(const QString &path, bool create);

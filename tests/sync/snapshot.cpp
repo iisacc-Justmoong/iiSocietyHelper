@@ -14,6 +14,9 @@
 #include <exception>
 #include <QTemporaryDir>
 #include <QTimer>
+#include <QElapsedTimer>
+#include <QSet>
+#include <cstdio>
 #include <QUuid>
 #include <vector>
 
@@ -28,7 +31,8 @@ QByteArray get(const QString &path) { QFile file(path); return file.open(QIODevi
 QString hash(const QByteArray &bytes) { return QString::fromLatin1(QCryptographicHash::hash(bytes, QCryptographicHash::Sha256).toHex()); }
 }
 class SnapshotTests final : public QObject {
-    void cycle(Replica &client, Replica &host, std::function<void(QJsonObject &, QJsonObject &)> inspect = {}) {
+    void cycle(Replica &client, Replica &host, std::function<void(QJsonObject &, QJsonObject &)> inspect = {},
+               int expectedUploads = 0) {
         Synchronizer sync(&client); helper_ctest::SignalRecorder done(&sync, &Synchronizer::finished);
         ManualStatusExecutor receiver;
         std::vector<int> states;
@@ -46,7 +50,38 @@ class SnapshotTests final : public QObject {
             inspectSafely(unused, response);
             sync.receive(id, {{"ok", true}, {"result", response}});
         });
-        CTEST_CHECK(sync.start("host")); CTEST_WAIT_COMPARE_TIMEOUT(done.size(), 1, 20000);
+        // The multi-page fixture transfers 130 separately committed files.
+        // Count only a new, completed payload as progress, never retries.
+        QElapsedTimer elapsed, idle;
+        QSet<QString> completed;
+        qint64 longestGap = 0;
+        const bool trace = qEnvironmentVariableIntValue("SOCIETY_SYNC_TRACE") == 1;
+        if (expectedUploads) {
+            connect(&sync, &Synchronizer::progress, &sync, [&](const QString &path, qint64 bytes, qint64 total) {
+                if (bytes != total || total <= 0 || completed.contains(path)) return;
+                completed.insert(path);
+                longestGap = qMax(longestGap, idle.elapsed());
+                if (trace) std::fprintf(stderr, "snapshot files=%lld elapsed_ms=%lld gap_ms=%lld\n",
+                    static_cast<long long>(completed.size()), static_cast<long long>(elapsed.elapsed()),
+                    static_cast<long long>(idle.elapsed()));
+                idle.restart();
+            });
+        }
+        elapsed.start(); idle.start();
+        CTEST_CHECK(sync.start("host"));
+        if (expectedUploads) {
+            CTEST_WAIT_VERIFY(done.size() != 0 || idle.hasExpired(20000), 120000);
+            longestGap = qMax(longestGap, idle.elapsed());
+            if (trace) std::fprintf(stderr, "snapshot finished=%lld elapsed_ms=%lld max_gap_ms=%lld\n",
+                static_cast<long long>(done.size()), static_cast<long long>(elapsed.elapsed()),
+                static_cast<long long>(longestGap));
+            CTEST_COMPARE(done.size(), 1);
+            CTEST_CHECK(longestGap <= 20000);
+            CTEST_COMPARE(completed.size(), expectedUploads);
+            CTEST_CHECK(!elapsed.hasExpired(120000));
+        } else {
+            CTEST_WAIT_COMPARE_TIMEOUT(done.size(), 1, 20000);
+        }
         if (inspectionFailure) std::rethrow_exception(inspectionFailure);
         CTEST_CHECK_MESSAGE(done[0][1].toBool(), qPrintable(done[0][2].toString()));
         receiver.drain(); CTEST_CHECK(states == std::vector<int>({1, 2}));
@@ -106,11 +141,15 @@ public:
         Replica host, client; CTEST_CHECK(host.open(a.path(), scope)); CTEST_CHECK(client.open(b.path(), scope)); cycle(client, host);
         put(b.filePath("Files/new"), "local snapshot");
         const auto before = QDateTime::currentMSecsSinceEpoch(); bool analyzed = false, sawUpload = false;
+        // No incoming records. Announce this proposal once, before any
+        // payload, and retain that same identity through acknowledgement.
+        QStringList plans;
         cycle(client, host, [&](QJsonObject &request, QJsonObject &response) {
             if (request.value("action") == "manifest") {
                 const auto snapshot = request.value("snapshot").toObject();
                 CTEST_COMPARE(snapshot.value("schema"), 1); CTEST_CHECK(!QUuid(snapshot.value("id").toString()).isNull());
                 CTEST_CHECK(snapshot.value("capturedAt").toString().toLongLong() >= before);
+                plans.append(snapshot.value("id").toString());
             }
             if (response.value("complete").toBool() && response.contains("diff")) {
                 analyzed = true;
@@ -120,6 +159,8 @@ public:
         });
         CTEST_CHECK(analyzed); CTEST_CHECK(sawUpload); CTEST_COMPARE(get(a.filePath("Files/new")), "local snapshot");
         const auto receipt = host.lastSnapshot("client"); CTEST_CHECK(!receipt.isEmpty());
+        CTEST_COMPARE(plans.size(), 1);
+        CTEST_COMPARE(plans.first(), receipt.value("snapshot").toObject().value("id").toString());
         CTEST_COMPARE(receipt.value("diff").toObject().value("added"), 1);
         CTEST_CHECK(receipt.value("snapshot").toObject().value("capturedAt").toString().toLongLong() >= before);
         host.close(); CTEST_CHECK(host.open(a.path(), scope)); CTEST_COMPARE(host.lastSnapshot("client"), receipt);
@@ -190,7 +231,7 @@ public:
             const auto header = request.value("snapshot").toObject(); const auto id = header.value("id").toString();
             if (headers.contains(id)) CTEST_COMPARE(header, headers.value(id)); else headers.insert(id, header);
             multiple |= ++pages[id] > 1;
-        });
+        }, 130);
         CTEST_CHECK(multiple);
         for (int i = 0; i < 130; ++i) CTEST_COMPARE(get(a.filePath("Files/item-" + QString::number(i))), QByteArray::number(i));
         const auto state = host.namespaceState();

@@ -16,6 +16,8 @@
 #include <QCoreApplication>
 #include <QEvent>
 #include <exception>
+#include <future>
+#include <mutex>
 #include <QTemporaryDir>
 #include <QTimer>
 #include <QElapsedTimer>
@@ -101,6 +103,12 @@ public:
         edit.action=iiFileProvider::HostMetadataEditRequest::Action::Prepare;
         edit.asset="Files/pending.txt";edit.operation=std::string(64,'1');edit.context=std::string(64,'a');
         edit.expected=previous;edit.document=next;
+#ifdef Q_OS_WIN
+        // The test is the host transaction owner here. Coordinate the
+        // inspection through resolution with the NTFS preview publisher.
+        iiFileProvider::native::SourceAccess source(nativeRoot/"Files/pending.txt");
+        std::unique_lock publishing(source);
+#endif
         const auto currentState=index.inspectAsset("Files/pending.txt");
         if (initialState.identity!=currentState.identity || initialState.contentVersion!=currentState.contentVersion ||
             initialState.size!=currentState.size) {
@@ -122,19 +130,63 @@ public:
         CTEST_CHECK(!otherResponse.value("ok").toBool());
         CTEST_COMPARE(otherResponse.value("error").toString(),QString("classification_edit_pending"));
         CTEST_COMPARE(host.record("files/pending.txt.iisacc.json").value("revision"),before.value("revision"));
-#ifdef _WIN32
-        edit.action=iiFileProvider::HostMetadataEditRequest::Action::Abort;
-        CTEST_CHECK(index.hostMetadataEdit(edit).phase==iiFileProvider::HostMetadataEditResult::Phase::Aborted);
-#else
         edit.action=iiFileProvider::HostMetadataEditRequest::Action::Publish;
         CTEST_CHECK(index.hostMetadataEdit(edit).phase==iiFileProvider::HostMetadataEditResult::Phase::Published);
         CTEST_CHECK(!host.scan());
         CTEST_COMPARE(host.record("files/pending.txt.iisacc.json").value("revision"),before.value("revision"));
         edit.action=iiFileProvider::HostMetadataEditRequest::Action::Complete;edit.receipt=std::string(64,'c');
         CTEST_CHECK(index.hostMetadataEdit(edit).phase==iiFileProvider::HostMetadataEditResult::Phase::Completed);
+#ifdef Q_OS_WIN
+        publishing.unlock();
 #endif
         CTEST_CHECK_MESSAGE(host.scan(),qPrintable(host.errorString()));
         CTEST_COMPARE(get(root.filePath("Files/pending.txt")),QByteArray("host payload"));
+    }
+    void earlierOwnClassificationReceiptDoesNotBlockNewFiles() {
+        const auto root=society_test::root(QString::fromUtf8(SYNC_TEST_DIRECTORY));
+        QTemporaryDir hostRoot(root+QStringLiteral("/receipt-h-XXXXXX.societycontainer"));
+        QTemporaryDir clientRoot(root+QStringLiteral("/receipt-c-XXXXXX.societycontainer"));
+        CTEST_CHECK(iiSocietyContainer::SocietyDrive::create(hostRoot.path()));
+        CTEST_CHECK(iiSocietyContainer::SocietyDrive::create(clientRoot.path()));
+        Replica host,client;
+        CTEST_CHECK(host.open(hostRoot.path(),QString(64,'a')));
+        CTEST_CHECK(client.open(clientRoot.path(),QString(64,'a')));
+        cycle(client,host);
+        const QString local="Files/photo.txt.iisacc.json", key="files/photo.txt.iisacc.json";
+        const QByteArray old=R"({"title":"published"})", draft=R"({"title":"new local edit"})";
+        put(clientRoot.filePath(local),old);
+        CTEST_CHECK(client.scan());
+        const auto proposed=client.record(key);
+        CTEST_CHECK(proposed.value("baseRevision").toString().isEmpty());
+        const auto accepted=host.handle("upload",{{"action","commit"},{"entry",proposed},
+            {"inlineData",QString::fromLatin1(old.toBase64())}});
+        CTEST_CHECK_MESSAGE(accepted.value("ok").toBool(),qPrintable(accepted.value("error").toString()));
+        const auto revision=host.record(key).value("revision");
+        CTEST_CHECK(!revision.toString().isEmpty());
+        // The host committed the first proposal. The client has not seen
+        // its receipt and now owns a newer, uncoordinated local draft.
+        put(clientRoot.filePath(local),draft);
+        CTEST_CHECK(client.scan());
+        const auto edited=client.record(key);
+        CTEST_CHECK(edited.value("version")!=proposed.value("version"));
+        const auto held=client.changes().value("entries").toArray();
+        qint64 pending=0;
+        for(const auto &v:held)if(v.toObject().value("path")==key)
+            pending=v.toObject().value("sequence").toString().toLongLong();
+        CTEST_CHECK(pending>0);
+        put(clientRoot.filePath("Generation History/next.png"),"independent output");
+        cycle(client,host);
+        CTEST_COMPARE(get(hostRoot.filePath("Generation History/next.png")),QByteArray("independent output"));
+        CTEST_COMPARE(get(clientRoot.filePath(local)),draft);
+        CTEST_COMPARE(get(hostRoot.filePath(local)),old);
+        CTEST_COMPARE(host.record(key).value("revision"),revision);
+        CTEST_COMPARE(client.record(key).value("baseRevision"),revision);
+        CTEST_COMPARE(client.record(key).value("version"),edited.value("version"));
+        CTEST_CHECK(!client.record(key).contains("revision"));
+        CTEST_CHECK(client.peerState("host").value("pushed").toString().toLongLong()<pending);
+        CTEST_CHECK(!client.record("generation-history/next.png").value("revision").toString().isEmpty());
+        CTEST_COMPARE(client.record("generation-history/next.png").value("revision"),
+                      host.record("generation-history/next.png").value("revision"));
     }
     // An authenticated generic upload has only the document base and must
     // not replace the host's existing companion without the original's base.
@@ -280,6 +332,78 @@ public:
         CTEST_COMPARE(get(clientRoot.filePath("Files/cancelled.txt")), payload);
         CTEST_CHECK(!QFileInfo::exists(clientRoot.filePath(".iisacc-file-provider/metadata-paths.sqlite3")));
     }
+#ifdef Q_OS_WIN
+    // Another process can attach an NTFS preview while the host proof is
+    // in flight. Content, authority and the original file identity must
+    // still agree before the receiver can bind its metadata.
+    enum class Change { Preview, BeforeProof, IdenticalCopy, Edited };
+    void previewDuringBinding(Change change) {
+        const auto base=society_test::root(QString::fromUtf8(SYNC_TEST_DIRECTORY));
+        QTemporaryDir a(base+"/preview-inflight-a-XXXXXX.societycontainer");
+        QTemporaryDir b(base+"/preview-inflight-b-XXXXXX.societycontainer");
+        CTEST_CHECK(iiSocietyContainer::SocietyDrive::create(a.path()));
+        CTEST_CHECK(iiSocietyContainer::SocietyDrive::create(b.path()));
+        const QString path="Files/asset.txt";
+        const QByteArray payload="verified original";
+        put(b.filePath(path),payload);
+        iiFileProvider::DirectoryMetadataIndex owner(std::filesystem::path(b.path().toStdU16String()),
+            iiFileProvider::DirectoryMetadataIndex::Access::Create);
+        (void)owner.observeAsset(path.toStdString());
+        Replica client,host;
+        CTEST_CHECK(client.open(a.path(),QString(64,'a')));CTEST_CHECK(host.open(b.path(),QString(64,'a')));
+        Synchronizer sync(&client);
+        helper_ctest::SignalRecorder done(&sync,&Synchronizer::finished);
+        bool injected=false,denied=false;
+        auto changed=payload;changed[0]='X';
+        connect(&sync,&Synchronizer::requestReady,&sync,[&](auto id,auto,auto wire) {
+            const auto msg=wire.value("message").toObject();
+            const auto result=host.handle("client",msg);
+            const bool before=msg.value("action")=="read" &&
+                msg.value("entry").toObject().value("path")=="files/asset.txt.iisacc.json";
+            const bool atProof=msg.value("action")=="drive.classificationBinding";
+            if(!injected && (change==Change::BeforeProof ? before : atProof) && result.value("ok").toBool()) {
+                QProcess preview;
+                preview.start(QCoreApplication::applicationFilePath(),{"--prepare-preview",a.filePath(path)});
+                if(!preview.waitForFinished(20000) || preview.exitStatus()!=QProcess::NormalExit || preview.exitCode()) {
+                    sync.stop();return;
+                }
+                if(change==Change::IdenticalCopy) {
+                    if(!QFile::rename(a.filePath(path),a.filePath("Files/preserved.txt"))) { sync.stop();return; }
+                    put(a.filePath(path),payload);
+                }
+                injected=true;
+                if(change==Change::Edited) {
+                    // Preserve the identity and size but change one byte.
+                    QFile file(a.filePath(path));
+                    if(!file.open(QIODevice::ReadWrite) || file.write("X",1)!=1 || !file.flush()) { sync.stop();return; }
+                    file.close();
+                    denied=!client.bindVerifiedClassification("host",result) &&
+                        client.errorString()=="classification_binding_unavailable";
+                    sync.stop();return;
+                }
+            }
+            sync.receive(id,{{"ok",true},{"result",result}});
+        });
+        CTEST_CHECK(sync.start("host"));CTEST_WAIT_COMPARE_TIMEOUT(done.size(),1,20000);
+        CTEST_CHECK(injected);
+        if(change==Change::Edited) {
+            CTEST_CHECK(denied);CTEST_CHECK(!client.resident("files/asset.txt"));
+            CTEST_COMPARE(get(a.filePath(path)),changed);
+            CTEST_COMPARE(get(b.filePath(path)),payload);
+            return;
+        }
+        CTEST_CHECK_MESSAGE(done[0][1].toBool(),qPrintable(done[0][2].toString()));
+        CTEST_COMPARE(get(a.filePath(path)),payload);
+        if(change==Change::IdenticalCopy) {
+            CTEST_COMPARE(get(a.filePath("Files/preserved.txt")),payload);
+            CTEST_CHECK(!QFileInfo::exists(a.filePath(".iisacc-file-provider/metadata-paths.sqlite3")));
+        } else {
+            iiFileProvider::DirectoryMetadataIndex receiver(std::filesystem::path(a.path().toStdU16String()),
+                iiFileProvider::DirectoryMetadataIndex::Access::ReadOnly);
+            CTEST_CHECK(receiver.read(path.toStdString()).has_value());
+        }
+    }
+#endif
     // A transfer recorded before a different process generates its preview
     // must remain provably the same installation after this replica reopens.
     // Replacing it with an identical but distinct native file is not proof.
@@ -512,7 +636,7 @@ public:
     }
     // An interrupted local publication is resumed from the journal-bound
     // intent before scanning can expose or reinterpret the candidate.
-    void interruptedClassificationRebindResumesBeforeScanning() {
+    void interruptedClassificationRebindResumesBeforeScanning([[maybe_unused]] bool changePayload=false) {
         QTemporaryDir hostRoot((society_test::root(QString::fromUtf8(SYNC_TEST_DIRECTORY)) + QStringLiteral("/classification-resume-host-XXXXXX.societycontainer")));
         QTemporaryDir clientRoot((society_test::root(QString::fromUtf8(SYNC_TEST_DIRECTORY)) + QStringLiteral("/classification-resume-client-XXXXXX.societycontainer")));
         CTEST_CHECK(iiSocietyContainer::SocietyDrive::create(hostRoot.path()));CTEST_CHECK(iiSocietyContainer::SocietyDrive::create(clientRoot.path()));
@@ -562,7 +686,52 @@ public:
             request.action=iiFileProvider::ReplicaRebindRequest::Action::Publish;
             CTEST_CHECK(index.replicaRebind(request).phase==iiFileProvider::ReplicaRebindResult::Phase::Published);
         }
-        CTEST_CHECK_MESSAGE(client.open(clientRoot.path(),QString(64,'a')),qPrintable(client.errorString()));
+#ifdef Q_OS_WIN
+        // A preview can publish its NTFS stream during the handoff from
+        // binding verification to the next Society operation. Exercise the
+        // boundary synchronously on the first filesystem poll after Bind.
+        iiFileProvider::DirectoryMetadataIndex observer(std::filesystem::path(clientRoot.path().toStdU16String()),
+                                                       iiFileProvider::DirectoryMetadataIndex::Access::ReadOnly);
+        iiFileProvider::ReplicaRebindRequest inspect;
+        inspect.asset=native.toStdString();inspect.operation=operation.toStdString();
+        inspect.action=iiFileProvider::ReplicaRebindRequest::Action::Inspect;
+        bool injected=false;
+        QString injectionError;
+        const QByteArray different(payload.size(),'X');
+        client.setCancellation([&] {
+            try {
+                if(injected || observer.replicaRebind(inspect).phase!=iiFileProvider::ReplicaRebindResult::Phase::Bound)
+                    return false;
+                if(changePayload) {
+                    QFile file(clientRoot.filePath(native));
+                    injected=file.open(QIODevice::ReadWrite) && file.write(different)==different.size() && file.flush();
+                    return false;
+                }
+                const iiFileProvider::native::FilePreview pixel{"image/png","image",
+                    QByteArray::fromBase64("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGNYdeYuAAR3AlRxJ1j5AAAAAElFTkSuQmCC").toStdString(),1,1};
+                injected=iiFileProvider::native::Presentation::attach(
+                    std::filesystem::path(clientRoot.filePath(native).toStdU16String()),pixel,{{"phase","bound"}}).embedded;
+            } catch(const std::exception &reason) {
+                injectionError=QString::fromUtf8(reason.what());
+                return true;
+            }
+            return false;
+        });
+#endif
+        const bool reopened=client.open(clientRoot.path(),QString(64,'a'));
+#ifdef Q_OS_WIN
+        client.setCancellation({});
+        CTEST_CHECK_MESSAGE(injectionError.isEmpty(),qPrintable(injectionError));
+        CTEST_CHECK_MESSAGE(injected,qPrintable("rebind interrupted before the simulated write: " + client.errorString()));
+        if(changePayload) {
+            CTEST_CHECK(!reopened);
+            CTEST_COMPARE(client.errorString(),QString("classification_rebind_conflict"));
+            CTEST_CHECK(observer.replicaRebind(inspect).phase==iiFileProvider::ReplicaRebindResult::Phase::Bound);
+            CTEST_COMPARE(get(clientRoot.filePath(native)),different);
+            return;
+        }
+#endif
+        CTEST_CHECK_MESSAGE(reopened,qPrintable(client.errorString()));
         CTEST_CHECK_MESSAGE(client.scan(),qPrintable(client.errorString()));
         QString error;const auto storage=iiSocietyContainer::SharedStorage::open(clientRoot.path(),&error);
         CTEST_CHECK_MESSAGE(storage.has_value(),qPrintable(error));
@@ -611,7 +780,26 @@ public:
         CTEST_COMPARE(response.value("error").toString(),QString("invalid_classification_proposal"));
         CTEST_COMPARE(get(root.filePath(native)),payload);CTEST_COMPARE(get(root.filePath(native+".iisacc.json")),QByteArray::fromStdString(before));
         CTEST_CHECK(!iiFileProvider::DirectoryMetadataIndex::hostMetadataEditsPending(std::filesystem::path(root.path().toStdU16String())));
-        const auto accepted=host.handle("client",request);CTEST_CHECK_MESSAGE(accepted.value("ok").toBool(),qPrintable(QString::fromUtf8(QJsonDocument(accepted).toJson(QJsonDocument::Compact))));
+#ifdef Q_OS_WIN
+        // Hold the same identity lock as a publisher of :iisacc.presentation.
+        // A valid proposal must not start a durable edit under this owner.
+        std::promise<void> acquired,release;
+        auto released=release.get_future();
+        const auto sourcePath=std::filesystem::path(root.filePath(native).toStdU16String());
+        auto publisher=std::async(std::launch::async,[&] {
+            iiFileProvider::native::SourceAccess writing(sourcePath);
+            std::unique_lock publishing(writing);
+            acquired.set_value();
+            return released.wait_for(std::chrono::milliseconds(1200)) == std::future_status::timeout;
+        });
+        CTEST_CHECK(acquired.get_future().wait_for(std::chrono::seconds(5))==std::future_status::ready);
+#endif
+        const auto accepted=host.handle("client",request);
+#ifdef Q_OS_WIN
+        release.set_value();
+        CTEST_CHECK_MESSAGE(publisher.get(),"host publication raced the native preview writer");
+#endif
+        CTEST_CHECK_MESSAGE(accepted.value("ok").toBool(),qPrintable(QString::fromUtf8(QJsonDocument(accepted).toJson(QJsonDocument::Compact))));
         CTEST_CHECK(!accepted.value("documentRevision").toString().isEmpty());
         CTEST_COMPARE(get(root.filePath(native+".iisacc.json")),candidate);CTEST_COMPARE(get(root.filePath(native)),payload);
         CTEST_CHECK(host.handle("client",request)==accepted);
@@ -868,11 +1056,18 @@ int main(int argc, char** argv)
     };
     runner.run("pendingHostClassificationIsNotScannedOrServed", [&] { FlushDeferredDeletes cleanup; tests.pendingHostClassificationIsNotScannedOrServed(); });
     runner.run("hostTombstonePreservesBoundAssetAndPendingDraft", [&] { FlushDeferredDeletes cleanup; tests.hostTombstonePreservesBoundAssetAndPendingDraft(); });
+    runner.run("earlierOwnClassificationReceiptDoesNotBlockNewFiles", [&] { FlushDeferredDeletes cleanup; tests.earlierOwnClassificationReceiptDoesNotBlockNewFiles(); });
     runner.run("genericUploadCannotOverwriteHostClassification", [&] { FlushDeferredDeletes cleanup; tests.genericUploadCannotOverwriteHostClassification(); });
     runner.run("genericDownloadCannotOverwriteBoundClassification", [&] { FlushDeferredDeletes cleanup; tests.genericDownloadCannotOverwriteBoundClassification(); });
     runner.run("identicalRetainedFilesDoNotAcquireReplicaClassification", [&] { FlushDeferredDeletes cleanup; tests.identicalRetainedFilesDoNotAcquireReplicaClassification(); });
     runner.run("alteredClassificationProofCannotBeAdopted", [&] { FlushDeferredDeletes cleanup; tests.alteredClassificationProofCannotBeAdopted(); });
     runner.run("cancelledClassificationVerificationDoesNotBind", [&] { FlushDeferredDeletes cleanup; tests.cancelledClassificationVerificationDoesNotBind(); });
+#ifdef Q_OS_WIN
+    runner.run("previewDuringBinding:unchanged", [&] { FlushDeferredDeletes cleanup; tests.previewDuringBinding(ClassificationTests::Change::Preview); });
+    runner.run("previewDuringBinding:replaced", [&] { FlushDeferredDeletes cleanup; tests.previewDuringBinding(ClassificationTests::Change::IdenticalCopy); });
+    runner.run("previewDuringBinding:edited", [&] { FlushDeferredDeletes cleanup; tests.previewDuringBinding(ClassificationTests::Change::Edited); });
+    runner.run("previewDuringBinding:beforeProof", [&] { FlushDeferredDeletes cleanup; tests.previewDuringBinding(ClassificationTests::Change::BeforeProof); });
+#endif
     runner.run("delayedClassificationSurvivesExternalPreview", [&] { FlushDeferredDeletes cleanup; tests.delayedClassificationSurvivesExternalPreview(false); });
     runner.run("identicalReplacementCannotReuseHostInstallation", [&] { FlushDeferredDeletes cleanup; tests.delayedClassificationSurvivesExternalPreview(true); });
     runner.run("hostClassificationBindingRequiresVerifiedCommittedOwners", [&] { FlushDeferredDeletes cleanup; tests.hostClassificationBindingRequiresVerifiedCommittedOwners(); });
@@ -880,6 +1075,9 @@ int main(int argc, char** argv)
     runner.run("hostClassificationEditRebindsAnUneditedReceiver", [&] { FlushDeferredDeletes cleanup; tests.hostClassificationEditRebindsAnUneditedReceiver(); });
     runner.run("alteredHostUpdateProofPreservesPriorClassification", [&] { FlushDeferredDeletes cleanup; tests.alteredHostUpdateProofPreservesPriorClassification(); });
     runner.run("interruptedClassificationRebindResumesBeforeScanning", [&] { FlushDeferredDeletes cleanup; tests.interruptedClassificationRebindResumesBeforeScanning(); });
+#ifdef Q_OS_WIN
+    runner.run("changedOriginalDuringRebindStaysPending", [&] { FlushDeferredDeletes cleanup; tests.interruptedClassificationRebindResumesBeforeScanning(true); });
+#endif
     runner.run("hostClassificationProposalRejectsStaleBases", [&] { FlushDeferredDeletes cleanup; tests.hostClassificationProposalRejectsStaleBases(); });
     runner.run("interruptedHostClassificationProposalRecoversIdempotently", [&] { FlushDeferredDeletes cleanup; tests.interruptedHostClassificationProposalRecoversIdempotently(); });
     runner.run("classificationProposalFitsTransportBounds", [&] { FlushDeferredDeletes cleanup; tests.classificationProposalFitsTransportBounds(); });

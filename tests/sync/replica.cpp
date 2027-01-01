@@ -640,8 +640,32 @@ public:
         CTEST_CHECK(target.handle("sender", put).value("ok").toBool());
         CTEST_CHECK(target.handle("sender", put).value("ok").toBool()); // Identical retry is idempotent.
         put.insert("data", "!!!!"); CTEST_CHECK(!target.handle("sender", put).value("ok").toBool());
-        target.close(); CTEST_CHECK(target.open(b.path(), scope));
-        result = target.handle("sender", begin); CTEST_COMPARE(result.value("offset").toString(), QString::number(Replica::ChunkBytes));
+        const QDir transfers(b.filePath(".society-sync/transfers"));
+        const auto partials = transfers.entryList({"*.part"}, QDir::Files);
+        CTEST_COMPARE(partials.size(), 1);
+        const auto partial = transfers.filePath(partials.first());
+        CTEST_COMPARE(QFileInfo(partial).size(), Replica::ChunkBytes);
+        {
+            // Replica::close releases the receiver lease. The maintenance
+            // contract permits an unowned partial to be deleted immediately
+            // (tested separately, including offset 0 on restart). Exercise
+            // the retained branch deterministically across a receiver handoff.
+            iiFileProvider::TemporaryLease handoff(std::filesystem::path(transfers.absolutePath().toStdU16String()),
+                iiFileProvider::TemporaryLease::Mode::Shared);
+            CTEST_CHECK(handoff.locked());
+            const auto id = target.containerId();
+            target.close();
+            const auto sweep = iiSocietyContainer::StorageMaintenance::runOnce(
+                std::filesystem::path(b.path().toStdU16String()), id.toStdString());
+            CTEST_CHECK(sweep.errors.empty() && sweep.skippedBusy > 0);
+            CTEST_CHECK(target.open(b.path(), scope));
+            CTEST_COMPARE(QFileInfo(partial).size(), Replica::ChunkBytes);
+            result = target.handle("sender", begin);
+            CTEST_CHECK_MESSAGE(result.value("ok").toBool(), qPrintable(target.errorString()));
+        }
+        CTEST_CHECK_MESSAGE(result.value("offset").toString() == QString::number(Replica::ChunkBytes),
+            qPrintable(QString::fromUtf8(QJsonDocument(result).toJson(QJsonDocument::Compact))
+                + QString(" bytes on disk %1").arg(QFileInfo(partial).size())));
         CTEST_CHECK(!QFileInfo::exists(b.filePath("Files/large")));
         for (qint64 offset = Replica::ChunkBytes; offset < bytes.size(); offset += Replica::ChunkBytes) {
             chunk = source.handle("receiver", {{"action", "read"}, {"entry", entry}, {"offset", QString::number(offset)}});

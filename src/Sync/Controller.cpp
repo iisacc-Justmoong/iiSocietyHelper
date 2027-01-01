@@ -5,10 +5,12 @@
 #include "Synchronizer.h"
 #include "ObjectProvider.h"
 #include "WatchPaths.h"
+#include "IdleSchedule_p.h"
 #include <SharedStorage.h>
 #include <QDateTime>
 #include <QDir>
 #include <QFile>
+#include <QFileInfo>
 #include <QFileSystemWatcher>
 #include <QJsonDocument>
 #include <QPointer>
@@ -74,6 +76,14 @@ public:
     bool archivePending = false;
     bool indexDirty = true;
     QElapsedTimer indexRefresh;
+#ifdef Q_OS_WIN
+    QElapsedTimer watchAge;
+    bool watchesDirty = true;
+    bool contentWatched = false;
+    bool roundActive = false;
+    QString requestDirectory;
+    QJsonObject pollBinding;
+#endif
     ~SyncWorker() override { stopIndexing(); }
     void stopIndexing() {
         if (archiveTimer) archiveTimer->stop();
@@ -153,7 +163,7 @@ public:
             indexThread = nullptr; indexCancelled.reset(); task->deleteLater();
             if (cancellation->load() != revision || !store || !store->isOpen()) return;
             const bool ok = result->ok && store->publishStorageMap();
-            if (!ok) indexDirty = true;
+            if (!ok) { indexDirty = true; resumePolling(); }
             const auto error = result->ok ? store->errorString() : result->error;
             refreshWatches();
             if (ok) publishNamespace();
@@ -183,10 +193,9 @@ public:
             emit result(revision, key, {{"ok", false}, {"error", "primary_host_unavailable"}});
             return;
         }
-        const auto binding = store->binding();
-        const auto response = !store->errorString().isEmpty() ? QJsonObject{{"ok",false},{"error",store->errorString()}}
-            : binding.isEmpty() ? store->handleRequest(peer,message,false,authority.get())
-            : QJsonObject{{"ok",false},{"error","mirror_cannot_be_primary_host"}};
+        // Admission, including the host-only role check, belongs to the
+        // replica that owns the pinned request and its journal.
+        const auto response = store->handleRequest(peer, message, false, authority.get());
         // This error is returned before Replica performs any operation. Keep
         // the same idempotency token pending rather than caching a transient
         // lock collision and restarting the whole protocol on the next tick.
@@ -197,14 +206,36 @@ public:
         }
         if(response.value("ok").toBool()&&(message.value("action")=="drive.write"||message.value("action")=="drive.mkdir"
             ||message.value("action")=="classification.propose")) {
-            store->publishStorageMap();publishNamespace();indexDirty=true;
+            store->publishStorageMap();publishNamespace();indexDirty=true;resumePolling();
         }
         emit result(revision,key,response);
     }
-    void publishNamespace() {
+    // Only a successfully read, unchanged namespace can qualify for idle
+    // scheduling. Never use an old snapshot to admit sync or storage work.
+    bool publishNamespace() {
         const auto state = store->namespaceState();
-        if (state.isEmpty()) return; // Preserve the last committed snapshot on a failed read.
-        if (state != namespaceSnapshot) { namespaceSnapshot = state; emit namespaceChanged(generation, state); }
+        if (state.isEmpty()) return false;
+        if (state == namespaceSnapshot) return true;
+        namespaceSnapshot = state;
+        emit namespaceChanged(generation, state);
+        return false;
+    }
+    void resumePolling() {
+#ifdef Q_OS_WIN
+        roundActive = true;
+        if (timer && timer->interval() != 1000) timer->setInterval(1000);
+#endif
+    }
+    void schedulePoll(bool unchanged) {
+#ifdef Q_OS_WIN
+        if (policy != Synchronizer::ContentPolicy::DesktopReplica || !queue.isEmpty()) return;
+        const bool busy = pending || changedFiles->isActive() || roundActive || indexThread || hosts.size() > 1;
+        const bool watched = contentWatched && (hosts.isEmpty() || !requestDirectory.isEmpty());
+        timer->start(detail::desktopPollDelay(timer->interval(), unchanged, busy, watched));
+        roundActive = false;
+#else
+        (void)unchanged;
+#endif
     }
     void initialize() {
         store = std::make_unique<Replica>(); sync = new Synchronizer(store.get(), this); timer = new QTimer(this);
@@ -225,20 +256,55 @@ public:
         archiveTimer = new QTimer(this); archiveTimer->setSingleShot(true); archiveTimer->setInterval(2000);
         connect(archiveTimer, &QTimer::timeout, this, &SyncWorker::archiveFiles);
         changedFiles->setSingleShot(true); changedFiles->setInterval(75);
-        const auto changed = [this] { indexDirty = true; pending = true; archiveTimer->start(); if (!changedFiles->isActive()) changedFiles->start(); };
+        const auto changed = [this](const QString &path) {
+            resumePolling();
+            pending = true;
+            if (!changedFiles->isActive()) changedFiles->start();
+#ifdef Q_OS_WIN
+            if (!requestDirectory.isEmpty() && path == requestDirectory) {
+                if (!watcher->directories().contains(path)) requestDirectory.clear();
+                return; // A download request needs a sync round, not a RAW archive.
+            }
+            watchesDirty = true;
+#else
+            (void)path;
+#endif
+            indexDirty = true;
+            archiveTimer->start();
+        };
         connect(watcher, &QFileSystemWatcher::directoryChanged, this, changed);
         connect(watcher, &QFileSystemWatcher::fileChanged, this, changed);
         connect(changedFiles, &QTimer::timeout, this, &SyncWorker::tick);
-        connect(timer, &QTimer::timeout, this, &SyncWorker::tick);
+        connect(timer, &QTimer::timeout, this, [this] {
+#ifdef Q_OS_WIN
+            // A full desktop journal/manifest round can outlive the polling
+            // period. Only a real change or an explicit command should queue
+            // another pass while that round owns the worker.
+            if (policy == Synchronizer::ContentPolicy::DesktopReplica && sync->busy()) return;
+#endif
+            tick();
+        });
         connect(sync, &Synchronizer::requestReady, this, [this](auto id, auto peer, auto payload) { emit request(generation, id, peer, payload); });
-        connect(sync, &Synchronizer::progress, this, [this](auto path, auto done, auto total) { emit progress(generation, path, done, total); });
+        connect(sync, &Synchronizer::progress, this, [this](auto path, auto done, auto total) {
+            resumePolling();
+            emit progress(generation, path, done, total);
+        });
         connect(sync, &Synchronizer::mirrorChanged, this, [this](auto binding) {
+#ifdef Q_OS_WIN
+            // A successful handshake also publishes an unchanged binding.
+            // Keep notifying observers, but only a transition resets the timer.
+            if (binding != pollBinding) {
+                pollBinding = binding;
+                resumePolling();
+            }
+#endif
             stopIndexing(); emit mirrorChanged(generation, binding);
         });
         connect(sync, &Synchronizer::hostValidated, this, [this](const QString &peer) { emit hostValidated(generation, peer); });
         connect(sync, &Synchronizer::finished, this, [this](const QString &peer, bool ok, const QString &error) {
             refreshWatches();
-            publishNamespace();
+            const bool unchanged = publishNamespace();
+            schedulePoll(ok && unchanged);
             emit status(generation, store->isOpen(), false, ok ? QString() : error);
             if (ok) emit synchronized(generation, peer);
             QTimer::singleShot(0, this, &SyncWorker::next);
@@ -253,6 +319,11 @@ public:
         sync->stop(); generation = revision; queue.clear(); hosts.clear(); store->close();
         pending = false; changedFiles->stop(); container.clear(); primaryClaim.clear();
         hostAccess = directHost; indexDirty = true; indexRefresh.invalidate();
+#ifdef Q_OS_WIN
+        watchAge.invalidate(); watchesDirty = true; contentWatched = false; requestDirectory.clear();
+        pollBinding = {};
+        resumePolling();
+#endif
         namespaceSnapshot = {};
         const auto paths = watcher->directories() + watcher->files(); if (!paths.isEmpty()) watcher->removePaths(paths);
         const auto shared = cancellation;
@@ -293,22 +364,24 @@ public:
         values.removeDuplicates(); values.sort();
         if (hosts == values && expectedHost == accountHost && expectedContainer == accountContainer) return;
         expectedHost = accountHost; expectedContainer = accountContainer;
+        resumePolling();
         sync->setExpectedHost(accountHost, accountContainer);
         sync->stop(); hosts = values; queue.clear(); tick();
     }
     void tick() {
         if (!store || !store->isOpen() || cancellation->load() != generation) return;
         if (hostAccess) return;
-        if (!pinPrimary()) { emit status(generation, true, false, "primary_host_unavailable"); return; }
+        if (!pinPrimary()) { resumePolling(); emit status(generation, true, false, "primary_host_unavailable"); return; }
         if (sync->busy()) { pending = true; return; }
         pending = false;
         if (hosts.isEmpty()) {
             const auto binding = store->binding();
             if (!store->errorString().isEmpty()) {
+                resumePolling();
                 emit status(generation, true, false, store->errorString());
                 return;
             }
-            if (!binding.isEmpty() && !binding.value("complete").toBool()) return;
+            if (!binding.isEmpty() && !binding.value("complete").toBool()) { resumePolling(); return; }
             // The host commits local changes even with every network offline.
             // Mirrors only stage proposals here and never become authorities.
             // The authority's long model reads have their own connection/thread.
@@ -320,7 +393,8 @@ public:
             } else {
                 ok = store->scan() && store->publishStorageMap(); refreshWatches();
             }
-            if (ok) publishNamespace();
+            const bool unchanged = ok && publishNamespace();
+            schedulePoll(unchanged);
             emit status(generation, true, false, ok ? QString() : store->errorString());
         }
         queue = hosts; next();
@@ -332,6 +406,23 @@ public:
     }
     void refreshWatches() {
         if (container.isEmpty()) return;
+#ifdef Q_OS_WIN
+        if (policy == Synchronizer::ContentPolicy::DesktopReplica) {
+            // The first published storage map creates requests/. Do not watch
+            // the surrounding journal, whose own writes would wake every round.
+            if (requestDirectory.isEmpty()) {
+                const auto control = QDir(container).filePath(QStringLiteral(".society-sync"));
+                const QFileInfo parent(control);
+                const auto path = QDir(control).filePath(QStringLiteral("requests"));
+                const QFileInfo info(path);
+                if (parent.isDir() && !parent.isSymLink() && !parent.isJunction()
+                    && info.isDir() && !info.isSymLink() && !info.isJunction() && info.canonicalFilePath() == path
+                    && (watcher->directories().contains(path) || watcher->addPath(path)))
+                    requestDirectory = path;
+            }
+            if (!detail::watchDiscoveryDue(watchesDirty, watchAge.isValid() ? watchAge.elapsed() : -1)) return;
+        }
+#endif
         std::vector<std::filesystem::path> roots;
         for (const auto section : iiSocietyContainer::allStoreSections()) {
             const auto path = QDir(container).filePath(iiSocietyContainer::storeSectionName(section));
@@ -352,15 +443,25 @@ public:
         QSet<QString> wanted;
         for (const auto &path : discovered.paths) {
 #ifdef Q_OS_WIN
-            wanted.insert(QString::fromStdWString(path.native()));
+            wanted.insert(QDir::fromNativeSeparators(QString::fromStdWString(path.native())));
 #else
             wanted.insert(QFile::decodeName(path.c_str()));
 #endif
         }
+#ifdef Q_OS_WIN
+        if (!requestDirectory.isEmpty()) wanted.insert(requestDirectory);
+        watchAge.start();
+        watchesDirty = false;
+#endif
         const auto paths = watcher->directories() + watcher->files(); const QSet<QString> existing(paths.begin(), paths.end());
         const auto removed = existing - wanted, added = wanted - existing;
         if (!removed.isEmpty()) watcher->removePaths(removed.values());
-        if (!added.isEmpty()) watcher->addPaths(added.values());
+        const auto rejected = added.isEmpty() ? QStringList{} : watcher->addPaths(added.values());
+#ifdef Q_OS_WIN
+        contentWatched = !discovered.paths.empty() && rejected.isEmpty();
+#else
+        (void)rejected;
+#endif
     }
 signals:
     void namespaceChanged(quint64 generation, QJsonObject state);
@@ -672,12 +773,21 @@ void Controller::synchronizeNow() {
     if (d->shutdown) return;
     const auto revision = d->cancellation->load();
     QMetaObject::invokeMethod(d->worker, [w = d->worker, revision] {
-        if (w->generation == revision) { w->indexDirty = true; w->tick(); }
+        if (w->generation == revision) { w->resumePolling(); w->indexDirty = true; w->tick(); }
     });
 }
 void Controller::setContentPolicy(Synchronizer::ContentPolicy policy) {
     if (d->shutdown) return;
     QMetaObject::invokeMethod(d->worker, [w = d->worker, policy] {
+        w->resumePolling();
+#ifdef Q_OS_WIN
+        if (w->policy != policy) {
+            if (w->watcher && !w->requestDirectory.isEmpty()) w->watcher->removePath(w->requestDirectory);
+            w->requestDirectory.clear();
+            w->contentWatched = false;
+            w->watchesDirty = true;
+        }
+#endif
         w->policy = policy;
         if (w->sync) { w->sync->stop(); w->sync->setContentPolicy(policy); w->tick(); }
     });

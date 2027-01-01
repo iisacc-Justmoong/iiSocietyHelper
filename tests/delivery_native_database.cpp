@@ -58,6 +58,75 @@ static void roundTrip() {
     CTEST_COMPARE(rows.size(), 1);
     CTEST_COMPARE(rows[0].toMap().value("id").toString(), second);
 }
+#ifdef Q_OS_WIN
+static void deliveryHintsAreScopedAndFollowCommits() {
+    QTemporaryDir root(society_test::root(QString::fromUtf8(HELPER_TEST_DIRECTORY)) + "/native-wake-XXXXXX");
+    CTEST_CHECK(root.isValid());
+    DeliveryStore sender, daemon, reader, unrelated;
+    CTEST_CHECK(sender.open(root.path()) && daemon.open(root.path()) && reader.open(root.path()));
+    CTEST_CHECK(unrelated.open(root.filePath("other")));
+    // Arm before reading. New and reopened connections must always catch up.
+    CTEST_CHECK(daemon.takeOutboxChangeHint() && reader.takeInboxChangeHint());
+    CTEST_CHECK(unrelated.takeOutboxChangeHint() && unrelated.takeInboxChangeHint());
+    CTEST_CHECK(!daemon.takeOutboxChangeHint() && !reader.takeInboxChangeHint());
+    CTEST_CHECK(daemon.setDaemonSnapshot({{"heartbeat", 1}}));
+    CTEST_COMPARE(daemon.receivePending(), 0);
+    CTEST_CHECK(!daemon.takeOutboxChangeHint() && !reader.takeInboxChangeHint());
+    CTEST_CHECK(sender.enqueue(peer(), "", {}).isEmpty());
+    CTEST_CHECK(!daemon.takeOutboxChangeHint());
+    const auto id = sender.enqueue(peer(), "fixture.wake", {});
+    CTEST_CHECK(!id.isEmpty());
+    CTEST_CHECK(daemon.takeOutboxChangeHint() && !daemon.takeOutboxChangeHint());
+    CTEST_CHECK(!reader.takeInboxChangeHint());
+    CTEST_COMPARE(daemon.receivePending(), 1);
+    CTEST_CHECK(reader.takeInboxChangeHint() && !reader.takeInboxChangeHint());
+    CTEST_CHECK(!unrelated.takeOutboxChangeHint() && !unrelated.takeInboxChangeHint());
+    const auto page = reader.readInboxPage(0);
+    CTEST_CHECK(reader.errorString().isEmpty());
+    CTEST_COMPARE(page.messages.size(), 1);
+    CTEST_COMPARE(page.messages.front().toMap().value("id").toString(), id);
+    CTEST_COMPARE(page.snapshot.value("heartbeat").toInt(), 1);
+    CTEST_CHECK(reader.acknowledge("fixture", 1));
+    CTEST_CHECK(!daemon.takeOutboxChangeHint() && !reader.takeInboxChangeHint());
+    reader.close();
+    CTEST_CHECK(reader.takeInboxChangeHint());
+    CTEST_CHECK(reader.open(root.path()) && reader.takeInboxChangeHint());
+    CTEST_CHECK(!reader.takeInboxChangeHint());
+    CTEST_COMPARE(reader.readInboxPage(1).messages.size(), 0);
+}
+#endif
+static void emptyQueueDoesNotAcquireTheWalWriter() {
+    QTemporaryDir root(society_test::root(QString::fromUtf8(HELPER_TEST_DIRECTORY)) + "/native-idle-XXXXXX");
+    DeliveryStore store;
+    CTEST_CHECK(root.isValid() && store.open(root.path()));
+    auto other = sql::Database::open(databasePath(root));
+    CTEST_CHECK(other);
+    auto writer = sql::Transaction::begin(*other);
+    CTEST_CHECK(writer);
+    CTEST_COMPARE(store.receivePending(), 0);
+    CTEST_CHECK(store.errorString().isEmpty());
+    CTEST_CHECK(writer->rollback());
+    CTEST_CHECK(!store.enqueue(peer(), "fixture.after-idle", {}).isEmpty());
+    CTEST_COMPARE(store.receivePending(), 1);
+    CTEST_COMPARE(store.receivePending(), 0);
+}
+static void failedSnapshotCannotPublishAPartialPage() {
+    QTemporaryDir root(society_test::root(QString::fromUtf8(HELPER_TEST_DIRECTORY)) + "/native-page-XXXXXX");
+    DeliveryStore reader;
+    CTEST_CHECK(root.isValid() && reader.open(root.path()));
+    CTEST_CHECK(!reader.enqueue(peer(), "fixture.page", {}).isEmpty());
+    CTEST_COMPARE(reader.receivePending(), 1);
+    auto native = sql::Database::open(databasePath(root));
+    CTEST_CHECK(native && native->execute("ALTER TABLE daemon_state RENAME TO unavailable_state"));
+    const auto failed = reader.readInboxPage(0);
+    CTEST_CHECK(!reader.errorString().isEmpty());
+    CTEST_CHECK(failed.messages.isEmpty() && failed.snapshot.isEmpty());
+    CTEST_CHECK(native->execute("ALTER TABLE unavailable_state RENAME TO daemon_state"));
+    CTEST_COMPARE(reader.readInboxPage(0).messages.size(), 1);
+    CTEST_CHECK(reader.errorString().isEmpty());
+    CTEST_CHECK(reader.readInboxPage(-1).messages.isEmpty() && !reader.errorString().isEmpty());
+    CTEST_CHECK(reader.readInboxPage(0, 257).messages.isEmpty() && !reader.errorString().isEmpty());
+}
 static void failedBatchRollsBack() {
     QTemporaryDir root(society_test::root(QString::fromUtf8(HELPER_TEST_DIRECTORY)) + "/native-rollback-XXXXXX");
     CTEST_CHECK(root.isValid());
@@ -69,12 +138,21 @@ static void failedBatchRollsBack() {
     auto native = sql::Database::open(databasePath(root));
     CTEST_CHECK(native);
     CTEST_CHECK(native->execute("CREATE TRIGGER fail_receipt BEFORE INSERT ON inbox WHEN NEW.topic='fixture.fail' BEGIN SELECT RAISE(ABORT, 'fixture failure'); END"));
+#ifdef Q_OS_WIN
+    CTEST_CHECK(store.takeInboxChangeHint());
+#endif
     CTEST_COMPARE(store.receivePending(), -1);
     CTEST_CHECK(!store.errorString().isEmpty());
+#ifdef Q_OS_WIN
+    CTEST_CHECK(!store.takeInboxChangeHint());
+#endif
     CTEST_COMPARE(store.pendingCount(), 2);
     CTEST_CHECK(store.readAfter(0).isEmpty());
     CTEST_CHECK(native->execute("DROP TRIGGER fail_receipt"));
     CTEST_COMPARE(store.receivePending(), 2);
+#ifdef Q_OS_WIN
+    CTEST_CHECK(store.takeInboxChangeHint());
+#endif
     CTEST_COMPARE(store.pendingCount(), 0);
     CTEST_COMPARE(store.readAfter(0).size(), 2);
 }
@@ -136,6 +214,11 @@ int main(int argc, char** argv) {
     QCoreApplication app(argc, argv);
     helper_ctest::CTestRunner runner(argc == 2 ? argv[1] : "");
     runner.run("roundTrip", roundTrip);
+    runner.run("emptyQueueDoesNotAcquireTheWalWriter", emptyQueueDoesNotAcquireTheWalWriter);
+    runner.run("failedSnapshotCannotPublishAPartialPage", failedSnapshotCannotPublishAPartialPage);
+#ifdef Q_OS_WIN
+    runner.run("deliveryHintsAreScopedAndFollowCommits", deliveryHintsAreScopedAndFollowCommits);
+#endif
     runner.run("failedBatchRollsBack", failedBatchRollsBack);
     runner.run("rejectsFutureSchema", rejectsFutureSchema);
     runner.run("rejectsRedirectedDatabase", rejectsRedirectedDatabase);

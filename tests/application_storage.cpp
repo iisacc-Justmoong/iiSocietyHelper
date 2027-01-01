@@ -5,6 +5,7 @@
 #include "TestWorkspace.h"
 #include <iiSocietyHelper.h>
 #include <ApplicationStorage.h>
+#include <SharedStorage.h>
 #include <iiSocietyHelper/Sync/Controller.h>
 #include <LanPeer.h>
 #include <QDir>
@@ -13,6 +14,7 @@
 #include <QScopeGuard>
 #include <QTemporaryDir>
 #include <QJsonArray>
+#include <filesystem>
 
 class ApplicationStorageTests final : public QObject {
 public:
@@ -53,10 +55,28 @@ public:
         const auto original = group.filePath("generated-original.png"); CTEST_CHECK(image.save(original));
         const auto published = files.publishGeneratedImage(original, "generated.png"); CTEST_CHECK_MESSAGE(!published.isEmpty(), qPrintable(files.errorString()));
         const auto alias = files.alias("generation-history", "generated.png"); CTEST_CHECK(alias.value("available").toBool());
-        const auto journal = files.fileJournal(); CTEST_CHECK(!journal.isEmpty());
+        // A new PNG has directory-owned revisions. Publishing or re-reading it
+        // must not create a legacy payload store or a second metadata revision.
+        const auto payloads = iiSocietyContainer::FileRepository::packagePath(
+            std::filesystem::path(root.toStdU16String())) / "objects.sqlite3";
+        const auto imageId = [&] {
+            return files.fileInformation("generation-history", "generated.png")
+                .value("managed").toMap().value("resource").toMap().value("id").toString();
+        };
+        const auto originalId = imageId();
+        CTEST_CHECK_MESSAGE(!originalId.isEmpty(), qPrintable(files.errorString()));
+        const auto history = files.fileMetadataHistory("generation-history", "generated.png");
+        CTEST_CHECK_MESSAGE(!history.isEmpty(), qPrintable(files.errorString()));
+        CTEST_CHECK(history.last().toMap().value("revision").toULongLong() > 0);
+        CTEST_CHECK(!std::filesystem::exists(payloads));
+        CTEST_CHECK(files.synchronize());
+        CTEST_COMPARE(files.fileMetadataHistory("generation-history", "generated.png"), history);
         CTEST_CHECK_MESSAGE(iiSocietyContainer::ApplicationStorage::adoptInGroup(group.path(), &error), qPrintable(error));
         CTEST_CHECK(files.refresh()); CTEST_COMPARE(files.rootPath(), root); CTEST_COMPARE(files.containerId(), identifier);
-        CTEST_COMPARE(files.fileJournal(), journal); CTEST_COMPARE(files.models().first().id, models.first().id);
+        CTEST_COMPARE(imageId(), originalId);
+        CTEST_COMPARE(files.fileMetadataHistory("generation-history", "generated.png"), history);
+        CTEST_CHECK(!std::filesystem::exists(payloads));
+        CTEST_COMPARE(files.models().first().id, models.first().id);
         QFile after(published); CTEST_CHECK(after.open(QIODevice::ReadOnly)); QFile before(original); CTEST_CHECK(before.open(QIODevice::ReadOnly));
         CTEST_COMPARE(after.readAll(), before.readAll()); CTEST_CHECK(!QFileInfo::exists(group.filePath("Society.societycontainer")));
     }

@@ -61,7 +61,7 @@ WatchPaths collectWatchPaths(const std::vector<std::filesystem::path> &roots,
                && result.visitedEntries < inspectionLimit) {
             if (cancelled()) { result.cancelled = true; return result; }
             ++result.visitedEntries;
-            if (!providerIndexControlName(entry->path().filename())) {
+            if (!providerIndexControlName(entry->path().filename()) && !transientPreviewPath(entry->path())) {
                 std::error_code statusError;
                 const auto status = entry->symlink_status(statusError);
                 if (!statusError && !reparse(entry->path()) && (fs::is_directory(status) || fs::is_regular_file(status)))

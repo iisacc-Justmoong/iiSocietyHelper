@@ -6,11 +6,13 @@ ROOT = Path(__file__).resolve().parents[1]
 CASES = (
     "asynchronousLifecycleKeepsOwnerResponsive",
     "asynchronousStartCanBeStoppedBeforeIoCompletes",
+    "cancellationAfterCommitCannotInstallThePreparedStore",
     "asynchronousStopPreservesSynchronousDeliveryAndAllowsRestart",
     "helperCanDeferStorageDiscovery",
     "transientUnreadableRecordDoesNotWithdrawAnObservedPeer",
     "presenceSurvivesAnOpenProviderReadSnapshot",
     "presenceResponsiveness",
+    "watcherDoesNotEchoHeartbeatPublication",
     "stoppedWorkCannotRepublishIntoTheNextSession",
     "mutualDiscoveryAndDistinctInstances",
     "staleAndMalformedRecordsNeverBecomePeers",

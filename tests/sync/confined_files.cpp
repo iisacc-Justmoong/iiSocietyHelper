@@ -12,6 +12,11 @@
 #include <QScopeGuard>
 #include <cstdio>
 #include <filesystem>
+#ifdef Q_OS_WIN
+#include <qt_windows.h>
+#include <winioctl.h>
+#include <io.h>
+#endif
 
 using iiSocietyHelper::Sync::detail::ConfinedFiles;
 using iiSocietyHelper::Sync::detail::FileState;
@@ -37,9 +42,21 @@ public:
         FileState named; CTEST_CHECK(files.state("Files/original.txt", &named));
         CTEST_COMPARE(installed.kind, QString("file")); CTEST_COMPARE(installed.stamp, named.stamp);
         CTEST_CHECK(!installed.identity.isEmpty()); CTEST_COMPARE(installed.identity, named.identity);
+        CTEST_CHECK(!installed.catalogIdentity().isEmpty());
+        CTEST_COMPARE(installed.catalogIdentity(), named.catalogIdentity());
+#ifdef Q_OS_WIN
+        // The catalog uses the serial and high/low index from the same
+        // handle. Do not replace the journal's full FILE_ID_INFO with it.
+        CTEST_CHECK(installed.catalogIdentity().count(':') == 2);
+        CTEST_CHECK(installed.identity.count(':') == 1);
+        CTEST_CHECK(installed.identity.section(':', 1).size() == 32);
+#else
+        CTEST_COMPARE(installed.catalogIdentity(), installed.identity);
+#endif
         CTEST_CHECK(QFile::rename(dir.filePath("Files/original.txt"), dir.filePath("Files/held.txt")));
         CTEST_CHECK(files.append("Files/original.txt", 0, "new bytes")); CTEST_CHECK(files.state("Files/original.txt", &named));
         CTEST_CHECK(named.stamp != installed.stamp); CTEST_CHECK(named.identity != installed.identity);
+        CTEST_CHECK(named.catalogIdentity() != installed.catalogIdentity());
         CTEST_COMPARE(files.read("Files/held.txt", 0, 100), QByteArray("new bytes"));
     }
     void previewPublicationPreservesPinnedStamp() {
@@ -432,6 +449,75 @@ public:
     }
 #endif
 #ifdef Q_OS_WIN
+    void windowsSparseModelCrossesFourGiB() {
+        QTemporaryDir dir(society_test::root(QString::fromUtf8(SYNC_TEST_DIRECTORY)) + "/large-hash-XXXXXX");
+        CTEST_CHECK(dir.isValid());
+        ConfinedFiles files; CTEST_CHECK(files.open(dir.path()));
+        const auto file = QStringLiteral("large.part");
+        QFile part(dir.filePath(file));
+        CTEST_CHECK(part.open(QIODevice::WriteOnly));
+        DWORD returned = 0;
+        const auto handle = reinterpret_cast<HANDLE>(_get_osfhandle(part.handle()));
+        if (!DeviceIoControl(handle, FSCTL_SET_SPARSE, nullptr, 0, nullptr, 0, &returned, nullptr)) {
+            const auto e = GetLastError();
+            if (e == ERROR_INVALID_FUNCTION || e == ERROR_NOT_SUPPORTED)
+                helper_ctest::skip("This volume does not support sparse files");
+            CTEST_CHECK_MESSAGE(false, "Failed to mark synthetic model sparse");
+        }
+        constexpr qint64 boundary = 1LL << 32;
+        CTEST_CHECK(part.seek(boundary));
+        CTEST_COMPARE(part.write("win64", 5), qint64(5));
+        part.close();
+        FileState before; CTEST_CHECK(files.state(file, &before));
+        CTEST_COMPARE(before.size, boundary + 5);
+        qint64 last = -1;
+        bool monotone = true;
+        files.hashProgress = [&](const QString &name, qint64 done, qint64 total) {
+            monotone = monotone && name == file && done >= 0 && done > last && done <= total && total == before.size;
+            last = done;
+        };
+        // SHA-256 of 2^32 zero bytes and the five ASCII bytes "win64".
+        CTEST_COMPARE(files.hash(file, before.stamp),
+                      QStringLiteral("d0c4bb52aa81b765a35ed3b9c2a41c9b1f1387a2e13f5295fbf05ef4f2d9bd61"));
+        CTEST_CHECK(monotone); CTEST_COMPARE(last, before.size);
+        CTEST_CHECK(part.open(QIODevice::Append));
+        CTEST_COMPARE(part.write("!", 1), qint64(1)); part.close();
+        CTEST_CHECK(files.hash(file, before.stamp).isEmpty());
+        CTEST_COMPARE(files.error, QStringLiteral("file_changed"));
+    }
+    void windowsScopedRootRejectsReplacementAndExpires() {
+        QTemporaryDir dir(society_test::root(QString::fromUtf8(SYNC_TEST_DIRECTORY)) + "/pin-XXXXXX");
+        const auto root = dir.filePath("active");
+        const auto moved = dir.filePath("retired");
+        CTEST_CHECK(QDir().mkdir(root));
+        ConfinedFiles files;
+        CTEST_CHECK(files.open(root));
+        CTEST_CHECK(files.append("first", 0, "bytes"));
+        {
+            const auto outer = files.pinRoot();
+            CTEST_CHECK(outer);
+            const auto nested = files.pinRoot();
+            CTEST_CHECK(outer == nested);
+            CTEST_CHECK(!QDir().rename(root, moved));
+            CTEST_CHECK(!files.open(dir.path()));
+            bool listed = false;
+            CTEST_CHECK(files.list({}, &listed).contains("first") && listed);
+            CTEST_CHECK(files.preserve("first", "second"));
+            const auto again = files.list({}, &listed);
+            CTEST_CHECK(listed && again.contains("first") && again.contains("second"));
+            CTEST_CHECK(files.exactPath("first") && files.exactPath("second"));
+            CTEST_COMPARE(files.read("second", 0, 5), QByteArray("bytes"));
+            files.cancelled = [] { return true; };
+            CTEST_CHECK(!files.pinRoot() && !files.intact());
+            files.cancelled = {};
+            CTEST_CHECK(files.intact());
+        }
+        CTEST_CHECK(QDir().rename(root, moved));
+        CTEST_CHECK(QDir().mkdir(root));
+        CTEST_CHECK(!files.pinRoot() && !files.intact());
+        CTEST_CHECK(!files.append("first", 0, "wrong"));
+        CTEST_CHECK(!QFileInfo::exists(root + "/first"));
+    }
     void windowsAliasesAndOpenWritersFailClosed() {
         QTemporaryDir dir((society_test::root(QString::fromUtf8(SYNC_TEST_DIRECTORY)) + QStringLiteral("/files-win-XXXXXX"))); ConfinedFiles files;
         CTEST_CHECK(files.open(dir.path())); CTEST_CHECK(files.mkdir("Files"));
@@ -483,6 +569,8 @@ int main(int argc, char** argv)
     runner.run("recoveryMoveDoesNotOverwriteALateDestination", [&] { tests.recoveryMoveDoesNotOverwriteALateDestination(); });
 #endif
 #ifdef Q_OS_WIN
+    runner.run("windowsSparseModelCrossesFourGiB", [&] { tests.windowsSparseModelCrossesFourGiB(); });
+    runner.run("windowsScopedRootRejectsReplacementAndExpires", [&] { tests.windowsScopedRootRejectsReplacementAndExpires(); });
     runner.run("windowsAliasesAndOpenWritersFailClosed", [&] { tests.windowsAliasesAndOpenWritersFailClosed(); });
 #endif
     return runner.result();

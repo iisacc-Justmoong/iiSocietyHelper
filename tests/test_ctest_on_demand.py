@@ -6,6 +6,8 @@ ROOT = Path(__file__).resolve().parents[1]
 CASES = (
     "targetedTransferCannotPublishAfterTheMirroredVersionChanges",
     "validatedHostDoesNotWaitForPendingUploads",
+    "desktopSharesBeforeBulkAndFetchesSelectedWeights",
+    "changedLocalFileRollsBackMetadataGroup",
     "firstConnectionDoesNotWaitForThePhotoLibrary",
     "metadataIsVisibleWhileAnUnrelatedConflictWaitsForBytes",
     "selectedDownloadFinishesBeforeUnrelatedConflictReconciliation",
@@ -14,6 +16,7 @@ CASES = (
     "cancellationDuringTransferLeavesNoPublishedOriginal",
     "previewsAndCancellationDoNotFetchOriginals",
     "metadataThenSelectedModelAndGeneratedUpload",
+    "completionRequiresSelectedLocalVersion",
     "staleRequestAndRemoteDeletion",
 )
 

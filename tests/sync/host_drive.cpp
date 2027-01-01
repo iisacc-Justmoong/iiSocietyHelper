@@ -12,6 +12,7 @@
 #include <QImage>
 #include <QJsonDocument>
 #include <QFile>
+#include <QFileInfo>
 #include <QJsonArray>
 #include <QSet>
 #include <QLockFile>
@@ -257,6 +258,15 @@ public:
             put(root.filePath("Files/" + (i < 127 ? privateUse : emoji) + QString("item-%1").arg(i, 3, 10, QChar('0'))), "a");
         Replica host; CTEST_CHECK(host.open(root.path(), scope)); CTEST_CHECK(host.scan());
         const auto call = [&](QJsonObject data) { data.insert("container", drive->identifier()); return host.handle("phone", data, false); };
+#ifdef Q_OS_WIN
+        // Catalog times belong to the scanned files. An entry changed
+        // after that scan must not acquire the new file's timestamp.
+        iiFileProvider::native::Presentation::cancelPending(std::filesystem::path(root.path().toStdU16String()));
+        const QString stable = privateUse + "item-000", changed = privateUse + "item-001";
+        const auto exactTime = QFileInfo(root.filePath("Files/" + stable)).lastModified().toMSecsSinceEpoch();
+        put(root.filePath("Files/" + changed), "changed after the scan");
+        bool exactSeen = false, staleOmitted = false;
+#endif
         auto page = call({{"action", "drive.catalog"}}); CTEST_CHECK(page.value("ok").toBool());
         CTEST_COMPARE(page.value("entries").toArray().size(), 128);
         QSet<QString> catalogPaths;
@@ -266,6 +276,12 @@ public:
         bool sawModified = false;
         for (const auto &value : page.value("entries").toArray()) {
             const auto entry = value.toObject();
+#ifdef Q_OS_WIN
+            if (entry.value("path").toString() == "files/" + stable)
+                exactSeen = entry.value("modified").toString() == QString::number(exactTime);
+            if (entry.value("path").toString() == "files/" + changed)
+                staleOmitted = !entry.contains("modified");
+#endif
             // Catalog metadata is omitted when the live file no longer
             // matches the scan. Check timestamps on the still-current entries.
             if (entry.contains("modified")) {
@@ -277,6 +293,10 @@ public:
             }
         }
         CTEST_CHECK(sawModified);
+#ifdef Q_OS_WIN
+        CTEST_CHECK(exactSeen);
+        CTEST_CHECK(staleOmitted);
+#endif
         // The wire catalog uses UTF-8 binary order, which differs from UTF-16
         // string order across supplementary characters and private-use names.
         CTEST_CHECK(page.value("entries").toArray().first().toObject().value("path").toString().startsWith("files/" + privateUse));

@@ -665,7 +665,8 @@ install(FILES src/Client/resident_client.py src/Files/container_tree.py DESTINAT
 install(FILES ${_helper_root_headers} DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/iiSocietyHelper)
 install(DIRECTORY src/Sync src/Monitoring src/Generation DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/iiSocietyHelper FILES_MATCHING PATTERN "*.h"
     PATTERN "ConfinedFiles.h" EXCLUDE PATTERN "NamespaceJournal.h" EXCLUDE
-    PATTERN "WatchPaths.h" EXCLUDE PATTERN "FilePresentation_p.h" EXCLUDE PATTERN "NativeControlPaths_p.h" EXCLUDE)
+    PATTERN "WatchPaths.h" EXCLUDE PATTERN "IdleSchedule_p.h" EXCLUDE
+    PATTERN "FilePresentation_p.h" EXCLUDE PATTERN "NativeControlPaths_p.h" EXCLUDE)
 install(EXPORT iiSocietyHelperTargets NAMESPACE iiSocietyHelper:: DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/iiSocietyHelper)
 include(cmake/Package.cmake)
 

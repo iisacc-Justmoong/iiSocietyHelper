@@ -8,6 +8,7 @@
 #include <QFile>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QLocale>
 #include <QProcess>
 #include <QQmlContext>
 #include <QQmlEngine>
@@ -242,6 +243,10 @@ public:
         CTEST_CHECK(!folder.children.contains(".secret"));
         CTEST_CHECK(!tree.sections.value("files").children.contains("redirect"));
         CTEST_COMPARE(folder.children.value("item.txt").alias, files.container()->alias("files/a/item.txt"));
+        const auto sizeLabel = [](qint64 size) { return QStringLiteral("TXT · ") + QLocale().formattedDataSize(size); };
+        CTEST_COMPARE(folder.children.value("item.txt").alias.value("metadata1").toString(), sizeLabel(5));
+        CTEST_COMPARE(tree.sections.value("photos").children.value("item.txt").alias.value("metadata1").toString(), sizeLabel(5));
+        CTEST_COMPARE(files.container()->alias("published/item.txt").value("metadata1").toString(), sizeLabel(9));
         CTEST_COMPARE(tree.sections.value("photos").children.value("item.txt").alias.value("size").toLongLong(), 5);
         CTEST_COMPARE(tree.sections.value("published").children.value("item.txt").alias.value("size").toLongLong(), 9);
         CTEST_CHECK(tree.sections.value("generation-history").children.contains("frame.png"));
@@ -663,7 +668,7 @@ public:
             peer.start(QStringLiteral(HELPER_FILESYSTEM_PEER), {mode});
             CTEST_CHECK(peer.waitForStarted());
             CTEST_CHECK(peer.waitForFinished(10000));
-            CTEST_COMPARE(peer.exitStatus(), QProcess::NormalExit);
+            CTEST_CHECK_MESSAGE(peer.exitStatus() == QProcess::NormalExit, peer.readAllStandardError().constData());
             CTEST_CHECK_MESSAGE(peer.exitCode() == 0, peer.readAllStandardError().constData());
             const auto result = QJsonDocument::fromJson(peer.readAllStandardOutput()).object();
             CTEST_COMPARE(result.value("containerId").toString(), storage->containerId());

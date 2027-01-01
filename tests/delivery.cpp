@@ -11,9 +11,12 @@
 #include <QUuid>
 #include <SocietyDrive.h>
 #include <QDir>
+#include <QFile>
 #include <iiFileProviderDevice.h>
 #include <QElapsedTimer>
+#include <chrono>
 #include <iostream>
+#include <thread>
 
 using namespace iiSocietyHelper;
 
@@ -37,6 +40,30 @@ public:
         qInfo() << "ready_delivery_open_ms=" << timer.elapsed();
         CTEST_COMPARE(reader.daemonSnapshot(), marker);
         CTEST_COMPARE(reader.pendingCount(), 0);
+        reader.close();
+
+        // The owner can finish its schema transaction before releasing the lease.
+        // A second opener that saw no database must recognize that commit too.
+        QTemporaryDir other(root.filePath("starting-XXXXXX"));
+        CTEST_CHECK(other.isValid());
+        CTEST_CHECK(QDir().mkpath(other.filePath("delivery")));
+        iiFileProvider::LockFile owner(other.filePath("delivery/initialization.lock"));
+        owner.setStaleLockTime(0);
+        CTEST_CHECK(owner.tryLock(0));
+        const auto staged = other.filePath("prepared.sqlite");
+        const auto published = other.filePath("delivery/delivery.sqlite");
+        CTEST_CHECK(QFile::copy(root.filePath("delivery/delivery.sqlite"), staged));
+        bool committed = false;
+        std::jthread publisher([&] {
+            std::this_thread::sleep_for(std::chrono::milliseconds(500));
+            committed = QFile::rename(staged, published);
+        });
+        const bool opened = reader.open(other.path(), &error);
+        publisher.join();
+        CTEST_CHECK(committed);
+        CTEST_CHECK_MESSAGE(opened, qPrintable(error));
+        CTEST_COMPARE(reader.daemonSnapshot(), marker);
+        reader.close();
     }
     void legacySqliteAndNativeDeliveryRemainInteroperable()
     {
@@ -144,7 +171,8 @@ public:
         CTEST_CHECK(iiSocietyContainer::SocietyDrive::create(package));
         const auto runtime = package + "/.society-runtime";
         const auto privateDirectory = runtime + "/helpers/missing-tail";
-        DeliveryStore valid; CTEST_CHECK(valid.open(privateDirectory)); valid.close();
+        DeliveryStore valid; CTEST_CHECK(valid.open(privateDirectory));
+        CTEST_CHECK(valid.readInboxPage(0).messages.isEmpty() && valid.errorString().isEmpty());
         DeliveryStore escaped; CTEST_CHECK(!escaped.open(runtime + "/../Files/outside"));
 #if defined(Q_OS_UNIX)
         CTEST_CHECK(QFile::link(outside, runtime + "/redirect"));
@@ -157,6 +185,8 @@ public:
         QFile manifest(package + "/.society-drive.json");
         CTEST_CHECK(manifest.open(QIODevice::WriteOnly | QIODevice::Truncate));
         CTEST_CHECK(manifest.write("invalid") == 7); manifest.close();
+        CTEST_CHECK(valid.readInboxPage(0).messages.isEmpty() && !valid.errorString().isEmpty());
+        CTEST_COMPARE(valid.receivePending(), -1);
         DeliveryStore damaged; CTEST_CHECK(!damaged.open(privateDirectory));
     }
     void queueSurvivesSenderAndReceiverRestarts()

@@ -5,6 +5,7 @@
 #include "DeliveryStore.h"
 #include "LocalDirectory.h"
 #include "PresenceWorker_p.h"
+#include "PresenceSchedule_p.h"
 #include "../Files/CallbackGate_p.h"
 
 #include <QCoreApplication>
@@ -63,11 +64,9 @@ struct Record {
     quint64 sequence = 0;
 };
 
-bool readRecord(const QFileInfo &info, Record *result)
+bool readRecord(const QFileInfo &info, const QString &instance, Record *result)
 {
     if (!info.isFile() || info.isSymLink() || info.size() > maximumRecordBytes) return false;
-    const auto instance = info.completeBaseName();
-    if (QUuid(instance).isNull() || QUuid(instance).toString(QUuid::WithoutBraces) != instance) return false;
     QByteArray bytes;
     try {
         iiFileProvider::native::ReadFile file(std::filesystem::path(info.absoluteFilePath().toStdU16String()));
@@ -133,6 +132,9 @@ struct AsyncStartTicket {
     std::mutex mutex;
     std::condition_variable changed;
     bool cancelled = false, accepted = false, finished = false;
+    // The startup worker has exclusive access until the owner accepts.
+    // A cancelled or rejected ticket retires its own connection.
+    DeliveryStore delivery;
 };
 
 struct AsyncStartResult {
@@ -199,12 +201,12 @@ PresenceResult inspectPresence(const QString &root, const Peer &local, quint64 s
             iiFileProvider::Directory::Name);
         for (const auto &entry : entries) {
             const auto instance = entry.completeBaseName();
-            if (!QUuid(instance).isNull() && QUuid(instance).toString(QUuid::WithoutBraces) == instance
-                && instance != local.instanceId)
-                result.presentRecords.insert(instance);
+            if (instance == local.instanceId) continue;
+            const QUuid id(instance);
+            if (id.isNull() || id.toString(QUuid::WithoutBraces) != instance) continue;
+            result.presentRecords.insert(instance);
             Record record;
-            if (readRecord(entry, &record) && record.peer.instanceId != local.instanceId)
-                result.records.append(std::move(record));
+            if (readRecord(entry, instance, &record)) result.records.append(std::move(record));
         }
     }
     return result;
@@ -230,7 +232,12 @@ public:
         QObject::connect(timer, &QTimer::timeout, owner, [this] {
             requestCycle(true);
         });
-        QObject::connect(watcher, &QFileSystemWatcher::directoryChanged, owner, [this] { requestCycle(false); });
+        QObject::connect(watcher, &QFileSystemWatcher::directoryChanged, owner, [this] {
+#ifdef Q_OS_WIN
+            if (!detail::presenceScanDue(options.heartbeatIntervalMs, clock.elapsed() - lastScan, cycleInFlight)) return;
+#endif
+            requestCycle(false);
+        });
     }
 
     struct Observation {
@@ -598,7 +605,8 @@ bool Helper::startAsync(const ApplicationInfo &application, const ObservationOpt
     const auto callbacks = d->lifecycleCallbacks;
     d->cycleCallbacks = std::make_shared<detail::CallbackGate>(this);
     d->hooks.beforeStopIo = std::move(hooks.beforeStopIo);
-    auto *worker = QThread::create([this, ticket, callbacks, application, options, hooks = std::move(hooks)] {
+    const QPointer<QThread> owner(thread());
+    auto *worker = QThread::create([this, ticket, callbacks, application, options, owner, hooks = std::move(hooks)] {
         AsyncStartResult result; result.options = options;
         try {
             if (hooks.beforeStartIo) hooks.beforeStartIo();
@@ -620,7 +628,7 @@ bool Helper::startAsync(const ApplicationInfo &application, const ObservationOpt
                             result.error = QStringLiteral("Cannot restrict the observation directory to its owner.");
                         else {
                             result.root = QFileInfo(root).canonicalFilePath();
-                            DeliveryStore delivery;
+                            auto &delivery = ticket->delivery;
                             if (!delivery.open(result.root, &error)) result.error = error;
                             else {
                                 result.local = {application, QUuid::createUuid().toString(QUuid::WithoutBraces),
@@ -631,6 +639,10 @@ bool Helper::startAsync(const ApplicationInfo &application, const ObservationOpt
                                     result.published = true; result.local.lastSeenAt = presence.publishedAt;
                                     result.startedId = delivery.enqueue(result.local, "helper.started", result.local.toVariantMap());
                                     if (result.startedId.isEmpty()) result.error = delivery.errorString();
+                                    // Closing the last WAL connection here checkpoints the
+                                    // store before startFinished and forces a reopen on send.
+                                    else if (!owner || !delivery.moveToThread(owner.data()))
+                                        result.error = QStringLiteral("Cannot transfer Society delivery storage to the application thread.");
                                 }
                             }
                         }
@@ -647,6 +659,8 @@ bool Helper::startAsync(const ApplicationInfo &application, const ObservationOpt
             {
                 std::lock_guard lock(ticket->mutex);
                 if (ticket->cancelled || d->startTicket != ticket) return;
+                if (result.error.isEmpty() && result.published)
+                    d->delivery.swap(ticket->delivery);
                 ticket->accepted = true;
             }
             ticket->changed.notify_all();
@@ -697,6 +711,7 @@ bool Helper::startAsync(const ApplicationInfo &application, const ObservationOpt
             } catch (...) { /* A failed history write cannot keep the ticket open. */ }
             (void)removePresence(result.root, result.local.instanceId);
         }
+        ticket->delivery.close();
         { std::lock_guard lock(ticket->mutex); ticket->finished = true; }
         ticket->changed.notify_all();
     });

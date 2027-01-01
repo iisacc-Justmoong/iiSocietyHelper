@@ -16,9 +16,14 @@
 #include <initializer_list>
 #include <limits>
 #include <optional>
+#include <string>
 #include <type_traits>
 #include <utility>
 #include <vector>
+#ifdef Q_OS_WIN
+#include <QCryptographicHash>
+#include <qt_windows.h>
+#endif
 
 namespace iiSocietyHelper {
 #ifdef Q_OS_IOS
@@ -73,6 +78,54 @@ void finish(sql::Statement &query) {
     if (require(query.step()) != sql::Step::done)
         throw DatabaseFailure{QStringLiteral("Unexpected row from a Society delivery update.")};
 }
+
+#ifdef Q_OS_WIN
+// One auto-reset event per canonical directory and direction. It carries
+// neither a payload nor authority. A coalesced or stolen hint is harmless:
+// the consumer still performs a bounded catch-up read on its own clock.
+class DeliveryEvent final {
+public:
+    void configure(const QString &key, const QString &queue) {
+        reset();
+        name = (QStringLiteral("Local\\iisacc.Society.delivery.v1.") + key + '.' + queue).toStdWString();
+    }
+    void reset() noexcept { listener.reset(); name.clear(); }
+    bool take() noexcept {
+        if (name.empty()) return true;
+        if (!listener) {
+            listener.reset(CreateEventW(nullptr, FALSE, FALSE, name.c_str()));
+            return true;
+        }
+        return WaitForSingleObject(listener.get(), 0) != WAIT_TIMEOUT;
+    }
+    void notify() const noexcept {
+        // No throwing work after a commit: a notification failure must never
+        // turn a durable operation into a reported failure and a duplicate.
+        if (name.empty()) return;
+        const Handle event(OpenEventW(EVENT_MODIFY_STATE, FALSE, name.c_str()));
+        if (event) SetEvent(event.get());
+    }
+private:
+    struct Close { void operator()(HANDLE value) const noexcept { CloseHandle(value); } };
+    using Handle = std::unique_ptr<void, Close>;
+    std::wstring name;
+    Handle listener;
+};
+#endif
+
+QVariantList inboxRows(sql::Database &database, qint64 sequence, int limit) {
+    auto query = statement(database, "SELECT sequence,id,sender,topic,payload,queued_at,received_at FROM inbox WHERE sequence>? ORDER BY sequence LIMIT ?", {std::int64_t(sequence), std::int64_t(limit)});
+    QVariantList result;
+    while (require(query.step()) == sql::Step::row) result.append(QVariantMap{
+        {"sequence", variant(require(query.value(0)))}, {"id", variant(require(query.value(1)))}, {"sender", map(require(query.value(2)))},
+        {"topic", variant(require(query.value(3)))}, {"payload", map(require(query.value(4)))},
+        {"queuedAt", variant(require(query.value(5)))}, {"receivedAt", variant(require(query.value(6)))}});
+    return result;
+}
+QVariantMap snapshotRow(sql::Database &database) {
+    auto query = statement(database, "SELECT snapshot FROM daemon_state WHERE id=1");
+    return require(query.step()) == sql::Step::row ? map(require(query.value(0))) : QVariantMap{};
+}
 }
 
 class DeliveryStore::Private {
@@ -80,6 +133,9 @@ public:
     std::optional<sql::Database> database;
     QPointer<QThread> owner;
     QString root;
+#ifdef Q_OS_WIN
+    DeliveryEvent outbox, inbox;
+#endif
     mutable QString error;
     bool fail(const QString &value) const { error = value; return false; }
     bool ready() const {
@@ -99,11 +155,36 @@ public:
         auto result = database->execute(source);
         return result ? true : fail(message(result.error()));
     }
+    bool canRead(qint64 sequence, int limit) const {
+        if (!ready()) return false;
+        if (sequence < 0 || limit < 1 || limit > 256)
+            return fail(QStringLiteral("Invalid Society inbox cursor or page size."));
+        return true;
+    }
 };
 
 DeliveryStore::DeliveryStore() : d(std::make_unique<Private>()) {}
 DeliveryStore::~DeliveryStore() { close(); }
-void DeliveryStore::close() { d->database.reset(); d->owner.clear(); }
+void DeliveryStore::close() {
+#ifdef Q_OS_WIN
+    d->outbox.reset();
+    d->inbox.reset();
+#endif
+    d->database.reset();
+    d->owner.clear();
+}
+bool DeliveryStore::takeOutboxChangeHint() {
+#ifdef Q_OS_WIN
+    if (d->database && d->owner == QThread::currentThread()) return d->outbox.take();
+#endif
+    return true;
+}
+bool DeliveryStore::takeInboxChangeHint() {
+#ifdef Q_OS_WIN
+    if (d->database && d->owner == QThread::currentThread()) return d->inbox.take();
+#endif
+    return true;
+}
 bool DeliveryStore::isOpen() const { return d->database.has_value(); }
 bool DeliveryStore::moveToThread(QThread *thread) {
     if (!d->database) return true;
@@ -179,22 +260,39 @@ bool DeliveryStore::open(const QString &observationDirectory, QString *error) {
     const auto configureConnection = [&] {
         if (!QFile::setPermissions(databaseName, QFileDevice::ReadOwner | QFileDevice::WriteOwner))
             return fail(QStringLiteral("Cannot restrict the Society delivery database to its owner."));
+#ifdef Q_OS_WIN
+        const auto key = QString::fromLatin1(QCryptographicHash::hash(d->root.toCaseFolded().toUtf8(), QCryptographicHash::Sha256).toHex());
+        d->outbox.configure(key, QStringLiteral("outbox"));
+        d->inbox.configure(key, QStringLiteral("inbox"));
+#endif
         return d->exec("PRAGMA synchronous=FULL") || fail(d->error);
     };
     // A committed version-one WAL store does not need the initialization lease.
-    const QFileInfo existing(databaseName);
-    if (existing.isFile() && existing.size() > 0 && openDatabase()) {
+    // Only an unready store needs the serialized creation/transition path.
+    const auto openCommitted = [&]() -> std::optional<bool> {
+        const QFileInfo existing(databaseName);
+        if (!existing.isFile() || existing.size() <= 0 || !openDatabase()) return std::nullopt;
         const int schema = schemaVersion();
         if (schema > 1) return fail(QStringLiteral("Unsupported Society delivery database schema."));
         if (schema == 1 && journal() == "wal") return configureConnection();
         close();
-    }
+        return std::nullopt;
+    };
+    if (const auto ready = openCommitted()) return *ready;
     // Schema creation and journal transitions are serialized across processes.
     iiFileProvider::LockFile initialization(initializationPath);
     initialization.setStaleLockTime(0);
-    if (!initialization.tryLock(3000)) return fail(QStringLiteral("Society delivery storage is being initialized by another app."));
+    const bool acquired = initialization.tryLock(3000);
+    // Another process can commit while we wait, even if it still holds the lease.
+    // Recheck the original boundary before using anything published during the wait.
+    const QFileInfo current(directory);
+    if (!current.isDir() || current.isSymLink() || current.canonicalFilePath() != d->root)
+        return fail(QStringLiteral("The Society delivery directory disappeared or was redirected."));
+    if (!local::validateDirectory(directory, &boundaryError)) return fail(boundaryError);
     if (QFileInfo(initializationPath).isSymLink() || !validFiles())
         return fail(QStringLiteral("Society delivery files cannot be symbolic links."));
+    if (const auto ready = openCommitted()) return *ready;
+    if (!acquired) return fail(QStringLiteral("Society delivery storage is being initialized by another app."));
     if (!iiFileProvider::File::prepareDatabase(databaseName)) return fail(QStringLiteral("Cannot create delivery database."));
     if (!openDatabase()) return fail(d->error);
     const int schema = schemaVersion();
@@ -226,9 +324,14 @@ QString DeliveryStore::enqueue(const Peer &sender, const QString &topic, const Q
     }
     const auto id = QUuid::createUuid().toString(QUuid::WithoutBraces);
     try {
-        auto query = statement(*d->database, "INSERT INTO outbox (id,sender,topic,payload,queued_at) VALUES (?,?,?,?,?)",
-            {text(id), blob(json(sender.toVariantMap())), text(topic), blob(bytes), text(QDateTime::currentDateTimeUtc().toString(Qt::ISODateWithMs))});
-        finish(query);
+        {
+            auto query = statement(*d->database, "INSERT INTO outbox (id,sender,topic,payload,queued_at) VALUES (?,?,?,?,?)",
+                {text(id), blob(json(sender.toVariantMap())), text(topic), blob(bytes), text(QDateTime::currentDateTimeUtc().toString(Qt::ISODateWithMs))});
+            finish(query);
+        }
+#ifdef Q_OS_WIN
+        d->outbox.notify();
+#endif
         return id;
     } catch (const DatabaseFailure &failure) { d->fail(failure.message); return {}; }
 }
@@ -237,6 +340,12 @@ int DeliveryStore::receivePending(int limit) {
     if (!d->ready()) return -1;
     if (limit < 1 || limit > 256) { d->fail(QStringLiteral("Receipt batch size must be 1–256.")); return -1; }
     try {
+        // BEGIN IMMEDIATE would contend with a sender even for an empty
+        // heartbeat. Only the transaction below can select the actual batch.
+        {
+            auto pending = statement(*d->database, "SELECT 1 FROM outbox LIMIT 1");
+            if (require(pending.step()) == sql::Step::done) return 0;
+        }
         auto transaction = require(sql::Transaction::begin(*d->database));
         std::vector<std::array<sql::Value, 5>> rows;
         {
@@ -257,6 +366,9 @@ int DeliveryStore::receivePending(int limit) {
             finish(remove);
         }
         require(transaction.commit());
+#ifdef Q_OS_WIN
+        if (!rows.empty()) d->inbox.notify();
+#endif
         return int(rows.size());
     } catch (const DatabaseFailure &failure) { d->fail(failure.message); return -1; }
 }
@@ -270,15 +382,16 @@ qint64 DeliveryStore::pendingCount() const {
     } catch (const DatabaseFailure &failure) { d->fail(failure.message); return -1; }
 }
 QVariantList DeliveryStore::readAfter(qint64 sequence, int limit) const {
-    if (!d->ready()) return {};
-    if (sequence < 0 || limit < 1 || limit > 256) { d->fail(QStringLiteral("Invalid Society inbox cursor or page size.")); return {}; }
+    if (!d->canRead(sequence, limit)) return {};
+    try { return inboxRows(*d->database, sequence, limit); }
+    catch (const DatabaseFailure &failure) { d->fail(failure.message); return {}; }
+}
+DeliveryStore::InboxPage DeliveryStore::readInboxPage(qint64 sequence, int limit) const {
+    if (!d->canRead(sequence, limit)) return {};
     try {
-        auto query = statement(*d->database, "SELECT sequence,id,sender,topic,payload,queued_at,received_at FROM inbox WHERE sequence>? ORDER BY sequence LIMIT ?", {std::int64_t(sequence), std::int64_t(limit)});
-        QVariantList result;
-        while (require(query.step()) == sql::Step::row) result.append(QVariantMap{
-            {"sequence", variant(require(query.value(0)))}, {"id", variant(require(query.value(1)))}, {"sender", map(require(query.value(2)))},
-            {"topic", variant(require(query.value(3)))}, {"payload", map(require(query.value(4)))},
-            {"queuedAt", variant(require(query.value(5)))}, {"receivedAt", variant(require(query.value(6)))}});
+        auto transaction = require(sql::Transaction::begin(*d->database, false));
+        InboxPage result{inboxRows(*d->database, sequence, limit), snapshotRow(*d->database)};
+        require(transaction.commit());
         return result;
     } catch (const DatabaseFailure &failure) { d->fail(failure.message); return {}; }
 }
@@ -315,9 +428,7 @@ bool DeliveryStore::setDaemonSnapshot(const QVariantMap &snapshot) {
 }
 QVariantMap DeliveryStore::daemonSnapshot() const {
     if (!d->ready()) return {};
-    try {
-        auto query = statement(*d->database, "SELECT snapshot FROM daemon_state WHERE id=1");
-        return require(query.step()) == sql::Step::row ? map(require(query.value(0))) : QVariantMap{};
-    } catch (const DatabaseFailure &failure) { d->fail(failure.message); return {}; }
+    try { return snapshotRow(*d->database); }
+    catch (const DatabaseFailure &failure) { d->fail(failure.message); return {}; }
 }
 }

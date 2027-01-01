@@ -1,5 +1,6 @@
 #include "../TestWorkspace.h"
 #include "WatchPaths.h"
+#include "IdleSchedule_p.h"
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -15,6 +16,18 @@ int main() {
         std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
     struct Cleanup { fs::path path; ~Cleanup() { std::error_code ec; fs::remove_all(path, ec); } } cleanup{root};
     try {
+        using iiSocietyHelper::Sync::detail::desktopPollDelay;
+        using iiSocietyHelper::Sync::detail::watchDiscoveryDue;
+        require(desktopPollDelay(1000, true, false, true) == 2000, "unchanged desktop");
+        require(desktopPollDelay(2000, true, false, true) == 4000, "repeated unchanged desktop");
+        require(desktopPollDelay(4000, true, false, true) == 4000, "bounded recovery after a lost event");
+        require(desktopPollDelay(4000, false, false, true) == 1000, "new data, errors or incomplete work");
+        require(desktopPollDelay(4000, true, true, true) == 1000, "pending edit wins over an empty result");
+        require(desktopPollDelay(4000, true, false, false) == 1000, "missing or rejected watches require active polling");
+        require(watchDiscoveryDue(false, -1), "first discovery");
+        require(!watchDiscoveryDue(false, 29999), "do not walk an unchanged tree for each remote reply");
+        require(watchDiscoveryDue(false, 30000), "event loss recovery");
+        require(watchDiscoveryDue(true, 1), "edit or new container");
         fs::create_directories(root / "visible");
         fs::create_directories(root / ".society-private");
         fs::create_directories(root / ".iiwebserver-private");

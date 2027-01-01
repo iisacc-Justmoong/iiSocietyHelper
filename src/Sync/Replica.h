@@ -112,12 +112,14 @@ public:
 private:
     friend class Synchronizer;
     QJsonArray missingDesktopFiles() const;
+    // A Windows stamp change can justify asking for a proof, never accepting it.
+    bool residentOrBindingCandidate(const QString &path, const QString &peer) const;
     friend class SyncWorker;
     // The worker retains this lease for the synchronous call only. Check it
     // again after lock acquisition, before recovery, indexing or publication.
     // Direct authenticated callers own admission at the public entry point.
     QJsonObject handleRequest(const QString &peer, const QJsonObject &request, bool refreshIndex,
-                              const std::atomic_bool *authority);
+                              const std::atomic_bool *authority, const QByteArray *localBytes = nullptr);
     // Prepare one bounded, revision-pinned draft for this authenticated host.
     // No candidate is acknowledged until its host-confirmed rebind completes.
     QJsonObject pendingClassificationProposal(const QString &peer);
@@ -125,7 +127,14 @@ private:
     // accepted authority journal. This reads no payloads and changes neither
     // the receive cursor nor the public filesystem. Call on the owning thread.
     bool verifyHostChanges(const QString &peer, qint64 after, qint64 through,
-                           const QList<QJsonObject> &received);
+                           const QList<QJsonObject> &received, QJsonObject *unchangedCheckpoint);
+    // Capture the upload page and its namespace base in the same read snapshot.
+    QJsonObject changePage(qint64 after, qint64 through, QJsonObject *manifestBase);
+    // Admit only contiguous, non-companion metadata under a single operation
+    // lock. A failed row rolls back the group and leaves the peer cursor alone.
+    static constexpr qsizetype MetadataBatchLimit = 16;
+    bool acceptMetadataBatch(const QString &peer, const QList<QJsonObject> &incoming);
+    bool acceptMetadataLocked(const QString &peer, const QJsonObject &incoming);
     // Confirm a bounded prefix of unchanged, already resident proposals. No
     // payload writes or cursor changes. Zero resumes the ordinary merge path,
     // nullopt rolls the group back and leaves the cursor retryable.

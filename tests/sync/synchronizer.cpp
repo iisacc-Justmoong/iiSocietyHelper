@@ -1,4 +1,5 @@
 #include "../TestWorkspace.h"
+#include "../../src/Sync/NativeControlPaths_p.h"
 #include <iiSocietyHelper/Sync/Synchronizer.h>
 #include <iiSocietyHelper/Sync/Controller.h>
 #include <SocietyDrive.h>
@@ -783,6 +784,38 @@ public:
         CTEST_CHECK(sync.start("host")); CTEST_WAIT_COMPARE(done.size(), 1);
         CTEST_CHECK(!done[0][1].toBool()); CTEST_COMPARE(bytes, 0);
     }
+    void smallInitialFilesCompleteWithoutReplayingTheManifest() {
+        const QString scope(64,'a');
+        const auto base=society_test::root(QString::fromUtf8(SYNC_TEST_DIRECTORY));
+        QTemporaryDir a(base+QStringLiteral("/short-a-XXXXXX.societycontainer"));
+        QTemporaryDir b(base+QStringLiteral("/short-b-XXXXXX.societycontainer"));
+        CTEST_CHECK(iiSocietyContainer::SocietyDrive::create(a.path()));
+        CTEST_CHECK(iiSocietyContainer::SocietyDrive::create(b.path()));
+        put(b.filePath("Files/one"),"1");put(b.filePath("Files/two"),"22");
+        Replica client,host;
+        CTEST_CHECK(client.open(a.path(),scope));CTEST_CHECK(host.open(b.path(),scope));
+        Synchronizer sync(&client);
+        helper_ctest::SignalRecorder done(&sync,&Synchronizer::finished);
+        int reads=0, restarts=0, catchups=0;
+        connect(&sync,&Synchronizer::requestReady,&sync,[&](auto id,auto,auto wire) {
+            const auto message=wire.value("message").toObject();
+            const auto action=message.value("action").toString();
+            if(action=="changes" && reads==1)++restarts;
+            if(action=="changes" && reads==2)++catchups;
+            const auto response=host.handle("client",message);
+            if(action=="read" && ++reads==1) {
+                // Exceed the bulk refresh interval between two tiny files.
+                QTimer::singleShot(1100,&sync,[&,id,response] {sync.receive(id,{{"ok",true},{"result",response}});});
+            } else sync.receive(id,{{"ok",true},{"result",response}});
+        });
+        CTEST_CHECK(sync.start("host"));CTEST_WAIT_COMPARE_TIMEOUT(done.size(),1,20000);
+        CTEST_CHECK_MESSAGE(done[0][1].toBool(),qPrintable(done[0][2].toString()));
+        CTEST_COMPARE(reads,2);
+        CTEST_COMPARE(restarts,0);
+        CTEST_CHECK(catchups>0);
+        CTEST_COMPARE(get(a.filePath("Files/one")),QByteArray("1"));
+        CTEST_COMPARE(get(a.filePath("Files/two")),QByteArray("22"));
+    }
     void firstJoinAdoptsOneLogicalDriveAndPreservesFormerContentsPrivately() {
         QTemporaryDir a((society_test::root(QString::fromUtf8(SYNC_TEST_DIRECTORY)) + QStringLiteral("/mirror-a-XXXXXX.societycontainer"))), b((society_test::root(QString::fromUtf8(SYNC_TEST_DIRECTORY)) + QStringLiteral("/mirror-b-XXXXXX.societycontainer"))), c((society_test::root(QString::fromUtf8(SYNC_TEST_DIRECTORY)) + QStringLiteral("/mirror-c-XXXXXX.societycontainer")));
         const auto old = iiSocietyContainer::SocietyDrive::create(a.path()); CTEST_CHECK(old);
@@ -871,9 +904,20 @@ public:
         Replica client, host; CTEST_CHECK(client.open(a.path(), QString(64, 'a'))); CTEST_CHECK(host.open(b.path(), QString(64, 'a')));
         Synchronizer sync(&client); helper_ctest::SignalRecorder completed(&sync, &Synchronizer::finished); bool changed = false;
         std::exception_ptr callbackFailure;
+        int publications = 0;
+        bool caughtUpAtPublication = true;
+        QElapsedTimer elapsed;
+        qint64 editTime = -1;
+        connect(&sync, &Synchronizer::mirrorChanged, &sync, [&](const QJsonObject &binding) {
+            if (!binding.value("complete").toBool()) return;
+            ++publications;
+            caughtUpAtPublication &= changed && get(a.filePath("Files/changing")) == "after"
+                && get(a.filePath("Models/late")) == "late";
+        });
         connect(&sync, &Synchronizer::progress, &sync, [&](auto, auto, auto) {
             if (!changed) {
                 changed = true;
+                editTime = elapsed.elapsed();
                 try { put(b.filePath("Files/changing"), "after"); put(b.filePath("Models/late"), "late"); }
                 catch (...) { callbackFailure = std::current_exception(); sync.stop(); }
             }
@@ -881,9 +925,21 @@ public:
         connect(&sync, &Synchronizer::requestReady, &sync, [&](auto id, auto, auto wire) {
             sync.receive(id, {{"ok", true}, {"result", host.handle("client", wire.value("message").toObject())}});
         });
-        CTEST_CHECK(sync.start("host")); CTEST_WAIT_DEFAULT(completed.size() == 1 || bool(callbackFailure));
+        elapsed.start();
+        CTEST_CHECK(sync.start("host"));
+        // The initial read and the subsequent two-file catch-up are separate
+        // transactions. Keep the normal five-second bound for each milestone.
+        CTEST_WAIT_DEFAULT(changed || !completed.isEmpty() || bool(callbackFailure));
         if (callbackFailure) std::rethrow_exception(callbackFailure);
+        CTEST_CHECK(changed);
+        CTEST_WAIT_DEFAULT(completed.size() == 1 || bool(callbackFailure));
+        if (callbackFailure) std::rethrow_exception(callbackFailure);
+        if (qEnvironmentVariableIsSet("SOCIETY_SYNC_TRACE"))
+            fprintf(stderr, "bootstrap first_ms=%lld catchup_ms=%lld ready=%d\n",
+                    static_cast<long long>(editTime), static_cast<long long>(elapsed.elapsed()-editTime), publications);
         CTEST_COMPARE(completed.size(), 1); CTEST_CHECK(completed[0][1].toBool());
+        CTEST_COMPARE(publications, 1);
+        CTEST_CHECK(caughtUpAtPublication);
         CTEST_COMPARE(get(a.filePath("Files/changing")), QByteArray("after")); CTEST_COMPARE(get(a.filePath("Models/late")), QByteArray("late"));
         CTEST_CHECK(!client.bootstrapping());
     }
@@ -916,16 +972,24 @@ public:
             QTemporaryDir a((society_test::root(QString::fromUtf8(SYNC_TEST_DIRECTORY)) + QStringLiteral("/inline-a-XXXXXX.societycontainer"))),b((society_test::root(QString::fromUtf8(SYNC_TEST_DIRECTORY)) + QStringLiteral("/inline-b-XXXXXX.societycontainer")));
             CTEST_CHECK(iiSocietyContainer::SocietyDrive::create(a.path()));CTEST_CHECK(iiSocietyContainer::SocietyDrive::create(b.path()));
             Replica client,host;CTEST_CHECK(client.open(a.path(),QString(64,'a')));CTEST_CHECK(host.open(b.path(),QString(64,'a')));cycle(client,host);
-            put(a.filePath("Files/small"),"small verified payload");
+            put(a.filePath("Files/small"),capable ? "first local version" : "small verified payload");
+            bool editedDuringJournal=false;
             Synchronizer sync(&client);helper_ctest::SignalRecorder done(&sync,&Synchronizer::finished);int inlined=0,chunks=0;
             connect(&sync,&Synchronizer::requestReady,&sync,[&](auto id,auto,auto wire){
                 const auto request=wire.value("message").toObject();
                 if(request.contains("inlineData"))++inlined;if(request.value("action")=="chunk")++chunks;
                 auto response=host.handle("client",request);if(!capable)response.remove("inlineBytes");
+                // Even an empty, unchanged host journal must not skip a local
+                // edit that arrived after the first scan of this same pass.
+                if(capable && !editedDuringJournal && request.value("action")=="journal") {
+                    put(a.filePath("Files/small"),"small verified payload");
+                    editedDuringJournal=true;
+                }
                 sync.receive(id,{{"ok",true},{"result",response}});
             });
             CTEST_CHECK(sync.start("host"));CTEST_WAIT_COMPARE_TIMEOUT(done.size(),1,20000);CTEST_CHECK(done[0][1].toBool());
             CTEST_COMPARE(get(b.filePath("Files/small")),QByteArray("small verified payload"));
+            CTEST_COMPARE(editedDuringJournal,capable);
             CTEST_COMPARE(inlined,capable?1:0);CTEST_COMPARE(chunks,capable?0:1);
         }
     }
@@ -969,8 +1033,21 @@ public:
         put(a.filePath("Files/note"), "client edit"); put(b.filePath("Files/note"), "host edit");
         cycle(client, host); cycle(client, host); cycle(client, host);
         CTEST_COMPARE(get(a.filePath("Files/note")), get(b.filePath("Files/note")));
-        const auto copies = QDir(a.filePath("Files")).entryList({"*.sync-conflict-*"}, QDir::Files);
-        CTEST_COMPARE(copies.size(), 1); CTEST_COMPARE(QDir(b.filePath("Files")).entryList({"*.sync-conflict-*"}, QDir::Files), copies);
+        // On NTFS the provider's dot-prefixed preview is visible to QDir
+        // and matches the same glob. Exclude only derived preview artifacts.
+        const auto conflicts = [](const QTemporaryDir &root) {
+            auto names = QDir(root.filePath("Files")).entryList({"*.sync-conflict-*"}, QDir::Files | QDir::Hidden);
+            names.removeIf([](const QString &name) {
+                return name.startsWith('.') && (name.endsWith(".iisacc-preview")
+                    || detail::transientPreviewPath(std::filesystem::path(name.toStdU16String())));
+            });
+            return names;
+        };
+        const auto copies = conflicts(a);
+        CTEST_CHECK_MESSAGE(copies.size() == 1, qPrintable(copies.join(", ")));
+        CTEST_CHECK(copies[0].startsWith("note.sync-conflict-"));
+        CTEST_COMPARE(conflicts(b), copies);
+        CTEST_COMPARE(get(b.filePath("Files/" + copies[0])), get(a.filePath("Files/" + copies[0])));
         const QSet<QByteArray> values{get(a.filePath("Files/note")), get(a.filePath("Files/" + copies[0]))};
         CTEST_COMPARE(values, (QSet<QByteArray>{"client edit", "host edit"}));
         CTEST_CHECK(QFile::remove(a.filePath("Files/note"))); put(b.filePath("Files/note"), "concurrent rescue");
@@ -1067,6 +1144,7 @@ int main(int argc, char** argv)
     runner.run("hostChangesAcrossPagesRemainComplete:omission", [&] { FlushDeferredDeletes cleanup; tests.hostChangesAcrossPagesRemainComplete(true); });
     runner.run("exchangesEveryManifestPageBeforeAnyFileBytes", [&] { FlushDeferredDeletes cleanup; tests.exchangesEveryManifestPageBeforeAnyFileBytes(); });
     runner.run("rejectedManifestAcknowledgementPreventsByteTransfer", [&] { FlushDeferredDeletes cleanup; tests.rejectedManifestAcknowledgementPreventsByteTransfer(); });
+    runner.run("smallInitialFilesCompleteWithoutReplayingTheManifest", [&] { FlushDeferredDeletes cleanup; tests.smallInitialFilesCompleteWithoutReplayingTheManifest(); });
     runner.run("firstJoinAdoptsOneLogicalDriveAndPreservesFormerContentsPrivately", [&] { FlushDeferredDeletes cleanup; tests.firstJoinAdoptsOneLogicalDriveAndPreservesFormerContentsPrivately(); });
     runner.run("interruptedInitialDownloadResumesWithoutUploadingLegacyFiles", [&] { FlushDeferredDeletes cleanup; tests.interruptedInitialDownloadResumesWithoutUploadingLegacyFiles(); });
     runner.run("recoveryResumesAfterIdentityCommitAndOnlySomeEntriesMoved", [&] { FlushDeferredDeletes cleanup; tests.recoveryResumesAfterIdentityCommitAndOnlySomeEntriesMoved(); });

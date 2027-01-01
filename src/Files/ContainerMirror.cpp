@@ -5,6 +5,7 @@
 #include <QDir>
 #include <QDirIterator>
 #include <QFileInfo>
+#include <QHash>
 #include <QJsonArray>
 #include <QLocale>
 #include <stdexcept>
@@ -19,9 +20,12 @@ bool providerControl(const QString &relative) {
         if (iiFileProvider::native::Presentation::isControlFile(std::filesystem::path(part.toStdU16String()))) return true;
     return false;
 }
-QVariantMap fileAlias(const SharedStorage &storage, StoreSection section,
+namespace {
+// Section readers collect only file facts. System-locale number formatting
+// can enter platform services and belongs to the caller after all joins.
+QVariantMap readAlias(const SharedStorage &storage, StoreSection section,
                       const QString &sectionKey, const QString &relativePath,
-                      const QString &native, const QJsonObject &object)
+                      const QString &native, const QJsonObject &object = {})
 {
     const QFileInfo info(native);
     const bool available = info.isFile() && !info.isSymLink() && !info.isJunction() && info.canonicalFilePath() == native;
@@ -43,7 +47,7 @@ QVariantMap fileAlias(const SharedStorage &storage, StoreSection section,
         {"history", sectionKey == "generation-history"},
         {"iconName", image ? "fileTypesimage" : suffix == "iisc" ? "application" : "fileTypestext"},
         {"description", iiSocietyContainer::storeSectionName(section) + " · " + (image ? "Image" : suffix == "iisc" ? "Canvas" : "Document")},
-        {"metadata1", suffix.toUpper() + " · " + QLocale().formattedDataSize(size)},
+        {"metadata1", suffix.toUpper() + " · "},
         {"metadata2", "Society / " + iiSocietyContainer::storeSectionName(section)}};
     if (available) value["version"] = QString::number(info.lastModified().toMSecsSinceEpoch()) + ':' + QString::number(info.size());
     else if (!object.isEmpty()) value["version"] = object.value("version").toString();
@@ -53,6 +57,20 @@ QVariantMap fileAlias(const SharedStorage &storage, StoreSection section,
         value["thumbnailSource"] = value["previewSource"];
     }
     return value;
+}
+void appendSize(QVariantMap &alias, const QString &label) {
+    auto &line = alias[QStringLiteral("metadata1")];
+    line = line.toString() + label;
+}
+} // namespace
+
+QVariantMap fileAlias(const SharedStorage &storage, StoreSection section,
+                      const QString &sectionKey, const QString &relativePath,
+                      const QString &native, const QJsonObject &object)
+{
+    auto alias = readAlias(storage, section, sectionKey, relativePath, native, object);
+    appendSize(alias, QLocale().formattedDataSize(alias.value("size").toLongLong()));
+    return alias;
 }
 
 /// The legacy recent-file API covers only these sections. Nested generation
@@ -71,9 +89,38 @@ constexpr qsizetype depthLimit = 128;
 struct SectionRead {
     ContainerNode root;
     QVariantList local, remote;
+    // Record enumeration order before walking the sorted tree. No pointer
+    // into an implicitly shared map survives an insertion or a worker move.
+    struct Position { qsizetype index; bool remote; };
+    QHash<QString, Position> positions;
+    void include(const QString &relative, bool catalog) {
+        auto &rows = catalog ? remote : local;
+        positions.insert(relative, Position{rows.size(), catalog});
+        rows.append(QVariant{});
+    }
     qsizetype files = 0, directories = 0;
     bool truncated = false;
 };
+
+void finishAliases(ContainerNode &node, SectionRead &out, const QLocale &locale,
+                   QHash<qint64, QString> &labels)
+{
+    if (node.alias.isEmpty()) {
+        for (auto &child : node.children) finishAliases(child, out, locale, labels);
+        return;
+    }
+    const auto size = node.alias.value("size").toLongLong();
+    auto label = labels.value(size);
+    if (label.isEmpty()) {
+        label = locale.formattedDataSize(size);
+        if (labels.size() < entryLimit) labels.insert(size, label);
+    }
+    appendSize(node.alias, label);
+    if (out.positions.isEmpty()) return;
+    const auto pos = out.positions.constFind(node.alias.value("relativePath").toString());
+    if (pos != out.positions.cend())
+        (pos->remote ? out.remote : out.local)[pos->index] = node.alias;
+}
 
 /// Visit direct children only. Validate a directory before descending so
 /// private control folders, links and junctions never become traversal roots.
@@ -106,9 +153,9 @@ void readDirectory(const SharedStorage &storage, StoreSection section, const QSt
             if (child.available) parent.children.insert(name, std::move(child));
         } else if (info.isFile()) {
             if (out.files >= entryLimit) { out.truncated = true; return; }
-            auto alias = fileAlias(storage, section, key, relative, info.filePath());
+            auto alias = readAlias(storage, section, key, relative, info.filePath());
             if (!alias.value("available").toBool()) continue;
-            if (listed(section, relative, false)) out.local.append(alias);
+            if (listed(section, relative, false)) out.include(relative, false);
             parent.children.insert(name, ContainerNode{name, true, std::move(alias)});
             ++out.files;
         }
@@ -142,8 +189,8 @@ void mergeCatalog(const SharedStorage &storage, StoreSection section, const QStr
     }
     if (kind != "file" || parent->children.contains(parts.last())) return;
     if (out.files >= entryLimit) { out.truncated = true; return; }
-    auto alias = fileAlias(storage, section, key, relative, QDir(path).filePath(relative), object);
-    if (listed(section, relative, true)) out.remote.append(alias);
+    auto alias = readAlias(storage, section, key, relative, QDir(path).filePath(relative), object);
+    if (listed(section, relative, true)) out.include(relative, true);
     const bool available = alias.value("available").toBool();
     parent->children.insert(parts.last(), ContainerNode{parts.last(), available, std::move(alias)});
     ++out.files;
@@ -197,8 +244,12 @@ MirrorSnapshot scanMirror(const std::optional<SharedStorage> &storage)
         result.error = QStringLiteral("The selected Society drive changed during synchronization.");
         return result;
     }
+    const QLocale locale;
+    QHash<qint64, QString> labels;
     for (qsizetype i = 0; i < sections.size(); ++i) {
         auto &read = reads[i];
+        finishAliases(read.root, read, locale, labels);
+        read.positions.clear();
         result.tree.truncated |= read.truncated;
         result.tree.sections.insert(iiSocietyContainer::storeSectionKey(sections[i]), std::move(read.root));
     }

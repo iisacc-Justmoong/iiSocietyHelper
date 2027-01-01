@@ -1,4 +1,5 @@
 #include "../TestWorkspace.h"
+#include "../../src/Sync/NativeControlPaths_p.h"
 #include "../SignalRecorder.h"
 #include "../QtEventWait.h"
 #include <iiSocietyHelper/Sync/RemoteFiles.h>
@@ -155,8 +156,16 @@ void maximumNativeNamesSynchronizeAndPreserveConflicts() {
     cycle(client, host); CTEST_COMPARE(get(clientRoot.filePath("Files/" + name)), QByteArray("initial"));
     put(clientRoot.filePath("Files/" + name), "client revision"); put(hostRoot.filePath("Files/" + name), "host revision");
     cycle(client, host); cycle(client, host); cycle(client, host);
-    const auto copies = QDir(clientRoot.filePath("Files")).entryList({"*.sync-conflict-*"}, QDir::Files);
-    CTEST_COMPARE(copies.size(), 1); CTEST_CHECK(copies[0].toUtf8().size() <= 255);
+    // Unlike Unix, a leading dot does not set Windows' Hidden attribute.
+    // Keep checking every actual conflict, including unexpected extra copies.
+    auto copies = QDir(clientRoot.filePath("Files")).entryList({"*.sync-conflict-*"}, QDir::Files);
+    copies.removeIf([](const QString &name) {
+        const std::filesystem::path file(name.toStdU16String());
+        return name.startsWith('.') && (name.endsWith(".iisacc-preview") || detail::transientPreviewPath(file));
+    });
+    CTEST_CHECK_MESSAGE(copies.size() == 1,
+        qPrintable(QString("Observed %1 conflict entries: %2").arg(copies.size()).arg(copies.join(", "))));
+    CTEST_CHECK(copies[0].toUtf8().size() <= 255);
     const auto active = get(clientRoot.filePath("Files/" + name)), conflict = get(clientRoot.filePath("Files/" + copies[0]));
     CTEST_CHECK((active == "client revision" && conflict == "host revision") || (active == "host revision" && conflict == "client revision"));
     CTEST_COMPARE(get(hostRoot.filePath("Files/" + name)), active); CTEST_COMPARE(get(hostRoot.filePath("Files/" + copies[0])), conflict);

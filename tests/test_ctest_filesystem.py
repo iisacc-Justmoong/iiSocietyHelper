@@ -37,6 +37,13 @@ CASES = (
 )
 
 class FilesystemCTestContract(unittest.TestCase):
+    def test_parallel_readers_do_not_enter_system_locale_formatting(self):
+        source = (ROOT / "src/Files/ContainerMirror.cpp").read_text()
+        readers = source.split("void readDirectory(", 1)[1].split("MirrorSnapshot scanMirror(", 1)[0]
+        self.assertNotRegex(readers, r"\b(?:fileAlias|formattedDataSize|QLocale)\s*\(")
+        merge = source.split("auto reads = readSections(", 1)[1].split("if (!drive.isReady())", 1)[1]
+        self.assertIn("finishAliases(", merge)
+
     def test_original_cases_rows_and_fixtures_remain(self):
         source = (ROOT / "tests/filesystem.cpp").read_text()
         self.assertEqual(re.findall(r'runner.run\("([^\"]+)"', source), list(CASES))

@@ -20,5 +20,5 @@ target_sources(iiSocietyHelper PRIVATE
     ${_helper_sync_dir}/ObjectProvider.cpp ${_helper_sync_dir}/ObjectProvider.h)
 if(WIN32)
     target_sources(iiSocietyHelper PRIVATE ${_helper_sync_dir}/ConfinedFiles_win.cpp)
-    target_link_libraries(iiSocietyHelper PRIVATE ntdll)
+    target_link_libraries(iiSocietyHelper PRIVATE ntdll bcrypt)
 endif()

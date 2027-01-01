@@ -1,6 +1,7 @@
 #include "TestWorkspace.h"
 #include "iiSocietyHelper.h"
 #include "DeliveryStore.h"
+#include "../src/Core/PresenceSchedule_p.h"
 #include <iiFileProviderNative.h>
 
 #include <QDir>
@@ -21,12 +22,26 @@
 #include <QTimer>
 #include <QUuid>
 #include <algorithm>
+#ifdef Q_OS_MACOS
+#include <sys/stat.h>
+#endif
 
 using namespace iiSocietyHelper;
 
 class ObservationTests : public QObject
 {
 public:
+    void watcherDoesNotEchoHeartbeatPublication() {
+        using iiSocietyHelper::detail::presenceScanDue;
+        CTEST_CHECK(!presenceScanDue(1000, 990, true));
+        CTEST_CHECK(!presenceScanDue(1000, 10, false));
+        CTEST_CHECK(!presenceScanDue(1000, 499, false));
+        CTEST_CHECK(presenceScanDue(1000, 500, false));
+        CTEST_CHECK(presenceScanDue(20, 10, false));
+        // Long custom heartbeats must not delay peer withdrawals for a minute.
+        CTEST_CHECK(presenceScanDue(60000, 1, false));
+        CTEST_CHECK(presenceScanDue(60000, 20, true));
+    }
     void asynchronousLifecycleKeepsOwnerResponsive() {
         QTemporaryDir directory(society_test::root(QString::fromUtf8(HELPER_TEST_DIRECTORY)) + "/async-presence-XXXXXX");
         CTEST_CHECK(directory.isValid());
@@ -47,12 +62,37 @@ public:
         CTEST_CHECK(helper.isStarting()); CTEST_CHECK(!helper.isRunning());
         startReleased=true;startGate->release();CTEST_WAIT_COMPARE_TIMEOUT(started.size(),1,10000);
         CTEST_CHECK(started.first().first().toBool());CTEST_CHECK(helper.isRunning());
+#ifdef Q_OS_MACOS
+        // No inbox or other client is open. A leftover WAL file alone does
+        // not prove the startup connection survived until the first send.
+        struct stat database{};
+        CTEST_CHECK(::stat(QFile::encodeName(directory.filePath("delivery/delivery.sqlite")).constData(), &database) == 0);
+        bool retained = false;
+        for (const auto &entry : QDir("/dev/fd").entryList(QDir::AllEntries | QDir::System | QDir::NoDotAndDotDot)) {
+            bool valid = false;
+            const int descriptor = entry.toInt(&valid);
+            struct stat current{};
+            if (valid && ::fstat(descriptor, &current) == 0 && current.st_dev == database.st_dev
+                && current.st_ino == database.st_ino) { retained = true; break; }
+        }
+        CTEST_CHECK(retained);
+#endif
+        const auto sent = helper.sendData("test.after_start", {{"value", 42}});
+        CTEST_CHECK_MESSAGE(!sent.isEmpty(), qPrintable(helper.errorString()));
         const auto record=directory.filePath(helper.self().instanceId+".json");CTEST_CHECK(QFileInfo::exists(record));
         elapsed.restart();helper.stopAsync();CTEST_CHECK(elapsed.elapsed()<250);CTEST_WAIT_DEFAULT(stopEntered->load());
         heartbeat=false;QTimer::singleShot(0,&helper,[&]{heartbeat=true;});CTEST_WAIT_DEFAULT(heartbeat);
         CTEST_CHECK(helper.isStopping());CTEST_CHECK(QFileInfo::exists(record));
         stopReleased=true;stopGate->release();CTEST_WAIT_COMPARE_TIMEOUT(stopped.size(),1,10000);
         CTEST_CHECK(!helper.isRunning());CTEST_CHECK(!helper.isStopping());CTEST_CHECK(!QFileInfo::exists(record));
+        DeliveryStore history;
+        CTEST_CHECK(history.open(directory.path()));
+        CTEST_COMPARE(history.receivePending(), 3);
+        const auto rows = history.readAfter(0);
+        CTEST_COMPARE(rows.size(), 3);
+        CTEST_COMPARE(rows.first().toMap().value("topic").toString(), QString("helper.started"));
+        CTEST_COMPARE(rows.at(1).toMap().value("id").toString(), sent);
+        CTEST_COMPARE(rows.last().toMap().value("topic").toString(), QString("helper.stopped"));
     }
     void asynchronousStartCanBeStoppedBeforeIoCompletes() {
         QTemporaryDir directory(society_test::root(QString::fromUtf8(HELPER_TEST_DIRECTORY)) + "/async-cancel-XXXXXX");
@@ -67,6 +107,30 @@ public:
         released=true;gate->release();CTEST_WAIT_COMPARE_TIMEOUT(stopped.size(),1,10000);
         CTEST_CHECK(!helper.isRunning());CTEST_CHECK(!helper.isStarting());CTEST_CHECK(!helper.isStopping());
         CTEST_CHECK(QDir(directory.path()).entryList({"*.json"},QDir::Files).isEmpty());
+    }
+    void cancellationAfterCommitCannotInstallThePreparedStore() {
+        QTemporaryDir directory(society_test::root(QString::fromUtf8(HELPER_TEST_DIRECTORY)) + "/async-commit-XXXXXX");
+        DeliveryStore history;
+        CTEST_CHECK(directory.isValid() && history.open(directory.path()));
+        Helper helper(FileSystem::Initialization::Deferred);
+        helper_ctest::SignalRecorder started(&helper, &Helper::startFinished);
+        helper_ctest::SignalRecorder stopped(&helper, &Helper::stopFinished);
+        CTEST_CHECK(helper.startAsync({"com.iisacc.async", "Async", "1"}, {directory.path(), 100, 5000}));
+        // Intentionally keep the owner event loop still until the worker's
+        // durable row is visible. The queued handoff has not been accepted.
+        QElapsedTimer limit;
+        limit.start();
+        while (history.pendingCount() == 0 && limit.elapsed() < 10000) QThread::msleep(20);
+        CTEST_COMPARE(history.pendingCount(), 1);
+        CTEST_CHECK(helper.isStarting() && helper.stopAsync());
+        CTEST_WAIT_COMPARE_TIMEOUT(stopped.size(), 1, 10000);
+        CTEST_CHECK(started.isEmpty() && !helper.isRunning() && !helper.isStarting());
+        CTEST_CHECK(QDir(directory.path()).entryList({"*.json"}, QDir::Files).isEmpty());
+        CTEST_COMPARE(history.receivePending(), 2);
+        const auto rows = history.readAfter(0);
+        CTEST_COMPARE(rows.size(), 2);
+        CTEST_COMPARE(rows.first().toMap().value("topic").toString(), QString("helper.started"));
+        CTEST_COMPARE(rows.last().toMap().value("topic").toString(), QString("helper.stopped"));
     }
     void asynchronousStopPreservesSynchronousDeliveryAndAllowsRestart() {
         QTemporaryDir directory(society_test::root(QString::fromUtf8(HELPER_TEST_DIRECTORY)) + "/async-restart-XXXXXX");
@@ -391,11 +455,13 @@ int main(int argc, char** argv)
     };
     runner.run("asynchronousLifecycleKeepsOwnerResponsive", [&] { FlushDeferredDeletes cleanup; tests.asynchronousLifecycleKeepsOwnerResponsive(); });
     runner.run("asynchronousStartCanBeStoppedBeforeIoCompletes", [&] { FlushDeferredDeletes cleanup; tests.asynchronousStartCanBeStoppedBeforeIoCompletes(); });
+    runner.run("cancellationAfterCommitCannotInstallThePreparedStore", [&] { FlushDeferredDeletes cleanup; tests.cancellationAfterCommitCannotInstallThePreparedStore(); });
     runner.run("asynchronousStopPreservesSynchronousDeliveryAndAllowsRestart", [&] { FlushDeferredDeletes cleanup; tests.asynchronousStopPreservesSynchronousDeliveryAndAllowsRestart(); });
     runner.run("helperCanDeferStorageDiscovery", [&] { FlushDeferredDeletes cleanup; tests.helperCanDeferStorageDiscovery(); });
     runner.run("transientUnreadableRecordDoesNotWithdrawAnObservedPeer", [&] { FlushDeferredDeletes cleanup; tests.transientUnreadableRecordDoesNotWithdrawAnObservedPeer(); });
     runner.run("presenceSurvivesAnOpenProviderReadSnapshot", [&] { FlushDeferredDeletes cleanup; tests.presenceSurvivesAnOpenProviderReadSnapshot(); });
     runner.run("presenceResponsiveness", [&] { FlushDeferredDeletes cleanup; tests.presenceResponsiveness(); });
+    runner.run("watcherDoesNotEchoHeartbeatPublication", [&] { tests.watcherDoesNotEchoHeartbeatPublication(); });
     runner.run("stoppedWorkCannotRepublishIntoTheNextSession", [&] { FlushDeferredDeletes cleanup; tests.stoppedWorkCannotRepublishIntoTheNextSession(); });
     runner.run("mutualDiscoveryAndDistinctInstances", [&] { FlushDeferredDeletes cleanup; tests.mutualDiscoveryAndDistinctInstances(); });
     runner.run("staleAndMalformedRecordsNeverBecomePeers", [&] { FlushDeferredDeletes cleanup; tests.staleAndMalformedRecordsNeverBecomePeers(); });

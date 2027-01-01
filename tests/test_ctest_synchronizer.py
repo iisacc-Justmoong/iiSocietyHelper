@@ -41,6 +41,7 @@ CASES = (
     "hostChangesAcrossPagesRemainComplete:omission",
     "exchangesEveryManifestPageBeforeAnyFileBytes",
     "rejectedManifestAcknowledgementPreventsByteTransfer",
+    "smallInitialFilesCompleteWithoutReplayingTheManifest",
     "firstJoinAdoptsOneLogicalDriveAndPreservesFormerContentsPrivately",
     "interruptedInitialDownloadResumesWithoutUploadingLegacyFiles",
     "recoveryResumesAfterIdentityCommitAndOnlySomeEntriesMoved",

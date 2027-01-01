@@ -21,6 +21,11 @@ inline bool publicSyncPathLength(const QString &path) {
         && path.endsWith(QLatin1String(".iisacc.json"), Qt::CaseInsensitive));
 }
 inline bool publicSyncComponentLength(const QString &name) { return name.toUtf8().size() <= 255; }
+inline bool transientPreview(const QString &path) {
+    const auto name=path.sliced(path.lastIndexOf('/')+1);
+    return name.startsWith('.') && name.endsWith(".tmp",Qt::CaseInsensitive)
+        && transientPreviewName(name.toUtf8().toStdString());
+}
 inline bool indexControlName(const QString &name) {
     return providerIndexControlName(std::filesystem::path(name.toStdU16String()));
 }

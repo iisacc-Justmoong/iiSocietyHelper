@@ -32,10 +32,44 @@
 #include <atomic>
 #include <chrono>
 #include <optional>
+#include <mutex>
 #include <stdexcept>
+#ifdef Q_OS_WIN
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#endif
 
 namespace iiSocietyHelper::Sync {
 namespace {
+#ifdef Q_OS_WIN
+// Older Windows providers cannot exchange the two retained names. Resolve
+// the optional capability only on the already linked catalog, never load an
+// arbitrary library or leave a durable recovery intent without support.
+bool classificationExchangeAvailable(const QString &root) {
+    const auto module=GetModuleHandleW(L"iiFileProviderCatalog.dll");
+    using Available=int (*)(const wchar_t *);
+    const auto probe=module ? reinterpret_cast<Available>(GetProcAddress(
+        module,"iifp_directory_metadata_windows_exchange_available")) : nullptr;
+    return probe && probe(root.toStdWString().c_str())==1;
+}
+#endif
+// A native preview writes an alternate data stream on Windows. Its own
+// ChangeTime is valid for cache lookup but cannot replace raw publication
+// evidence. Serialize only the local writer for this exact file identity.
+// SourceAccess is recursive so a new proposal can also run recovery.
+struct ClassificationPublication {
+#ifdef Q_OS_WIN
+    iiFileProvider::native::SourceAccess source;
+    std::unique_lock<iiFileProvider::native::SourceAccess> lock;
+    ClassificationPublication(const QString &root, const QString &name)
+        : source(std::filesystem::path(root.toStdU16String()) / std::filesystem::path(name.toStdU16String())),
+          lock(source) {}
+#else
+    ClassificationPublication(const QString &, const QString &) {}
+#endif
+};
 constexpr qint64 MaxCounter = 9007199254740991LL;
 QByteArray json(const QJsonObject &o) { return QJsonDocument(o).toJson(QJsonDocument::Compact); }
 QString digest(const QByteArray &bytes) { return QString::fromLatin1(QCryptographicHash::hash(bytes, QCryptographicHash::Sha256).toHex()); }
@@ -168,7 +202,15 @@ public:
     }
     bool ready() {
         error.clear(); files.error.clear();
-        if (!db.isOpen() || scope.isEmpty() || id.isEmpty() || !drive || !drive->isValid() || !files.intact()) return fail("container_unavailable_or_replaced");
+        if (!db.isOpen() || scope.isEmpty() || id.isEmpty() || !drive || !drive->isValid()) return fail("container_unavailable_or_replaced");
+#ifdef Q_OS_WIN
+        // Keep the same checked ancestor handles until the journal has
+        // been identified. No cached validity survives this admission.
+        const auto rootChain = files.pinRoot();
+        if (!rootChain) return fail("container_unavailable_or_replaced");
+#else
+        if (!files.intact()) return fail("container_unavailable_or_replaced");
+#endif
         detail::FileState state;
         if (!files.state(".society-sync", &state) || state.kind != "directory") return fail("sync_state_redirected");
         for (const auto *name : {"journal.sqlite", "journal.sqlite-wal", "journal.sqlite-shm", "journal.sqlite-journal", "operation.lock"}) {
@@ -179,6 +221,11 @@ public:
     }
     std::unique_ptr<iiFileProvider::LockFile> lock(int timeoutMs = 0, const std::atomic_bool *authority = nullptr) {
         if (!ready()) return {};
+        return lockAfterValidation(timeoutMs, authority);
+    }
+    // Only for synchronous dispatch immediately after ready(). Recheck the
+    // lease and journal after obtaining the cross-process operation lock.
+    std::unique_ptr<iiFileProvider::LockFile> lockAfterValidation(int timeoutMs, const std::atomic_bool *authority) {
         auto lock = std::make_unique<iiFileProvider::LockFile>(iiFileProvider::Directory(files.root).filePath(".society-sync/operation.lock"));
         lock->setStaleLockTime(0);
         if (!lock->tryLock(timeoutMs)) { fail("sync_store_busy"); return {}; }
@@ -193,9 +240,29 @@ public:
         return lock;
     }
     QJsonObject readSnapshot(const std::function<QJsonObject()>& read) {
-        if(!ready()||!classificationReady(".iisacc.json")||!sql("SAVEPOINT protocol_read"))return failed();
+        if (!ready()) return failed();
+        return readValidatedSnapshot(read);
+    }
+    // Only for synchronous reads after ready(), before a callback or scan.
+    // Keep the journal and classification barriers around each snapshot.
+    QJsonObject readValidatedSnapshot(const std::function<QJsonObject()>& read) {
+        if(!journalIntact()||!classificationReady(".iisacc.json")||!sql("SAVEPOINT protocol_read"))return failed();
         bool released=false;const auto cleanup=qScopeGuard([&]{if(!released)sql("RELEASE protocol_read");});
         auto result=read();if(!classificationReady(".iisacc.json")||!sql("RELEASE protocol_read"))return failed();released=true;return result;
+    }
+    QJsonObject validatedNamespace() {
+        if (!journalIntact() || !classificationReady(".iisacc.json")) return {};
+        auto state = journal().state();
+        if (state.isEmpty()) { fail("namespace_read_failed"); return {}; }
+        if (!classificationReady(".iisacc.json")) return {};
+        state.insert("role", meta("host").isEmpty() ? "authority" : "replica");
+        return error.isEmpty() ? state : QJsonObject();
+    }
+    QJsonObject hostChanges(qint64 after, qint64 through) {
+        auto result = journal().changes(after, through, false);
+        result.insert("container", drive->identifier());
+        result.insert("replica", id);
+        return result;
     }
     QJsonObject driveRequest(const QJsonObject &request, const std::atomic_bool *authority) {
         const auto action = request.value("action").toString();
@@ -242,22 +309,27 @@ public:
             QJsonArray entries; QString last; bool more = false; qsizetype bytes = 0;
             while (query.next()) {
                 const auto entry = QJsonDocument::fromJson(query.value(1).toByteArray()).object();
-                if (entry.value("kind") == "deleted" || physical(query.value(0).toString()).isEmpty()
-                    || detail::providerControlPath(query.value(0).toString())) continue;
+                const auto key = query.value(0).toString(), native = physical(key);
+                if (entry.value("kind") == "deleted" || native.isEmpty() || detail::providerControlPath(key)) continue;
                 // Do not export private clocks, local addresses or provider credentials.
                 QJsonObject value{{"path", entry.value("path")}, {"kind", entry.value("kind")},
                     {"size", entry.value("size")}, {"version", entry.value("version")}, {"hash", entry.value("hash")}};
                 if (entry.value("kind") == "file") value.insert("information", QJsonObject{{"provider", "iiFileProvider"}, {"action", "drive.inspect"}, {"schema", 1}});
-                const auto native = physical(query.value(0).toString());
-                const auto metadata = drive->entry(native); detail::FileState current;
-                if (metadata && files.state(native, &current) && current.stamp == query.value(2).toString()) {
-#ifdef _MSC_VER
-                    const auto time = std::chrono::clock_cast<std::chrono::system_clock>(metadata.value->lastModified);
+                detail::FileState current;
+#ifdef Q_OS_WIN
+                // The confined handle already supplies LastWriteTime. Opening
+                // the path again would revalidate the drive per row and mix
+                // two observations if an item changed during enumeration.
+                if (files.state(native, &current) && current.kind == entry.value("kind").toString()
+                    && !current.stamp.isEmpty() && current.stamp == query.value(2).toString())
+                    value.insert("modified", QString::number(current.windowsModifiedMs));
 #else
+                const auto metadata = drive->entry(native);
+                if (metadata && files.state(native, &current) && current.stamp == query.value(2).toString()) {
                     const auto time = std::filesystem::file_time_type::clock::to_sys(metadata.value->lastModified);
-#endif
                     value.insert("modified", QString::number(std::chrono::duration_cast<std::chrono::milliseconds>(time.time_since_epoch()).count()));
                 }
+#endif
                 const auto length = json(value).size();
                 if (entries.size() == 128 || bytes + length > 240 * 1024) { more = true; break; }
                 entries.append(value); bytes += length; last = query.value(0).toString();
@@ -519,14 +591,18 @@ public:
     // host, committed revision, and still-present native state. A false result
     // never authorizes adoption; callers distinguish storage errors via ok.
     bool hostMaterializationMatches(const QString &peer, const QJsonObject &entry, const detail::FileState &state, bool *matches) const {
+        return hostInstallationRecorded(peer, entry, state.stamp, state.identity, matches);
+    }
+    bool hostInstallationRecorded(const QString &peer, const QJsonObject &entry, const QString &stamp,
+                                  const QString &identity, bool *matches) const {
         *matches = false; QSqlQuery q(db);
         q.prepare("SELECT revision,stamp,identity FROM sync_host_materializations WHERE path=? AND scope=? AND peer=? AND container=? AND authority=?");
         q.addBindValue(entry.value("path").toString()); q.addBindValue(scope); q.addBindValue(peer);
         q.addBindValue(meta("target")); q.addBindValue(meta("hostReplica"));
         if (!q.exec()) return fail(q.lastError().text());
         if (!q.next()) return true;
-        *matches = !state.identity.isEmpty() && q.value(0).toString() == entry.value("revision").toString()
-            && q.value(1).toString() == state.stamp && q.value(2).toString() == state.identity;
+        *matches = !identity.isEmpty() && q.value(0).toString() == entry.value("revision").toString()
+            && q.value(1).toString() == stamp && q.value(2).toString() == identity;
         return true;
     }
     // Advance an existing installation observation only after the caller has
@@ -591,7 +667,7 @@ public:
         return q.next() && q.value(0).toString()==item.peer && q.value(1).toByteArray()==json(item.entry) &&
             q.value(2).toByteArray()==json(item.proof) && q.value(3).toByteArray()==item.document && q.value(4).toString()==item.operation;
     }
-    bool classificationOriginalMatches(const QString &peer,const QJsonObject &asset) {
+    bool classificationOriginalMatches(const QString &peer,const QJsonObject &asset,detail::FileState *matched=nullptr) {
         const auto path=asset.value("path").toString();QString stamp;const auto local=entry(path,&stamp);
         detail::FileState state;bool installed=false;
         if(local.value("revision")!=asset.value("revision") || local.value("version")!=asset.value("version") ||
@@ -599,6 +675,7 @@ public:
            state.size!=asset.value("size").toString().toLongLong() ||
            !hostMaterializationMatches(peer,asset,state,&installed) || !installed)
             return fail("classification_binding_unavailable");
+        if(matched)*matched=std::move(state);
         return true;
     }
     bool classificationOldDocumentMatches(const QString &peer,const QString &path) {
@@ -632,16 +709,18 @@ public:
     // place while the potentially large original is hashed without that lock.
     // Journal installation is durable before the barrier can be released.
     bool resumeClassificationRebind(const ClassificationRebind &item,std::unique_ptr<iiFileProvider::LockFile> &operation) {
-        QJsonObject asset,document;
+        QJsonObject asset,document;detail::FileState original;
         if(!classificationEvidence(item.peer,item.proof,&asset,&document) || item.path!=item.proof.value("path").toString() ||
            item.entry!=document || item.operation!=classificationOperation(item.peer,item.proof) ||
            item.document.size()!=document.value("size").toString().toLongLong() ||
            digest(item.document)!=document.value("hash").toString() || !classificationPendingMatches(item) ||
-           !classificationOriginalMatches(item.peer,asset))return fail("classification_rebind_conflict");
+           !classificationOriginalMatches(item.peer,asset,&original))return fail("classification_rebind_conflict");
         try {
             iiFileProvider::DirectoryMetadataIndex index(std::filesystem::path(files.root.toStdU16String()),
                                                         iiFileProvider::DirectoryMetadataIndex::Access::ReadWrite);
-            iiFileProvider::ReplicaRebindRequest request;request.asset=physical(item.path).toUtf8().toStdString();
+            const auto native=physical(item.path);
+            std::optional<ClassificationPublication> publishing(std::in_place,files.root,native);
+            iiFileProvider::ReplicaRebindRequest request;request.asset=native.toUtf8().toStdString();
             request.operation=item.operation.toStdString();request.document=item.document.toStdString();
             request.accepted={scope.toStdString(),item.peer.toUtf8().toStdString(),drive->identifier().toStdString(),
                 meta("hostReplica").toStdString(),asset.value("revision").toString().toStdString(),
@@ -655,14 +734,18 @@ public:
                 request.action=Action::Prepare;result=index.replicaRebind(request,verificationCancellation);
             }
             if(result.phase==Phase::Prepared) {request.action=Action::Publish;result=index.replicaRebind(request,verificationCancellation);}
-            if(result.phase==Phase::Published || result.phase==Phase::Bound) {
+            for(int attempt=0;result.phase==Phase::Published || result.phase==Phase::Bound;++attempt) {
                 operation.reset();request.action=Action::Bind;
                 try {result=index.replicaRebind(request,verificationCancellation);}
-                catch(...) {operation=lock(2000);throw;}
+                catch(...) {publishing.reset();operation=lock(2000);throw;}
+                // An operation owner can be waiting on the same source.
+                // Never invert operation -> source on re-entry.
+                publishing.reset();
                 operation=lock(2000);if(!operation)return false;
-                QJsonObject checkedAsset,checkedDocument;
+                publishing.emplace(files.root,native);
+                QJsonObject checkedAsset,checkedDocument;detail::FileState checked;
                 if(!classificationEvidence(item.peer,item.proof,&checkedAsset,&checkedDocument) ||
-                   checkedAsset!=asset || checkedDocument!=document || !classificationOriginalMatches(item.peer,asset))
+                   checkedAsset!=asset || checkedDocument!=document || !classificationOriginalMatches(item.peer,asset,&checked))
                     return fail("classification_rebind_conflict");
                 if(!classificationPendingMatches(item)) {
                     // A second recovery may have completed while this caller
@@ -671,12 +754,24 @@ public:
                     if(result.phase==Phase::Completed && classificationCompletedElsewhere(item,document))return true;
                     return fail("classification_rebind_conflict");
                 }
+#ifdef Q_OS_WIN
+                // A local preview can publish its ADS during the handoff.
+                // A normalized stamp does not authorize Finalize. Bind again
+                // without the operation lock, verifying every original byte.
+                // Sustained churn leaves the durable request for recovery.
+                if(result.phase==Phase::Bound && checked.windowsChangeTime!=original.windowsChangeTime) {
+                    if(attempt!=0)return fail("classification_rebind_unavailable");
+                    original=std::move(checked);
+                    continue;
+                }
+#endif
+                break;
             }
             if(result.phase==Phase::Completed) {request.action=Action::Finalize;result=index.replicaRebind(request,verificationCancellation);}
             if(result.phase!=Phase::Bound && result.phase!=Phase::Completed)return fail("classification_rebind_conflict");
             detail::FileState state;
             if(!files.state(physical(item.path+".iisacc.json"),&state) || state.kind!="file" ||
-               state.identity!=QString::fromStdString(result.documentIdentity) || state.size!=item.document.size() ||
+               state.catalogIdentity().isEmpty() || state.catalogIdentity()!=QString::fromStdString(result.documentIdentity) || state.size!=item.document.size() ||
                files.read(physical(item.path+".iisacc.json"),0,state.size,state.stamp)!=item.document ||
                !files.error.isEmpty())return fail("classification_rebind_conflict");
             if(!sql("SAVEPOINT classification_rebind"))return false;
@@ -701,7 +796,8 @@ public:
                     draft.action=iiFileProvider::ReplicaEditRequest::Action::Acknowledge;draft.document=request.document;
                     if(!index.replicaEdit(draft).acknowledged)throw std::runtime_error("classification acknowledgement failed");
                 }
-            } catch(...) {operation=lock(2000);throw;}
+            } catch(...) {publishing.reset();operation=lock(2000);throw;}
+            publishing.reset();
             operation=lock(2000);if(!operation)return false;
             QJsonObject checkedAsset,checkedDocument;
             if(!classificationEvidence(item.peer,item.proof,&checkedAsset,&checkedDocument) || checkedAsset!=asset ||
@@ -807,6 +903,8 @@ public:
         try {
             iiFileProvider::DirectoryMetadataIndex index(std::filesystem::path(files.root.toStdU16String()),
                                                         iiFileProvider::DirectoryMetadataIndex::Access::ReadWrite);
+            std::optional<ClassificationPublication> publishing;
+            if(item.status!="completed")publishing.emplace(files.root,native);
             iiFileProvider::HostMetadataEditRequest edit;edit.asset=native.toUtf8().toStdString();
             edit.operation=item.operation.toStdString();edit.context=context.toStdString();
             edit.expected=expected.toStdString();edit.document=candidate.toStdString();
@@ -870,6 +968,7 @@ public:
     }
     QJsonObject hostClassificationProposal(const QJsonObject &request) {
         QByteArray candidate;QString context;if(!validateHostClassificationRequest(request,&candidate,&context))return failed();
+        std::optional<ClassificationPublication> publishing;
         const auto operation=request.value("operation").toString();HostClassificationEdit item;bool found=false;
         if(!hostClassificationRow(operation,&item,&found))return failed();
         if(found) {
@@ -891,8 +990,10 @@ public:
             try {
                 iiFileProvider::DirectoryMetadataIndex index(std::filesystem::path(files.root.toStdU16String()),
                                                             iiFileProvider::DirectoryMetadataIndex::Access::ReadOnly);
+                publishing.emplace(files.root,native);
                 const auto original=index.read(native.toUtf8().toStdString());const auto state=index.inspectAsset(native.toUtf8().toStdString());
-                if(!original || QByteArray::fromStdString(*original)!=expected || state.identity!=assetState.identity.toStdString() ||
+                if(!original || QByteArray::fromStdString(*original)!=expected || assetState.catalogIdentity().isEmpty() ||
+                   state.identity!=assetState.catalogIdentity().toStdString() ||
                    state.size!=std::uint64_t(assetState.size))return failed("classification_proposal_stale");
                 try {iiFileProvider::DirectoryMetadataIndex::validateHostMetadataEdit(native.toUtf8().toStdString(),*original,candidate.toStdString());}
                 catch(...) {return failed("invalid_classification_proposal");}
@@ -902,9 +1003,7 @@ public:
                     {"size",QString::number(qulonglong(state.size))}};
             } catch(...) {return failed("classification_proposal_unavailable");}
 #ifdef Q_OS_WIN
-            // This provider cannot atomically exchange the two retained names
-            // on Windows. Refuse before creating a host recovery record.
-            return failed("classification_edit_unsupported");
+            if(!classificationExchangeAvailable(files.root))return failed("classification_edit_unsupported");
 #endif
             QSqlQuery insert(db);insert.prepare("INSERT INTO sync_classification_host_edits(operation,evidence,status,receipt,revision) VALUES(?,?,'prepared','','')");
             insert.addBindValue(operation);insert.addBindValue(json(item.evidence));
@@ -1025,6 +1124,23 @@ public:
     }
     QJsonObject failed(const QString &message = {}) { return {{"ok", false}, {"error", message.isEmpty() ? error : message}}; }
     QJsonObject result() { return {{"ok", true}, {"complete", true}}; }
+    // A delayed receipt for our own upload is not an instruction to install
+    // an old document over a newer working copy. Recognize only a host
+    // revision of this exact one-replica proposal, never another author's
+    // change, a competing base, a tombstone or a generic classification edit.
+    bool earlierClassificationReceipt(const QJsonObject &working,const QJsonObject &confirmed) const {
+        const auto path=working.value("path").toString();
+        if(!path.endsWith(".iisacc.json",Qt::CaseInsensitive) || working.value("kind")!="file" ||
+           confirmed.value("kind")!="file" || confirmed.value("path")!=path || contentEqual(working,confirmed) ||
+           !working.contains("baseRevision") || working.contains("revision") || meta("host").isEmpty())return false;
+        const auto revision=confirmed.value("revision").toString(),base=working.value("baseRevision").toString();
+        const auto local=working.value("clock").toObject(),previous=confirmed.value("clock").toObject();
+        if(revision.isEmpty() || (!base.isEmpty() && base!=revision) || local.size()!=1 || previous.size()!=1 ||
+           !local.contains(id) || !previous.contains(id) || compare(local,previous)!=1)return false;
+        const auto ledger=journal();
+        return ledger.contains(confirmed) && ledger.object(path).value("revision")==revision &&
+               ledger.revision(revision).value("proposal")==confirmed.value("version");
+    }
     // On first pass determine whether bytes are required. On commit apply the
     // same decision against a freshly observed destination, preserving conflicts.
     QJsonObject merge(const QString &peer,const QJsonObject &incoming,bool commit,const QJsonObject &classification,
@@ -1055,11 +1171,14 @@ public:
         const bool classificationChange=path.endsWith(".iisacc.json",Qt::CaseInsensitive) && !local.isEmpty() && !contentEqual(incoming,local);
         const bool coordinated=classificationChange && mirror && incoming.value("kind")=="file" && local.value("kind")=="file" &&
             local.contains("revision") && !classification.isEmpty();
+        if(classificationChange && mirror && !absentPayload && earlierClassificationReceipt(local,incoming)) {
+            if(local.value("baseRevision")==incoming.value("revision"))return result();
+            local.insert("baseRevision",incoming.value("revision"));
+            return save(local,localStamp) ? result() : failed();
+        }
         if(classificationChange && !coordinated)return failed("classification_edit_requires_authority");
 #ifdef Q_OS_WIN
-        // Preserve the existing binding and document without leaving a
-        // recovery barrier that this platform cannot yet publish.
-        if(coordinated)return failed("classification_edit_unsupported");
+        if(coordinated && !classificationExchangeAvailable(files.root))return failed("classification_edit_unsupported");
 #endif
         if (mirror && !local.contains("revision") && compare(b, a) == 1) {
             // The user edited again while the host acknowledged an earlier
@@ -1520,6 +1639,10 @@ bool detail::validHistoricalRecord(const QJsonObject &e) { return validRecordCon
 bool Replica::validRecord(const QJsonObject &e) { return validRecordContents(e, false); }
 bool Replica::scan() {
     if(!d->ready() || !d->recoverHostClassificationEdits())return false;
+#ifdef Q_OS_WIN
+    const auto rootChain = d->files.pinRoot();
+    if (!rootChain) return d->fail(d->files.error);
+#endif
     struct Work { QString path; detail::FileState state; QString hash; };
     QList<Work> work, pending;
     // A metadata writer may atomically replace a small document during
@@ -1536,7 +1659,7 @@ bool Replica::scan() {
             // Presentations include the local file identity and change token.
             // Receivers regenerate them; syncing them would cause a feedback loop.
             // User-edited .iisacc.json classification documents remain replicated.
-            if (detail::indexControlName(name)) continue;
+            if (detail::indexControlName(name) || detail::transientPreview(name)) continue;
             walkedChildren[key].insert(name);
             const auto path = key + '/' + name; detail::FileState state;
             if (physical(path).isEmpty() || seen.size() >= 250000 || !d->files.state(native + '/' + name, &state)) { ok = d->fail("unsupported_or_unavailable_entry"); return; }
@@ -1573,7 +1696,8 @@ bool Replica::scan() {
                 bool listed = false;
                 const auto names = d->files.list(physical(item.path), &listed);
                 QSet<QString> visible;
-                for(const auto &name : names) if(!detail::indexControlName(name)) visible.insert(name);
+                for(const auto &name : names)
+                    if(!detail::indexControlName(name) && !detail::transientPreview(name)) visible.insert(name);
                 sameDirectory = listed && visible == walkedChildren.value(item.path);
             }
             if (current.kind != item.state.kind || (current.stamp != item.state.stamp && !sameDirectory)) {
@@ -1615,7 +1739,7 @@ bool Replica::scan() {
         const auto path = q.value(0).toString();
         // A former receiver could persist a name that this scanner excludes.
         // Absence from the walk is not a deletion; retain its row and bytes.
-        if (detail::indexControlPath(path)) continue;
+        if (detail::indexControlPath(path) || detail::transientPreview(path)) continue;
         if (!seen.contains(path) && QJsonDocument::fromJson(q.value(1).toByteArray()).object().value("kind") != "deleted")
             absent.append(path);
     }
@@ -1636,14 +1760,56 @@ bool Replica::scan() {
 }
 QJsonObject Replica::record(const QString &path) const { return isOpen() && d->journalIntact() ? d->entry(path) : QJsonObject(); }
 bool Replica::resident(const QString &path) const {
+    return residentOrBindingCandidate(path, {});
+}
+bool Replica::residentOrBindingCandidate(const QString &path, const QString &peer) const {
     if (!isOpen() || !d->journalIntact()) return false;
     QString stamp; const auto e = d->entry(path, &stamp);
-    if (e.value("kind") != "file" || stamp == "remote") return false;
+    if (e.value("kind") != "file" || stamp == "remote" || stamp.isEmpty()) return false;
     detail::FileState state;
-    return d->files.state(physical(path), &state) && state.kind == "file" && state.stamp == stamp;
+    if (!d->files.state(physical(path), &state) || state.kind != "file") return false;
+    if (state.stamp == stamp) return true;
+#ifdef Q_OS_WIN
+    // A different process may have stored a preview stream between the
+    // asset and companion downloads. Only the original installation can
+    // enter full content verification in bindVerifiedClassification().
+    qint64 size = 0;
+    bool recorded = false;
+    return !peer.isEmpty() && peer == d->meta("host") && e.contains("revision")
+        && number(e.value("size"), &size) && size == state.size
+        && d->hostInstallationRecorded(peer, e, stamp, state.identity, &recorded) && recorded;
+#else
+    Q_UNUSED(peer);
+    return false;
+#endif
 }
 bool Replica::acceptMetadata(const QString &peer, const QJsonObject &incoming) {
     auto lock = d->lock(); if (!lock) return false;
+    return acceptMetadataLocked(peer, incoming);
+}
+bool Replica::acceptMetadataBatch(const QString &peer, const QList<QJsonObject> &incoming) {
+    if (incoming.isEmpty() || incoming.size() > MetadataBatchLimit) return d->fail("invalid_metadata_batch");
+#ifdef Q_OS_WIN
+    const auto rootChain = d->files.pinRoot();
+    if (!rootChain) return d->fail(d->files.error);
+#endif
+    auto operation = d->lock();
+    if (!operation) return false;
+    if (!d->db.transaction()) return d->fail("journal_transaction_failed");
+    bool committed = false;
+    const auto rollback = qScopeGuard([&] { if (!committed) d->db.rollback(); });
+    for (const auto &entry : incoming) {
+        if (d->files.cancelled && d->files.cancelled()) return d->fail("cancelled");
+        if (entry.value("path").toString().endsWith(".iisacc.json", Qt::CaseInsensitive))
+            return d->fail("invalid_metadata_batch");
+        if (!acceptMetadataLocked(peer, entry)) return false;
+    }
+    if (!d->ready()) return false;
+    if (!d->db.commit()) return d->fail("journal_transaction_failed");
+    committed = true;
+    return true;
+}
+bool Replica::acceptMetadataLocked(const QString &peer, const QJsonObject &incoming) {
     if (!validRecord(incoming) || incoming.value("kind") != "file" || peer != d->meta("host")
         || peer.isEmpty() || !d->journal().contains(incoming)) return d->fail("host_revision_required");
     const auto path = incoming.value("path").toString();
@@ -1695,34 +1861,51 @@ bool Replica::publishStorageMap() {
     if (!d->classificationReady(".iisacc.json") || !iiSocietyContainer::StorageMap(*d->drive).publish(objects, &d->error)) return false;
     d->publishedDataVersion = dataVersion; d->publishedChanges = localChanges; return true;
 }
+namespace {
+// A request pins a version, not just a pathname. Use one queue snapshot per
+// operation so that arrivals after validation cannot be completed by that pass.
+QString selectedDownloadPath(const Replica &replica, const QJsonObject &object) {
+    const auto path = object.value("path").toString();
+    if (physical(path).isEmpty() || !hex(object.value("version").toString())) return {};
+    auto current = replica.objectMetadata(path);
+    if (current.isEmpty()) current = replica.record(path);
+    if (current.value("kind") != "file" || current.value("version") != object.value("version")) return {};
+    return path;
+}
+}
 QStringList Replica::requestedPaths() {
     if (!isOpen() || !d->ready()) return {};
     iiSocietyContainer::StorageMap map(*d->drive); QStringList result;
     for (const auto &value : map.pendingRequests()) {
-        const auto request = value.toObject(); QStringList paths; bool valid = true;
+        const auto request = value.toObject(); QStringList paths;
         for (const auto &item : request.value("objects").toArray()) {
-            const auto object = item.toObject(); const auto path = object.value("path").toString();
-            if (physical(path).isEmpty()) { valid = false; break; }
-            auto current = objectMetadata(path);
-            if (current.isEmpty()) current = record(path);
-            if (current.value("kind") != "file" || current.value("version") != object.value("version")) { valid = false; break; }
+            const auto path = selectedDownloadPath(*this, item.toObject());
+            if (path.isEmpty()) { paths.clear(); break; }
             paths.append(path);
         }
-        if (!valid) map.finishRequest(request.value("id").toString(), "object_changed_select_again");
+        if (paths.isEmpty()) map.finishRequest(request.value("id").toString(), "object_changed_select_again");
         else result.append(paths);
     }
     result.removeDuplicates(); return result;
 }
 void Replica::completeRequests() {
     if (!isOpen() || !d->ready()) return;
-    requestedPaths(); // Reject stale versions before reporting local availability.
     iiSocietyContainer::StorageMap map(*d->drive);
     for (const auto &value : map.pendingRequests()) {
-        const auto request = value.toObject(); bool ready = true;
-        for (const auto &item : request.value("objects").toArray()) {
-            const auto e = item.toObject(); ready &= resident(e.value("path").toString());
+        const auto request = value.toObject();
+        const auto id = request.value("id").toString();
+        const auto objects = request.value("objects").toArray();
+        bool stale = objects.isEmpty(), ready = true;
+        for (const auto &item : objects) {
+            const auto object = item.toObject();
+            const auto path = selectedDownloadPath(*this, object);
+            if (path.isEmpty()) { stale = true; break; }
+            if (!resident(path)) { ready = false; continue; }
+            // A valid resident file can be an unacknowledged local proposal.
+            if (record(path).value("version") != object.value("version")) { stale = true; break; }
         }
-        if (ready) map.finishRequest(request.value("id").toString());
+        if (stale) map.finishRequest(id, "object_changed_select_again");
+        else if (ready) map.finishRequest(id);
     }
 }
 QJsonArray Replica::missingDesktopFiles() const {
@@ -1779,6 +1962,10 @@ QJsonArray Replica::missingPreviews() const {
     return result;
 }
 bool Replica::savePreview(const QJsonObject &entry, const QJsonObject &response) {
+#ifdef Q_OS_WIN
+    const auto rootChain = d->files.pinRoot();
+    if (!rootChain) return d->fail(d->files.error);
+#endif
     auto lock = d->lock(); if (!lock) return false;
     if (!validRecord(entry) || response.value("version") != entry.value("version")) return d->fail("invalid_preview_version");
     const auto decoded = QByteArray::fromBase64Encoding(response.value("data").toString().toLatin1(), QByteArray::AbortOnBase64DecodingErrors);
@@ -1796,12 +1983,8 @@ bool Replica::savePreview(const QJsonObject &entry, const QJsonObject &response)
     return output.open(QIODevice::WriteOnly) && output.write(decoded.decoded) == decoded.decoded.size() && output.commit();
 }
 QJsonObject Replica::namespaceState() const {
-    if (!isOpen() || !d->ready() || !d->classificationReady(".iisacc.json")) return {};
-    auto state = d->journal().state();
-    if (state.isEmpty()) { d->fail("namespace_read_failed"); return {}; }
-    if (!d->classificationReady(".iisacc.json")) return {};
-    state.insert("role", d->meta("host").isEmpty() ? "authority" : "replica");
-    return d->error.isEmpty() ? state : QJsonObject();
+    if (!isOpen() || !d->ready()) return {};
+    return d->validatedNamespace();
 }
 QJsonObject Replica::objectMetadata(const QString &path) const {
     if(!isOpen() || physical(path).isEmpty() || !d->journalIntact() || !d->classificationReady(".iisacc.json"))return {};
@@ -1897,10 +2080,16 @@ bool Replica::bindVerifiedClassification(const QString &peer, const QJsonObject 
     if (localAsset.value("revision") != asset.value("revision") || localDocument.value("revision") != document.value("revision")
         || localAsset.value("version") != asset.value("version") || localDocument.value("version") != document.value("version")
         || !d->files.state(native, &observedAsset) || !d->files.state(documentNative, &observedDocument)
-        || observedAsset.kind != "file" || observedDocument.kind != "file" || observedAsset.stamp != assetStamp
+        || observedAsset.kind != "file" || observedDocument.kind != "file" || assetStamp.isEmpty() || assetStamp == "remote"
         || observedDocument.stamp != documentStamp || observedAsset.size != assetSize || observedDocument.size != documentSize)
         return d->fail("classification_binding_unavailable");
-    if (!d->hostMaterializationMatches(peer, asset, observedAsset, &assetInstalled)
+#ifndef Q_OS_WIN
+    if (observedAsset.stamp != assetStamp) return d->fail("classification_binding_unavailable");
+#endif
+    // On NTFS another process may have attached a preview while the proof
+    // was in flight. Require the previous installation AND the live file ID.
+    // The provider must verify the complete contents before we move its stamp.
+    if (!d->hostInstallationRecorded(peer, asset, assetStamp, observedAsset.identity, &assetInstalled)
         || !d->hostMaterializationMatches(peer, document, observedDocument, &documentInstalled)) return false;
     if (!assetInstalled || !documentInstalled) return d->fail("classification_binding_unavailable");
     if (d->verificationCancellation.stop_requested() || (d->files.cancelled && d->files.cancelled())) return d->fail("cancelled");
@@ -1931,8 +2120,20 @@ bool Replica::bindVerifiedClassification(const QString &peer, const QJsonObject 
         !d->files.state(native, &assetAfter) || !d->files.state(documentNative, &documentAfter)
         || assetAfter.stamp != observedAsset.stamp || assetAfter.identity != observedAsset.identity
         || documentAfter.stamp != observedDocument.stamp || documentAfter.identity != observedDocument.identity ||
-        !d->hostMaterializationMatches(peer,asset,assetAfter,&assetStillInstalled) || !assetStillInstalled ||
         !d->hostMaterializationMatches(peer,document,documentAfter,&documentStillInstalled) || !documentStillInstalled)
+        return d->fail("classification_binding_unavailable");
+#ifdef Q_OS_WIN
+    if (assetAfter.stamp != assetStamp) {
+        // The digest above was verified without holding the operation lock.
+        // Recheck the local row and transfer record after reacquiring it.
+        QString currentStamp;
+        if (d->entry(path, &currentStamp) != localAsset || currentStamp != assetStamp
+            || !d->hostInstallationRecorded(peer, asset, assetStamp, assetAfter.identity, &assetStillInstalled)
+            || !assetStillInstalled || !d->observed(path, assetAfter, asset.value("hash").toString()))
+            return d->fail("classification_binding_unavailable");
+    }
+#endif
+    if (!d->hostMaterializationMatches(peer,asset,assetAfter,&assetStillInstalled) || !assetStillInstalled)
         return d->fail("classification_binding_unavailable");
     return true;
 }
@@ -2018,6 +2219,10 @@ std::optional<qsizetype> Replica::confirmMatchingFiles(const QString &peer,
     const auto &candidate = received.at(first);
     if (candidate.value("kind") != "file" ||
         !record(candidate.value("path").toString()).contains("baseRevision")) return 0;
+#ifdef Q_OS_WIN
+    const auto rootChain = d->files.pinRoot();
+    if (!rootChain) { d->fail(d->files.error); return std::nullopt; }
+#endif
     auto operation = d->lock();
     if (!operation) return std::nullopt;
     const auto reject = [&](const QString &error) -> std::optional<qsizetype> {
@@ -2059,18 +2264,35 @@ std::optional<qsizetype> Replica::confirmMatchingFiles(const QString &peer,
     return count;
 }
 bool Replica::verifyHostChanges(const QString &peer, qint64 after, qint64 through,
-                                const QList<QJsonObject> &received) {
+                                const QList<QJsonObject> &received, QJsonObject *unchangedCheckpoint) {
+    if (unchangedCheckpoint) *unchangedCheckpoint = {};
     // One SQLite read snapshot keeps every locally reconstructed page on the
     // same accepted journal. A later host revision is outside this bound.
     const auto result = d->readSnapshot([&]() -> QJsonObject {
         if (peer.isEmpty() || peer != d->meta("host")) return d->failed("host_revision_required");
         if (after < 0 || through < after || received.size() > 250000)
             return d->failed("invalid_host_change_range");
+        // Only an established mirror at the exact verified head can reuse
+        // its durable cursor. Never carry this check over a network callback.
+        const auto verified = [&]() -> QJsonObject {
+            if (unchangedCheckpoint && received.isEmpty() && after == through && d->meta("bootstrapComplete") == "1") {
+                const auto state = d->journal().state();
+                if (state.isEmpty()) return d->failed("namespace_read_failed");
+                const auto saved = peerState(peer);
+                if (!d->error.isEmpty()) return d->failed();
+                if (state.value("sequence") == QString::number(through)
+                    && state.value("namespace") == saved.value("container")
+                    && state.value("authority") == saved.value("replica")
+                    && saved.value("pulled") == QString::number(through))
+                    *unchangedCheckpoint = saved;
+            }
+            return {{"ok", true}};
+        };
         // NamespaceJournal uses zero as its current-head sentinel. Here zero
         // is instead an explicitly captured empty range, even if the journal
         // advanced between the remote changes response and its import.
         if (through == 0)
-            return received.isEmpty() ? QJsonObject{{"ok", true}} : d->failed("host_change_list_mismatch");
+            return received.isEmpty() ? verified() : d->failed("host_change_list_mismatch");
         auto ledger = d->journal(); qint64 cursor = after; qsizetype index = 0;
         while (true) {
             if (d->files.cancelled && d->files.cancelled()) return d->failed("cancelled");
@@ -2085,38 +2307,64 @@ bool Replica::verifyHostChanges(const QString &peer, qint64 after, qint64 throug
             if (!ok || next <= cursor || next >= through) return d->failed("host_journal_unavailable");
             cursor = next;
         }
-        return index == received.size() ? QJsonObject{{"ok", true}} : d->failed("host_change_list_mismatch");
+        return index == received.size() ? verified() : d->failed("host_change_list_mismatch");
     });
     if (!result.value("ok").toBool()) return d->fail(result.value("error").toString("host_change_verification_failed"));
     return true;
 }
 QJsonObject Replica::changes(qint64 after, qint64 through) {
+    return changePage(after, through, nullptr);
+}
+QJsonObject Replica::changePage(qint64 after, qint64 through, QJsonObject *manifestBase) {
     return d->readSnapshot([&]()->QJsonObject {
+    if (manifestBase) {
+        const auto base = d->validatedNamespace();
+        if (base.isEmpty()) return d->failed();
+        if (base.value("role") != "replica") return d->failed("host_revision_required");
+        if (!manifestBase->isEmpty() && *manifestBase != base) return d->failed("namespace_changed");
+        *manifestBase = base;
+        // Do not propose any files from the previous drive during adoption.
+        if (d->meta("bootstrapComplete") != "1") {
+            if (!d->error.isEmpty()) return d->failed();
+            return QJsonObject{{"ok", true}, {"entries", QJsonArray()}, {"through", QString::number(after)},
+                    {"next", QString::number(after)}, {"more", false}};
+        }
+    }
     if (d->meta("host").isEmpty()) {
-        auto result = d->journal().changes(after, through, false);
-        result.insert("container", containerId()); result.insert("replica", replicaId()); return result;
+        return d->hostChanges(after, through);
     }
     const auto current = d->meta("sequence").toLongLong(); if (!through) through = current;
     if (after < 0 || after > through || through > current) return d->failed("invalid_change_cursor");
     QSqlQuery q(d->db); q.prepare("SELECT data,sequence FROM entries WHERE sequence>? AND sequence<=? ORDER BY sequence LIMIT 128");
     q.addBindValue(after); q.addBindValue(through); if (!q.exec()) return d->failed(q.lastError().text());
-    QJsonArray entries; qint64 next = after, bytes = 0; int rows = 0; bool limited = false;
+    QJsonArray entries,held; qint64 next = after, bytes = 0; int rows = 0; bool limited = false;
     while (q.next()) {
         auto e = QJsonDocument::fromJson(q.value(0).toByteArray()).object();
         const auto sequence = q.value(1).toLongLong(); e.insert("sequence", QString::number(sequence));
         ++rows;
         // Do not propose old private rows, but advance past them so a page
         // containing only such rows cannot stall later public changes.
-        if (detail::indexControlPath(e.value("path").toString())) { next = sequence; continue; }
+        if (detail::indexControlPath(e.value("path").toString()) || detail::transientPreview(e.value("path").toString())) {
+            next = sequence; continue;
+        }
         if (e.contains("revision")) { next = sequence; continue; }
         if (!e.contains("baseRevision")) e.insert("baseRevision", "");
         const auto length = json(e).size() + 1;
         if (bytes + length > 256 * 1024) { limited = true; break; }
+        // Keep the draft visible to local observers. The generic wire path
+        // cannot commit it. Its sequence pins the durable upload cursor.
+        if(e.value("path").toString().endsWith(".iisacc.json",Qt::CaseInsensitive) && e.value("kind")=="file") {
+            auto confirmed=d->journal().object(e.value("path").toString());
+            confirmed.remove("locations");
+            if(d->earlierClassificationReceipt(e,confirmed))held.append(QString::number(sequence));
+        }
         entries.append(e); next = sequence; bytes += length;
     }
     const bool more = limited || (rows == 128 && next < through);
-    return {{"ok", true}, {"container", containerId()}, {"replica", replicaId()}, {"entries", entries},
+    QJsonObject page{{"ok", true}, {"container", containerId()}, {"replica", replicaId()}, {"entries", entries},
         {"through", QString::number(through)}, {"next", QString::number(more ? next : through)}, {"more", more}};
+    if(!held.isEmpty())page.insert("heldClassifications",held);
+    return page;
     });
 }
 QJsonObject Replica::handle(const QString &peer, const QJsonObject &request) {
@@ -2126,19 +2374,30 @@ QJsonObject Replica::handle(const QString &peer, const QJsonObject &request, boo
     return handleRequest(peer, request, refreshIndex, nullptr);
 }
 QJsonObject Replica::handleRequest(const QString &peer, const QJsonObject &request, bool refreshIndex,
-                                  const std::atomic_bool *authority) {
+                                  const std::atomic_bool *authority, const QByteArray *localBytes) {
     if (peer.isEmpty() || peer.size() > 256 || json(request).size() > 400000) return d->failed("invalid_peer_or_request");
+#ifdef Q_OS_WIN
+    const auto rootChain = d->files.pinRoot();
+    if (!rootChain) return d->failed(d->files.error);
+#endif
     if (!d->ready()) return d->failed();
-    if (authority && !authority->load(std::memory_order_acquire)) return d->failed("sync_peer_not_authorized");
+    // The worker's admitted peer may only talk to the authority. Validate
+    // the binding under this request's root pin, with no intervening dispatch.
+    if (authority) {
+        if (!authority->load(std::memory_order_acquire)) return d->failed("sync_peer_not_authorized");
+        if (!d->binding().isEmpty()) return d->failed("mirror_cannot_be_primary_host");
+        if (!d->error.isEmpty()) return d->failed();
+        if (!authority->load(std::memory_order_acquire)) return d->failed("sync_peer_not_authorized");
+    }
     const auto action = request.value("action").toString();
     if (request.contains("container") && request.value("container").toString() != containerId()) return d->failed("remote_container_changed");
     if (action.startsWith("drive.")) return d->driveRequest(request, authority);
     if(action=="classification.propose") {
-        auto operation=d->lock(0, authority);if(!operation)return d->failed();
+        auto operation=d->lockAfterValidation(0, authority);if(!operation)return d->failed();
         return d->hostClassificationProposal(request);
     }
     if (action == "describe") {
-        const auto state = namespaceState();
+        const auto state = d->validatedNamespace();
         if (state.isEmpty()) return d->failed();
         if (state.value("role") != "authority") return d->failed("mirror_cannot_be_primary_host");
         return {{"ok", true}, {"protocol", 2}, {"namespaceVersion", 1}, {"namespace", state}, {"manifestVersion", 1}, {"snapshotVersion", 1}, {"classificationBindingVersion", 1}, {"classificationEditVersion",1}, {"transferWindow", 4}, {"inlineBytes", int(InlineBytes)},
@@ -2149,16 +2408,21 @@ QJsonObject Replica::handleRequest(const QString &peer, const QJsonObject &reque
         if (!d->meta("host").isEmpty()) return d->failed("mirror_cannot_be_primary_host");
         if (!d->error.isEmpty()) return d->failed();
         if (!number(request.value("after"), &after) || !number(request.value("through"), &through)) return d->failed("invalid_namespace_cursor");
-        return journal(after, through);
+        return d->readValidatedSnapshot([&]{return d->journal().changes(after,through,true);});
     }
     if (action == "changes") {
         qint64 after = 0, through = 0;
         if ((request.contains("after") && !number(request.value("after"), &after)) || (request.contains("through") && !number(request.value("through"), &through))) return d->failed("invalid_change_cursor");
+        if (authority && !refreshIndex) {
+            return d->readValidatedSnapshot([&] {
+                if (!d->meta("host").isEmpty()) return d->failed("mirror_cannot_be_primary_host");
+                return d->error.isEmpty() ? d->hostChanges(after, through) : d->failed();
+            });
+        }
         if (refreshIndex && !through && !scan()) return d->failed();
         return changes(after, through);
     }
     if (action == "manifest") {
-        if (!d->ready()) return d->failed();
         const auto snapshot = request.value("snapshot").toObject();
         if (request.contains("snapshot") && (!validSnapshot(snapshot) || !d->meta("host").isEmpty())) return d->failed("invalid_snapshot");
         if (!d->error.isEmpty()) return d->failed();
@@ -2224,7 +2488,7 @@ QJsonObject Replica::handleRequest(const QString &peer, const QJsonObject &reque
         }
         return response;
     }
-    auto lock = d->lock(0, authority); if (!lock) return d->failed();
+    auto lock = d->lockAfterValidation(0, authority); if (!lock) return d->failed();
     if (action == "snapshot.complete") {
         const auto state = d->manifests.value(peer);
         if (!state || !state->complete || state->snapshot.isEmpty() || state->id != request.value("manifest")
@@ -2344,10 +2608,25 @@ QJsonObject Replica::handleRequest(const QString &peer, const QJsonObject &reque
         return result;
     }
     if (action == "chunk") {
-        qint64 offset; const auto encoded = request.value("data").toString().toLatin1();
-        const auto decoded = QByteArray::fromBase64Encoding(encoded, QByteArray::AbortOnBase64DecodingErrors);
-        if (e.value("kind") != "file" || !number(request.value("offset"), &offset) || !request.value("data").isString() || !decoded
-            || decoded.decoded.size() > ChunkBytes || offset > e.value("size").toString().toLongLong() - decoded.decoded.size()) return d->failed("invalid_chunk");
+        qint64 offset;
+        if (e.value("kind") != "file" || !number(request.value("offset"), &offset)) return d->failed("invalid_chunk");
+        QByteArray bytes;
+        if (localBytes) {
+            // Only the in-process synchronizer has this argument. Network
+            // callers always use the bounded, single-chunk base64 protocol.
+            if (authority || request.contains("data") || localBytes->isEmpty() || localBytes->size() > 4 * ChunkBytes)
+                return d->failed("invalid_chunk");
+            if (localBytes->size() > ChunkBytes && (!path.startsWith("models/") || peer != d->meta("host")
+                || !d->journal().contains(e))) return d->failed("host_revision_required");
+            bytes = *localBytes;
+        } else {
+            const auto data = request.value("data");
+            if (!data.isString()) return d->failed("invalid_chunk");
+            const auto decoded = QByteArray::fromBase64Encoding(data.toString().toLatin1(), QByteArray::AbortOnBase64DecodingErrors);
+            if (!decoded || decoded.decoded.size() > ChunkBytes) return d->failed("invalid_chunk");
+            bytes = decoded.decoded;
+        }
+        if (offset > e.value("size").toString().toLongLong() - bytes.size()) return d->failed("invalid_chunk");
         const auto part = d->transfer(peer, e); detail::FileState state;
         if (!d->protectTransfer(part)) return d->failed();
         if (!d->files.state(part, &state) || state.kind != "file") {
@@ -2355,9 +2634,9 @@ QJsonObject Replica::handleRequest(const QString &peer, const QJsonObject &reque
             return d->failed("begin_transfer_first");
         }
         const auto free = QStorageInfo(d->files.root).bytesAvailable();
-        if (free >= 0 && free < decoded.decoded.size() + 1024 * 1024) return d->failed("insufficient_storage");
-        if (!d->files.append(part, offset, decoded.decoded)) return d->failed(d->files.error);
-        return {{"ok", true}, {"offset", QString::number(offset + decoded.decoded.size())}};
+        if (free >= 0 && free < bytes.size() + 1024 * 1024) return d->failed("insufficient_storage");
+        if (!d->files.append(part, offset, bytes)) return d->failed(d->files.error);
+        return {{"ok", true}, {"offset", QString::number(offset + bytes.size())}};
     }
     return d->failed("unsupported_sync_action");
 }

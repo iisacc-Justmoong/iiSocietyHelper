@@ -1,3 +1,5 @@
+#include <cstdio>
+#include <QElapsedTimer>
 #include "../TestWorkspace.h"
 #include <iiSocietyHelper/Sync/Synchronizer.h>
 #include <SocietyDrive.h>
@@ -12,6 +14,7 @@
 #include <QSet>
 #include <QTemporaryDir>
 #include <QImage>
+#include <QThread>
 #include <QUuid>
 using namespace iiSocietyHelper::Sync;
 static void put(const QString &path, const QByteArray &data) {
@@ -19,16 +22,22 @@ static void put(const QString &path, const QByteArray &data) {
     CTEST_CHECK(f.open(QIODevice::WriteOnly)); CTEST_COMPARE(f.write(data), data.size());
 }
 class OnDemandTests : public QObject {
-    void cycle(Replica &client, Replica &host, QStringList &reads) {
+    void cycle(Replica &client, Replica &host, QStringList &reads, bool slowIdentities = false) {
+        int changePages = 0;
         Synchronizer sync(&client); CTEST_CHECK(sync.setContentPolicy(Synchronizer::ContentPolicy::MetadataFirst));
         helper_ctest::SignalRecorder done(&sync, &Synchronizer::finished);
         connect(&sync, &Synchronizer::requestReady, &sync, [&](auto id, auto, auto wire) {
             const auto request = wire.value("message").toObject();
-            if (request.value("action") == "read") reads.append(request.value("entry").toObject().value("path").toString());
+            if (request.value("action") == "changes") ++changePages;
+            if (request.value("action") == "read") {
+                if (slowIdentities && reads.isEmpty()) QThread::msleep(1100);
+                reads.append(request.value("entry").toObject().value("path").toString());
+            }
             sync.receive(id, {{"ok", true}, {"result", host.handle("phone", request)}});
         });
         CTEST_CHECK(sync.start("host")); CTEST_WAIT_COMPARE_TIMEOUT(done.size(), 1, 15000);
         CTEST_CHECK_MESSAGE(done[0][1].toBool(), qPrintable(done[0][2].toString()));
+        if (slowIdentities) CTEST_COMPARE(changePages, 1);
     }
 public:
     void targetedTransferCannotPublishAfterTheMirroredVersionChanges() {
@@ -88,15 +97,29 @@ public:
         CTEST_CHECK(client.open(a.path(),QString(64,'a')) && host.open(b.path(),QString(64,'a')));
         QStringList reads;
         bool sharedBeforePayload = false;
+        bool delayed = false, rescannedSelection = false;
+        QList<qint64> durableModelOffsets;
+        QList<QPair<QString,QJsonObject>> firstWindow;
+        bool reversed=false;
         QStringList proposals;
         const auto run = [&] {
             Synchronizer sync(&client);
             CTEST_CHECK(sync.setContentPolicy(Synchronizer::ContentPolicy::DesktopReplica));
             CTEST_CHECK(sync.setMergeInitialLocalFiles(true));
             sync.setExpectedHost("host",host.containerId());
+            connect(&sync,&Synchronizer::progress,&sync,[&](const QString &path, qint64 written, qint64) {
+                if (path=="models/A/weights.bin") durableModelOffsets.append(written);
+                if (!delayed && path=="models/A/weights.bin") {
+                    // A single LAN window can exceed the background refresh interval.
+                    delayed = true;
+                    QThread::msleep(1100);
+                }
+            });
             helper_ctest::SignalRecorder done(&sync,&Synchronizer::finished);
             connect(&sync,&Synchronizer::requestReady,&sync,[&](auto id,auto,auto wire) {
                 const auto request=wire.value("message").toObject();
+                if (delayed && request.value("action")=="changes" && !client.resident("models/A/weights.bin"))
+                    rescannedSelection = true;
                 if(request.value("action")=="begin" || request.contains("inlineData")) proposals.append(request.value("entry").toObject().value("path").toString());
                 if(request.value("action")=="read") {
                     const auto path=request.value("entry").toObject().value("path").toString();
@@ -104,6 +127,17 @@ public:
                         sharedBeforePayload = !client.bootstrapping() && host.resident("files/outgoing.bin")
                             && !client.resident(path);
                     reads.append(path);
+                    if(path=="models/A/weights.bin" && !reversed) {
+                        firstWindow.append(qMakePair(id,host.handle("desktop",request)));
+                        if(firstWindow.size()==4) {
+                            reversed=true;
+                            while(!firstWindow.isEmpty()) {
+                                const auto response=firstWindow.takeLast();
+                                sync.receive(response.first,{{"ok",true},{"result",response.second}});
+                            }
+                        }
+                        return;
+                    }
                 }
                 sync.receive(id,{{"ok",true},{"result",host.handle("desktop",request)}});
             });
@@ -119,17 +153,66 @@ public:
         iiSocietyContainer::StorageMap map(*drive);
         CTEST_COMPARE(map.object("models/A/weights.bin").value("kind"),"file");
         put(a.filePath("Files/new.bin"), QByteArray(700123, 'u'));
+        // Windows ReplaceFile can briefly expose a backup for an NTFS preview.
+        put(a.filePath("Files/.new.bin.iisacc-preview~RF12d7900.TMP"), "derived");
+        put(a.filePath("Files/.new.bin.iisacc-preview~RFnotes.TMP"), "user");
+        put(a.filePath("Files/ordinary~RF12d7900.TMP"), "user");
         put(a.filePath("Files/backlog.iisacc.json"), QByteArray(1024, 'j'));
+        // Private coalescing must not increase the network chunk bound.
+        const auto oversized=client.handle("host",{{"action","chunk"},{"entry",client.record("models/A/weights.bin")},
+            {"offset","0"},{"data",QString::fromLatin1(weights.left(Replica::ChunkBytes+1).toBase64())}});
+        CTEST_CHECK(!oversized.value("ok").toBool());
+        CTEST_COMPARE(oversized.value("error").toString(),QString("invalid_chunk"));
         const auto request=map.request({"models/A/weights.bin"}); CTEST_CHECK(!request.isEmpty());
         run();
         CTEST_CHECK(sharedBeforePayload && client.resident("files/incoming.bin"));
+        CTEST_CHECK(reversed && firstWindow.isEmpty() && delayed && !rescannedSelection);
+        // Five individually verified reads, two durable receiver writes.
+        CTEST_COMPARE(reads.count("models/A/weights.bin"), 5);
+        CTEST_COMPARE(durableModelOffsets, (QList<qint64>{4 * Replica::ChunkBytes, weights.size()}));
         CTEST_CHECK(proposals.contains("files/new.bin"));
+        CTEST_CHECK(!proposals.contains("files/.new.bin.iisacc-preview~RF12d7900.TMP"));
+        CTEST_CHECK(!host.resident("files/.new.bin.iisacc-preview~RF12d7900.TMP"));
+        CTEST_CHECK(host.resident("files/.new.bin.iisacc-preview~RFnotes.TMP"));
+        CTEST_CHECK(host.resident("files/ordinary~RF12d7900.TMP"));
         CTEST_CHECK(proposals.indexOf("files/new.bin") < proposals.indexOf("files/backlog.iisacc.json"));
         CTEST_CHECK(client.resident("models/A/model_index.json"));
         CTEST_CHECK(map.available({"models/A/weights.bin"}));
         CTEST_CHECK(!client.resident("models/B/weights.bin") && !reads.contains("models/B/weights.bin"));
         QFile f(a.filePath("Models/A/weights.bin")); CTEST_CHECK(f.open(QIODevice::ReadOnly));
         CTEST_COMPARE(f.readAll(),weights);
+    }
+    void changedLocalFileRollsBackMetadataGroup() {
+        const auto root = society_test::root(QString::fromUtf8(SYNC_TEST_DIRECTORY));
+        QTemporaryDir a(root+"/batch-client-XXXXXX.societycontainer"), b(root+"/batch-host-XXXXXX.societycontainer");
+        CTEST_CHECK(iiSocietyContainer::SocietyDrive::create(a.path()));
+        CTEST_CHECK(iiSocietyContainer::SocietyDrive::create(b.path()));
+        put(b.filePath("Models/a.bin"), "first");
+        put(b.filePath("Models/b.bin"), "second");
+        Replica client, host;
+        CTEST_CHECK(client.open(a.path(),QString(64,'a')) && host.open(b.path(),QString(64,'a')));
+        bool edited = false, payload = false;
+        Synchronizer sync(&client);
+        CTEST_CHECK(sync.setContentPolicy(Synchronizer::ContentPolicy::MetadataFirst));
+        helper_ctest::SignalRecorder done(&sync, &Synchronizer::finished);
+        const auto working = a.filePath("Models/b.bin");
+        connect(&sync, &Synchronizer::requestReady, &sync, [&](auto id, auto, auto wire) {
+            const auto message = wire.value("message").toObject();
+            const auto answer = host.handle("phone", message);
+            payload |= message.value("action") == "read";
+            if (!edited && message.value("action") == "manifest") {
+                edited = true;
+                put(working, "late edit");
+            }
+            sync.receive(id, {{"ok", true}, {"result", answer}});
+        });
+        CTEST_CHECK(sync.start("host")); CTEST_WAIT_COMPARE_TIMEOUT(done.size(), 1, 15000);
+        CTEST_CHECK(edited && !payload && !done[0][1].toBool());
+        CTEST_COMPARE(done[0][2].toString(), "pending_local_change_requires_merge");
+        CTEST_CHECK(client.record("models/a.bin").isEmpty());
+        CTEST_CHECK(!QFileInfo::exists(a.filePath("Models/a.bin")));
+        QFile bytes(working); CTEST_CHECK(bytes.open(QIODevice::ReadOnly));
+        CTEST_COMPARE(bytes.readAll(), QByteArray("late edit"));
     }
     void firstConnectionDoesNotWaitForThePhotoLibrary() {
         QTemporaryDir a((society_test::root(QString::fromUtf8(SYNC_TEST_DIRECTORY)) + QStringLiteral("/first-gallery-a-XXXXXX.societycontainer"))), b((society_test::root(QString::fromUtf8(SYNC_TEST_DIRECTORY)) + QStringLiteral("/first-gallery-b-XXXXXX.societycontainer")));
@@ -142,7 +225,7 @@ public:
         auto drive = iiSocietyContainer::SocietyDrive::open(a.path()); CTEST_CHECK(drive && drive->isReady());
         iiSocietyContainer::StorageMap map(*drive);
         CTEST_COMPARE(map.object("models/Checkpoint/model.safetensors").value("kind"), "file");
-        cycle(phone, host, reads); CTEST_COMPARE(reads.size(), 16);
+        cycle(phone, host, reads, true); CTEST_COMPARE(reads.size(), 16);
         CTEST_COMPARE(QSet<QString>(reads.cbegin(), reads.cend()).size(), 16);
         // Remaining identities survive process restart and hydrate in the next bounded round.
         phone.close(); CTEST_CHECK(phone.open(a.path(), QString(64, 'a')));
@@ -186,16 +269,21 @@ public:
         const auto request = map.request({"models/selected.bin"}); CTEST_CHECK(!request.isEmpty());
         Synchronizer sync(&phone); sync.setContentPolicy(Synchronizer::ContentPolicy::MetadataFirst);
         helper_ctest::SignalRecorder finished(&sync, &Synchronizer::finished); bool waiting = false;
+        QElapsedTimer elapsed; elapsed.start();
+        bool readyBeforeRead = false;
         connect(&sync, &Synchronizer::requestReady, &sync, [&](auto id, auto, auto wire) {
             const auto message = wire.value("message").toObject();
+            if (qEnvironmentVariableIsSet("SOCIETY_SYNC_TRACE"))
+                fprintf(stderr,"selection elapsed_ms=%lld action=%s\n",elapsed.elapsed(),qPrintable(message.value("action").toString()));
             if (message.value("action") == "read" && message.value("entry").toObject().value("path") == "files/backlog.bin") {
+                readyBeforeRead = map.requestState(request).value("state") == "ready";
                 waiting = true; return;
             }
             sync.receive(id, {{"ok", true}, {"result", host.handle("phone", message)}});
         });
         CTEST_CHECK(sync.start("host")); CTEST_WAIT_COMPARE_TIMEOUT(map.requestState(request).value("state"), "ready", 3000);
         CTEST_WAIT_VERIFY(waiting, 3000); CTEST_CHECK(finished.isEmpty()); CTEST_CHECK(sync.busy());
-        CTEST_CHECK(map.available({"models/selected.bin"}));
+        CTEST_CHECK(readyBeforeRead && map.available({"models/selected.bin"}));
         QFile downloaded(a.filePath("Models/selected.bin")); CTEST_CHECK(downloaded.open(QIODevice::ReadOnly));
         CTEST_COMPARE(downloaded.readAll(), model); sync.stop();
     }
@@ -210,17 +298,28 @@ public:
         iiSocietyContainer::StorageMap map(*iiSocietyContainer::SocietyDrive::open(a.path()));
         Synchronizer sync(&phone); sync.setContentPolicy(Synchronizer::ContentPolicy::MetadataFirst);
         helper_ctest::SignalRecorder finished(&sync, &Synchronizer::finished); bool waiting = false;
+        bool receiptBeforeRead = false;
+        QElapsedTimer elapsed; elapsed.start();
         connect(&sync, &Synchronizer::requestReady, &sync, [&](auto id, auto, auto wire) {
             const auto message = wire.value("message").toObject();
+            if (qEnvironmentVariableIsSet("SOCIETY_SYNC_TRACE"))
+                fprintf(stderr,"priority elapsed_ms=%lld action=%s\n",elapsed.elapsed(),qPrintable(message.value("action").toString()));
             if (message.value("action") == "read" && message.value("entry").toObject().value("path") == "files/backlog.bin") {
+                // Check the causal boundary itself, before returning control
+                // to the scheduler or allowing the unrelated read to finish.
+                const auto receipt=map.object("generation-history/new.png").value("revision");
+                receiptBeforeRead = !receipt.toString().isEmpty() && receipt == host.record("generation-history/new.png").value("revision");
                 waiting = true; return;
             }
             sync.receive(id, {{"ok", true}, {"result", host.handle("phone", message)}});
         });
         CTEST_CHECK(sync.start("host"));
         CTEST_WAIT_VERIFY(map.object("generation-history/new.png").contains("revision"), 3000);
+        CTEST_WAIT_VERIFY(waiting || !finished.isEmpty(), 3000);
+        CTEST_CHECK_MESSAGE(finished.isEmpty(), finished.isEmpty() ? "" : qPrintable(finished.first()[2].toString()));
+        CTEST_CHECK(waiting && receiptBeforeRead);
         CTEST_COMPARE(map.object("generation-history/new.png").value("revision"), host.record("generation-history/new.png").value("revision"));
-        CTEST_WAIT_VERIFY(waiting, 3000); CTEST_CHECK(finished.isEmpty()); CTEST_CHECK(sync.busy());
+        CTEST_CHECK(sync.busy());
         QFile uploaded(b.filePath("Generation History/new.png")); CTEST_CHECK(uploaded.open(QIODevice::ReadOnly));
         CTEST_COMPARE(uploaded.readAll(), QByteArray(100123, 'g')); sync.stop();
     }
@@ -323,6 +422,41 @@ public:
         phone.close(); CTEST_CHECK(phone.open(a.path(), QString(64, 'a'))); CTEST_CHECK(phone.scan());
         CTEST_CHECK(phone.changes().value("entries").toArray().isEmpty());
     }
+    void completionRequiresSelectedLocalVersion() {
+        const auto root = society_test::root(QString::fromUtf8(SYNC_TEST_DIRECTORY));
+        QTemporaryDir mirror(root + "/version-a-XXXXXX.societycontainer");
+        QTemporaryDir original(root + "/version-b-XXXXXX.societycontainer");
+        CTEST_CHECK(iiSocietyContainer::SocietyDrive::create(mirror.path()));
+        CTEST_CHECK(iiSocietyContainer::SocietyDrive::create(original.path()));
+        const auto key = QStringLiteral("models/model.bin");
+        put(original.filePath("Models/model.bin"), "host version");
+        Replica client, host;
+        CTEST_CHECK(client.open(mirror.path(), QString(64, 'a')));
+        CTEST_CHECK(host.open(original.path(), QString(64, 'a')));
+        QStringList reads;
+        cycle(client, host, reads);
+        iiSocietyContainer::StorageMap map(*iiSocietyContainer::SocietyDrive::open(mirror.path()));
+        const auto first = map.request({key});
+        CTEST_CHECK(!first.isEmpty());
+        cycle(client, host, reads);
+        CTEST_COMPARE(map.requestState(first).value("state"), "ready");
+        // The local journal now contains a resident proposal. The same path
+        // still has an earlier, selected authority version in the host journal.
+        const auto request = map.request({key});
+        CTEST_CHECK(!request.isEmpty());
+        const auto path = mirror.filePath("Models/model.bin");
+        put(path, "local proposal");
+        CTEST_CHECK(client.scan());
+        CTEST_CHECK(client.resident(key));
+        CTEST_CHECK(client.record(key).value("version") != client.objectMetadata(key).value("version"));
+        client.completeRequests();
+        const auto result = map.requestState(request);
+        CTEST_CHECK_MESSAGE(result.value("state") == "failed", qPrintable(result.value("state").toString()));
+        CTEST_COMPARE(result.value("error"), "object_changed_select_again");
+        QFile file(path);
+        CTEST_CHECK(file.open(QIODevice::ReadOnly));
+        CTEST_COMPARE(file.readAll(), QByteArray("local proposal"));
+    }
     void staleRequestAndRemoteDeletion() {
         QTemporaryDir a((society_test::root(QString::fromUtf8(SYNC_TEST_DIRECTORY)) + QStringLiteral("/demand-a-XXXXXX.societycontainer"))), b((society_test::root(QString::fromUtf8(SYNC_TEST_DIRECTORY)) + QStringLiteral("/demand-b-XXXXXX.societycontainer")));
         CTEST_CHECK(iiSocietyContainer::SocietyDrive::create(a.path())); CTEST_CHECK(iiSocietyContainer::SocietyDrive::create(b.path()));
@@ -352,6 +486,7 @@ int main(int argc, char** argv)
     runner.run("targetedTransferCannotPublishAfterTheMirroredVersionChanges", [&] { FlushDeferredDeletes cleanup; tests.targetedTransferCannotPublishAfterTheMirroredVersionChanges(); });
     runner.run("validatedHostDoesNotWaitForPendingUploads", [&] { FlushDeferredDeletes cleanup; tests.validatedHostDoesNotWaitForPendingUploads(); });
     runner.run("desktopSharesBeforeBulkAndFetchesSelectedWeights", [&] { FlushDeferredDeletes cleanup; tests.desktopSharesBeforeBulkAndFetchesSelectedWeights(); });
+    runner.run("changedLocalFileRollsBackMetadataGroup", [&] { FlushDeferredDeletes cleanup; tests.changedLocalFileRollsBackMetadataGroup(); });
     runner.run("firstConnectionDoesNotWaitForThePhotoLibrary", [&] { FlushDeferredDeletes cleanup; tests.firstConnectionDoesNotWaitForThePhotoLibrary(); });
     runner.run("metadataIsVisibleWhileAnUnrelatedConflictWaitsForBytes", [&] { FlushDeferredDeletes cleanup; tests.metadataIsVisibleWhileAnUnrelatedConflictWaitsForBytes(); });
     runner.run("selectedDownloadFinishesBeforeUnrelatedConflictReconciliation", [&] { FlushDeferredDeletes cleanup; tests.selectedDownloadFinishesBeforeUnrelatedConflictReconciliation(); });
@@ -360,6 +495,7 @@ int main(int argc, char** argv)
     runner.run("cancellationDuringTransferLeavesNoPublishedOriginal", [&] { FlushDeferredDeletes cleanup; tests.cancellationDuringTransferLeavesNoPublishedOriginal(); });
     runner.run("previewsAndCancellationDoNotFetchOriginals", [&] { FlushDeferredDeletes cleanup; tests.previewsAndCancellationDoNotFetchOriginals(); });
     runner.run("metadataThenSelectedModelAndGeneratedUpload", [&] { FlushDeferredDeletes cleanup; tests.metadataThenSelectedModelAndGeneratedUpload(); });
+    runner.run("completionRequiresSelectedLocalVersion", [&] { FlushDeferredDeletes cleanup; tests.completionRequiresSelectedLocalVersion(); });
     runner.run("staleRequestAndRemoteDeletion", [&] { FlushDeferredDeletes cleanup; tests.staleRequestAndRemoteDeletion(); });
     return runner.result();
 }
