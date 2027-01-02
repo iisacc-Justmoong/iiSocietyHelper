@@ -96,11 +96,11 @@ bool readRecord(const QFileInfo &info, const QString &instance, Record *result)
     return true;
 }
 
-bool intactRoot(const QString &root)
+bool intactRoot(const QString &root, local::DirectoryValidation *validation = nullptr)
 {
     const QFileInfo info(root);
     return info.isDir() && !info.isSymLink() && info.canonicalFilePath() == root
-        && local::validateDirectory(root, nullptr);
+        && (validation ? validation->validate(root, nullptr) : local::validateDirectory(root, nullptr));
 }
 
 // Presence cleanup is best effort. Never follow a replacement observation
@@ -155,10 +155,10 @@ struct AsyncStopData {
 
 // All recurring filesystem work consumes values and runs outside the UI thread.
 PresenceResult inspectPresence(const QString &root, const Peer &local, quint64 sequence,
-                               bool publish, bool scan = true)
+                               bool publish, bool scan = true, local::DirectoryValidation *validation = nullptr)
 {
     PresenceResult result;
-    if (!intactRoot(root)) {
+    if (!intactRoot(root, validation)) {
         result.error = QStringLiteral("The Society Helper observation directory disappeared or was redirected.");
         return result;
     }
@@ -233,7 +233,7 @@ public:
             requestCycle(true);
         });
         QObject::connect(watcher, &QFileSystemWatcher::directoryChanged, owner, [this] {
-#ifdef Q_OS_WIN
+#if defined(Q_OS_WIN) || defined(Q_OS_MACOS)
             if (!detail::presenceScanDue(options.heartbeatIntervalMs, clock.elapsed() - lastScan, cycleInFlight)) return;
 #endif
             requestCycle(false);
@@ -263,6 +263,7 @@ public:
     quint64 sequence = 0;
     bool running = false;
     qint64 lastScan = 0;
+    local::DirectoryValidation presenceValidation;
     QMap<QString, Observation> observations;
     DeliveryStore delivery;
     std::unique_ptr<detail::PresenceWorker> presenceWorker, automaticWorker;
@@ -318,16 +319,17 @@ public:
         const auto heartbeat = publish ? ++sequence : sequence;
         const auto callbacks = cycleCallbacks;
         const bool admitted = detail::PresenceWorker::submit(presenceWorker,
-            [this, callbacks, epoch, directory, peer, heartbeat, publish] {
+            [this, callbacks, epoch, directory, peer, heartbeat, publish, validation = presenceValidation]() mutable {
             PresenceResult result;
             try {
-                result = inspectPresence(directory, peer, heartbeat, publish);
+                result = inspectPresence(directory, peer, heartbeat, publish, true, &validation);
             }
             catch (const std::exception &error) { result.error = QString::fromUtf8(error.what()); }
             catch (...) { result.error = QStringLiteral("Cannot inspect Society Helper presence."); }
-            callbacks->post([this, epoch, result = std::move(result)] {
+            callbacks->post([this, epoch, result = std::move(result), validation = std::move(validation)] {
                 const QPointer<Helper> guard(q);
                 if (!running || presenceEpoch != epoch) return;
+                presenceValidation = validation;
                 cycleInFlight = false;
                 if (!result.error.isEmpty()) {
                     (void)q->stopAsync();
@@ -787,6 +789,7 @@ bool Helper::stopAsync()
     state->presence = std::move(d->presenceWorker); state->automatic = std::move(d->automaticWorker);
     const bool hadPeers = !peers().isEmpty();
     d->stopping = true; d->running = false; ++d->presenceEpoch; d->timer->stop();
+    d->presenceValidation = {};
     d->cycleCallbacks->close(); d->cycleInFlight = d->scanPending = d->publishPending = d->automaticInFlight = false;
     if (!d->watcher->directories().isEmpty()) d->watcher->removePaths(d->watcher->directories());
     d->observations.clear();
@@ -817,6 +820,7 @@ void Helper::stop()
     d->timer->stop();
     if (d->presenceWorker) d->presenceWorker->clearAndWait();
     if (d->automaticWorker) d->automaticWorker->drain();
+    d->presenceValidation = {};
     d->cycleInFlight = d->scanPending = d->publishPending = false;
     d->automaticInFlight = false;
     if (!d->delivery.isOpen() && d->running) { QString ignored; (void)d->delivery.open(d->root, &ignored); }

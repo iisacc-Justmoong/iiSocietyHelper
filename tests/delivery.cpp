@@ -10,6 +10,9 @@
 #include <QSqlQuery>
 #include <QUuid>
 #include <SocietyDrive.h>
+#ifdef Q_OS_MACOS
+#include <iiSocietyHelper/RuntimeDirectoryStamp.h>
+#endif
 #include <QDir>
 #include <QFile>
 #include <iiFileProviderDevice.h>
@@ -181,6 +184,37 @@ public:
         const auto alias = parent.filePath("alias.societycontainer");
         CTEST_CHECK(QFile::link(package, alias));
         DeliveryStore aliasStore; CTEST_CHECK(!aliasStore.open(alias + "/.society-runtime/helpers/alias"));
+#endif
+#ifdef Q_OS_MACOS
+        // Warm both the idle receipt and snapshot paths. A detached package
+        // must not be silently reclassified as an ordinary local directory.
+        CTEST_COMPARE(valid.receivePending(), 0);
+        CTEST_CHECK(valid.setDaemonSnapshot({{"marker", "original"}}));
+        const auto stamp = runtimeDirectoryStamp(privateDirectory);
+        CTEST_CHECK(!stamp.isEmpty());
+        CTEST_CHECK(runtimeDirectoryStamp(alias + "/.society-runtime/helpers/missing-tail").isEmpty());
+        CTEST_CHECK(runtimeDirectoryStamp(package + "/Files").isEmpty());
+        CTEST_CHECK(runtimeDirectoryStamp(privateDirectory + "/../missing-tail").isEmpty());
+        CTEST_COMPARE(runtimeDirectoryStamp(privateDirectory), stamp);
+        const auto marker = package + "/.society-drive.json";
+        CTEST_CHECK(QFile::rename(marker, marker + ".hidden"));
+        CTEST_CHECK(runtimeDirectoryStamp(privateDirectory).isEmpty());
+        CTEST_COMPARE(valid.receivePending(), -1);
+        CTEST_CHECK(!valid.setDaemonSnapshot({{"marker", "replaced"}}));
+        CTEST_CHECK(QFile::rename(marker + ".hidden", marker));
+        CTEST_COMPARE(valid.receivePending(), 0);
+        CTEST_COMPARE(valid.daemonSnapshot().value("marker").toString(), QString("original"));
+        CTEST_CHECK(QDir().rename(package + "/Files", package + "/SavedFiles"));
+        CTEST_CHECK(QFile::link(outside, package + "/Files"));
+        CTEST_CHECK(runtimeDirectoryStamp(privateDirectory).isEmpty());
+        CTEST_COMPARE(valid.receivePending(), -1);
+        CTEST_CHECK(QFile::remove(package + "/Files"));
+        CTEST_CHECK(QDir().rename(package + "/SavedFiles", package + "/Files"));
+        CTEST_COMPARE(valid.receivePending(), 0);
+        CTEST_CHECK(QDir().rename(package, package + ".detached"));
+        CTEST_COMPARE(valid.receivePending(), -1);
+        CTEST_CHECK(QDir().rename(package + ".detached", package));
+        CTEST_COMPARE(valid.receivePending(), 0);
 #endif
         QFile manifest(package + "/.society-drive.json");
         CTEST_CHECK(manifest.open(QIODevice::WriteOnly | QIODevice::Truncate));

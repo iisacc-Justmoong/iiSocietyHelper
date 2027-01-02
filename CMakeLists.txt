@@ -105,6 +105,7 @@ install(FILES "${CMAKE_CURRENT_BINARY_DIR}/iiSocietyHelperNativeConfig.cmake"
     "${CMAKE_CURRENT_BINARY_DIR}/iiSocietyHelperNativeConfigVersion.cmake"
     DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/iiSocietyHelperNative COMPONENT ResidentClient)
 set(_helper_root_headers
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/Delivery/RuntimeDirectoryStamp.h"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/Files/ContainerMemory.h"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/Core/Export.h"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/Account/AccountSession.h"

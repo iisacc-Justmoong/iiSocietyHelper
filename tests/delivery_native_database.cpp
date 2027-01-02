@@ -4,6 +4,7 @@
 #include <iiFileProviderDatabase.h>
 #include <QCoreApplication>
 #include <QDir>
+#include <QElapsedTimer>
 #include <QFile>
 #include <QFileInfo>
 #include <QTemporaryDir>
@@ -58,7 +59,19 @@ static void roundTrip() {
     CTEST_COMPARE(rows.size(), 1);
     CTEST_COMPARE(rows[0].toMap().value("id").toString(), second);
 }
-#ifdef Q_OS_WIN
+#if defined(Q_OS_WIN) || defined(Q_OS_MACOS)
+static bool committedHint(auto take) {
+#ifdef Q_OS_MACOS
+    // notifyd may process a post after the committing call returns.
+    QElapsedTimer elapsed;
+    elapsed.start();
+    while (elapsed.elapsed() < 250) {
+        if (take()) return true;
+        QThread::msleep(1);
+    }
+#endif
+    return take();
+}
 static void deliveryHintsAreScopedAndFollowCommits() {
     QTemporaryDir root(society_test::root(QString::fromUtf8(HELPER_TEST_DIRECTORY)) + "/native-wake-XXXXXX");
     CTEST_CHECK(root.isValid());
@@ -76,10 +89,10 @@ static void deliveryHintsAreScopedAndFollowCommits() {
     CTEST_CHECK(!daemon.takeOutboxChangeHint());
     const auto id = sender.enqueue(peer(), "fixture.wake", {});
     CTEST_CHECK(!id.isEmpty());
-    CTEST_CHECK(daemon.takeOutboxChangeHint() && !daemon.takeOutboxChangeHint());
+    CTEST_CHECK(committedHint([&] { return daemon.takeOutboxChangeHint(); }) && !daemon.takeOutboxChangeHint());
     CTEST_CHECK(!reader.takeInboxChangeHint());
     CTEST_COMPARE(daemon.receivePending(), 1);
-    CTEST_CHECK(reader.takeInboxChangeHint() && !reader.takeInboxChangeHint());
+    CTEST_CHECK(committedHint([&] { return reader.takeInboxChangeHint(); }) && !reader.takeInboxChangeHint());
     CTEST_CHECK(!unrelated.takeOutboxChangeHint() && !unrelated.takeInboxChangeHint());
     const auto page = reader.readInboxPage(0);
     CTEST_CHECK(reader.errorString().isEmpty());
@@ -138,20 +151,20 @@ static void failedBatchRollsBack() {
     auto native = sql::Database::open(databasePath(root));
     CTEST_CHECK(native);
     CTEST_CHECK(native->execute("CREATE TRIGGER fail_receipt BEFORE INSERT ON inbox WHEN NEW.topic='fixture.fail' BEGIN SELECT RAISE(ABORT, 'fixture failure'); END"));
-#ifdef Q_OS_WIN
+#if defined(Q_OS_WIN) || defined(Q_OS_MACOS)
     CTEST_CHECK(store.takeInboxChangeHint());
 #endif
     CTEST_COMPARE(store.receivePending(), -1);
     CTEST_CHECK(!store.errorString().isEmpty());
-#ifdef Q_OS_WIN
+#if defined(Q_OS_WIN) || defined(Q_OS_MACOS)
     CTEST_CHECK(!store.takeInboxChangeHint());
 #endif
     CTEST_COMPARE(store.pendingCount(), 2);
     CTEST_CHECK(store.readAfter(0).isEmpty());
     CTEST_CHECK(native->execute("DROP TRIGGER fail_receipt"));
     CTEST_COMPARE(store.receivePending(), 2);
-#ifdef Q_OS_WIN
-    CTEST_CHECK(store.takeInboxChangeHint());
+#if defined(Q_OS_WIN) || defined(Q_OS_MACOS)
+    CTEST_CHECK(committedHint([&] { return store.takeInboxChangeHint(); }));
 #endif
     CTEST_COMPARE(store.pendingCount(), 0);
     CTEST_COMPARE(store.readAfter(0).size(), 2);
@@ -216,7 +229,7 @@ int main(int argc, char** argv) {
     runner.run("roundTrip", roundTrip);
     runner.run("emptyQueueDoesNotAcquireTheWalWriter", emptyQueueDoesNotAcquireTheWalWriter);
     runner.run("failedSnapshotCannotPublishAPartialPage", failedSnapshotCannotPublishAPartialPage);
-#ifdef Q_OS_WIN
+#if defined(Q_OS_WIN) || defined(Q_OS_MACOS)
     runner.run("deliveryHintsAreScopedAndFollowCommits", deliveryHintsAreScopedAndFollowCommits);
 #endif
     runner.run("failedBatchRollsBack", failedBatchRollsBack);

@@ -20,9 +20,13 @@
 #include <type_traits>
 #include <utility>
 #include <vector>
-#ifdef Q_OS_WIN
+#if defined(Q_OS_WIN) || defined(Q_OS_MACOS)
 #include <QCryptographicHash>
+#endif
+#ifdef Q_OS_WIN
 #include <qt_windows.h>
+#elif defined(Q_OS_MACOS)
+#include <notify.h>
 #endif
 
 namespace iiSocietyHelper {
@@ -111,6 +115,44 @@ private:
     std::wstring name;
     Handle listener;
 };
+#elif defined(Q_OS_MACOS)
+// A name identifies a queue, never a payload or a permission. Keep one
+// registration per reader so independent observers cannot consume each
+// other's wakeups. notify_check reports the initial catch-up as a change.
+class DeliveryEvent final {
+public:
+    DeliveryEvent() = default;
+    DeliveryEvent(const DeliveryEvent &) = delete;
+    DeliveryEvent &operator=(const DeliveryEvent &) = delete;
+    ~DeliveryEvent() { reset(); }
+    void configure(const QString &key, const QString &queue) {
+        reset();
+        name = "com.iisacc.society.delivery.v1." + key.toLatin1() + '.' + queue.toLatin1();
+    }
+    void reset() noexcept {
+        if (token != NOTIFY_TOKEN_INVALID) notify_cancel(token);
+        token = NOTIFY_TOKEN_INVALID;
+        name.clear();
+    }
+    bool take() noexcept {
+        if (name.isEmpty()) return true;
+        if (token == NOTIFY_TOKEN_INVALID) {
+            int registration = NOTIFY_TOKEN_INVALID;
+            if (notify_register_check(name.constData(), &registration) != NOTIFY_STATUS_OK) return true;
+            token = registration;
+        }
+        int changed = 0;
+        if (notify_check(token, &changed) == NOTIFY_STATUS_OK) return changed != 0;
+        reset();
+        return true;
+    }
+    void notify() const noexcept {
+        if (!name.isEmpty()) (void)notify_post(name.constData());
+    }
+private:
+    QByteArray name;
+    int token = NOTIFY_TOKEN_INVALID;
+};
 #endif
 
 QVariantList inboxRows(sql::Database &database, qint64 sequence, int limit) {
@@ -133,19 +175,21 @@ public:
     std::optional<sql::Database> database;
     QPointer<QThread> owner;
     QString root;
-#ifdef Q_OS_WIN
+#if defined(Q_OS_WIN) || defined(Q_OS_MACOS)
     DeliveryEvent outbox, inbox;
 #endif
     mutable QString error;
     bool fail(const QString &value) const { error = value; return false; }
-    bool ready() const {
+    local::DirectoryValidation idleValidation;
+    bool ready(local::DirectoryValidation *validation = nullptr) const {
         error.clear();
         if (!database) return fail(QStringLiteral("Society delivery storage is not open."));
         if (owner != QThread::currentThread()) return fail(QStringLiteral("Society delivery storage belongs to another thread."));
         const QFileInfo directory(root);
         if (!directory.isDir() || directory.isSymLink() || directory.canonicalFilePath() != root)
             return fail(QStringLiteral("The Society delivery directory disappeared or was redirected."));
-        if (!local::validateDirectory(root, &error)) return false;
+        const bool valid = validation ? validation->validate(root, &error) : local::validateDirectory(root, &error);
+        if (!valid) return false;
         for (const auto *name : {"delivery.sqlite", "delivery.sqlite-wal", "delivery.sqlite-shm"})
             if (QFileInfo(iiFileProvider::Directory(root).filePath(QString::fromLatin1(name))).isSymLink())
                 return fail(QStringLiteral("Society delivery files cannot be symbolic links."));
@@ -166,21 +210,22 @@ public:
 DeliveryStore::DeliveryStore() : d(std::make_unique<Private>()) {}
 DeliveryStore::~DeliveryStore() { close(); }
 void DeliveryStore::close() {
-#ifdef Q_OS_WIN
+#if defined(Q_OS_WIN) || defined(Q_OS_MACOS)
     d->outbox.reset();
     d->inbox.reset();
 #endif
+    d->idleValidation = {};
     d->database.reset();
     d->owner.clear();
 }
 bool DeliveryStore::takeOutboxChangeHint() {
-#ifdef Q_OS_WIN
+#if defined(Q_OS_WIN) || defined(Q_OS_MACOS)
     if (d->database && d->owner == QThread::currentThread()) return d->outbox.take();
 #endif
     return true;
 }
 bool DeliveryStore::takeInboxChangeHint() {
-#ifdef Q_OS_WIN
+#if defined(Q_OS_WIN) || defined(Q_OS_MACOS)
     if (d->database && d->owner == QThread::currentThread()) return d->inbox.take();
 #endif
     return true;
@@ -260,7 +305,7 @@ bool DeliveryStore::open(const QString &observationDirectory, QString *error) {
     const auto configureConnection = [&] {
         if (!QFile::setPermissions(databaseName, QFileDevice::ReadOwner | QFileDevice::WriteOwner))
             return fail(QStringLiteral("Cannot restrict the Society delivery database to its owner."));
-#ifdef Q_OS_WIN
+#if defined(Q_OS_WIN) || defined(Q_OS_MACOS)
         const auto key = QString::fromLatin1(QCryptographicHash::hash(d->root.toCaseFolded().toUtf8(), QCryptographicHash::Sha256).toHex());
         d->outbox.configure(key, QStringLiteral("outbox"));
         d->inbox.configure(key, QStringLiteral("inbox"));
@@ -329,7 +374,7 @@ QString DeliveryStore::enqueue(const Peer &sender, const QString &topic, const Q
                 {text(id), blob(json(sender.toVariantMap())), text(topic), blob(bytes), text(QDateTime::currentDateTimeUtc().toString(Qt::ISODateWithMs))});
             finish(query);
         }
-#ifdef Q_OS_WIN
+#if defined(Q_OS_WIN) || defined(Q_OS_MACOS)
         d->outbox.notify();
 #endif
         return id;
@@ -337,7 +382,7 @@ QString DeliveryStore::enqueue(const Peer &sender, const QString &topic, const Q
 }
 
 int DeliveryStore::receivePending(int limit) {
-    if (!d->ready()) return -1;
+    if (!d->ready(&d->idleValidation)) return -1;
     if (limit < 1 || limit > 256) { d->fail(QStringLiteral("Receipt batch size must be 1–256.")); return -1; }
     try {
         // BEGIN IMMEDIATE would contend with a sender even for an empty
@@ -346,6 +391,10 @@ int DeliveryStore::receivePending(int limit) {
             auto pending = statement(*d->database, "SELECT 1 FROM outbox LIMIT 1");
             if (require(pending.step()) == sql::Step::done) return 0;
         }
+#ifdef Q_OS_MACOS
+        // Revalidate before moving actual payloads, even after a cache hit.
+        if (!d->ready()) return -1;
+#endif
         auto transaction = require(sql::Transaction::begin(*d->database));
         std::vector<std::array<sql::Value, 5>> rows;
         {
@@ -366,7 +415,7 @@ int DeliveryStore::receivePending(int limit) {
             finish(remove);
         }
         require(transaction.commit());
-#ifdef Q_OS_WIN
+#if defined(Q_OS_WIN) || defined(Q_OS_MACOS)
         if (!rows.empty()) d->inbox.notify();
 #endif
         return int(rows.size());
@@ -419,7 +468,7 @@ qint64 DeliveryStore::acknowledged(const QString &consumer) const {
     } catch (const DatabaseFailure &failure) { d->fail(failure.message); return -1; }
 }
 bool DeliveryStore::setDaemonSnapshot(const QVariantMap &snapshot) {
-    if (!d->ready()) return false;
+    if (!d->ready(&d->idleValidation)) return false;
     try {
         auto query = statement(*d->database, "INSERT INTO daemon_state (id,snapshot) VALUES (1,?) ON CONFLICT(id) DO UPDATE SET snapshot=excluded.snapshot", {blob(json(snapshot))});
         finish(query);
